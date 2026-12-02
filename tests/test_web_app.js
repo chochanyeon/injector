@@ -18,7 +18,7 @@ function browser(fetch) {
     return elements.get(id);
   };
   const context = vm.createContext({
-    document: {getElementById: element, createElement: () => ({textContent: ''})},
+    document: {getElementById: element, createElement: () => ({textContent: '', dataset:{}})},
     window: {addEventListener() {}},
     DependencyGraph: class { showComparison(report) { comparisons.push(report); } },
     URLSearchParams,
@@ -29,6 +29,33 @@ function browser(fetch) {
   vm.runInContext(app, context);
   return {element, timers, comparisons, run: code => vm.runInContext(code, context)};
 }
+
+test('container monitoring drops stale results and recovers after a Docker error', async () => {
+  const responses = [];
+  const page = browser(url => {
+    assert.equal(url, '/api/containers');
+    return new Promise(resolve => responses.push(resolve));
+  });
+  const ok = status => ({ok: true, json: async () => ({containers:[{node:'cache', id:'1', name:'redis', status}]})});
+  const first = page.run('monitorContainers(++containerRequest, {scope:"all"})');
+  const next = page.run('monitorContainers(++containerRequest, {scope:"all"})');
+  responses[1](ok('waiting'));
+  await next;
+  responses[0](ok('ready'));
+  await first;
+  const list = page.element('docker-containers');
+  assert.equal(list.children[0].dataset.state, 'waiting');
+  assert.equal(page.timers.length, 1);
+  const failed = page.timers.shift()();
+  responses[2]({ok:false, json:async () => ({error:'Docker unavailable'})});
+  await failed;
+  assert.equal(list.children.length, 0);
+  assert.match(page.element('docker-updated').textContent, /Docker unavailable/);
+  const recovered = page.timers.shift()();
+  responses[3](ok('ready'));
+  await recovered;
+  assert.match(list.children[0].textContent, /준비 완료 · 최초 확인/);
+});
 
 test('a failed status request is retried without starting another job', async () => {
   let requests = 0;

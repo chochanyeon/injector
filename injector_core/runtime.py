@@ -460,6 +460,70 @@ def _ready(variant, healthy):
         return False
 
 
+def _container_states(ids):
+    states = {}
+    template = '{{.Id}} {{.Name}} {{.State.Status}} {{with index .State "Health"}}{{.Status}}{{else}}none{{end}}'
+    for offset in range(0, len(ids), 128):
+        batch = ids[offset:offset + 128]
+        for line in _docker(["inspect", "--type", "container", "--format", template, *batch], timeout=8).splitlines():
+            identifier, name, state, health = line.split()
+            states[identifier] = (name.lstrip("/"), state, health)
+    return states
+
+
+def _health_status(state, health):
+    if state != "running":
+        return state
+    return {"healthy": "ready", "starting": "waiting", "unhealthy": "unhealthy"}.get(health, "no-healthcheck")
+
+
+def running_containers():
+    ids = _docker(["ps", "-q", "--no-trunc"], timeout=8).split()
+    return {"containers": [{"id": identifier, "name": name, "status": _health_status(state, health)}
+                           for identifier, (name, state, health) in _container_states(ids).items()]}
+
+
+def container_status(project, target, profile, *, variants=None, registry=None):
+    """Read readiness of Compose services in the selected plan without acquiring a runtime session."""
+    data, plan = select_plan(project, target, profile, variants=variants, registry=registry)
+    nodes = {node["id"]: node for node in data["nodes"]}
+    services = [(step["node"], nodes[step["node"]]["variants"][step["variant"]])
+                for step in plan["steps"] if step["runner"] == "compose"]
+    if not services:
+        return {"containers": []}
+    matches = {(v["execution"]["projectName"], v["execution"]["service"]): [] for _, v in services}
+    labels = ('{{.ID}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}'
+              '\t{{.Label "com.docker.compose.oneoff"}}')
+    listing = _docker(["ps", "-a", "--no-trunc", "--filter", "label=com.docker.compose.service", "--format", labels], timeout=8)
+    for line in listing.splitlines():
+        fields = line.split("\t")
+        if len(fields) < 3 or (len(fields) > 3 and fields[3].lower() == "true"):
+            continue
+        group = matches.get((fields[1], fields[2]))
+        if group is not None:
+            group.append(fields[0])
+    ids = [identifier for group in matches.values() for identifier in group]
+    states = _container_states(ids)
+    rows = []
+    for node, variant in services:
+        execution = variant["execution"]
+        group = matches[execution["projectName"], execution["service"]]
+        running = sum(states[i][1] == "running" for i in group if i in states)
+        for identifier in group or [None]:
+            name, state, health = states.get(identifier, ("", "absent", "none"))
+            status = _health_status(state, health)
+            if state == "running" and variant["readiness"]["type"] != "compose":
+                if running > 1:
+                    status = "shared-endpoint"
+                else:
+                    try:
+                        status = "ready" if _ready(variant, lambda: False) else "waiting"
+                    except RegistryError:
+                        status = "invalid-endpoint"
+            rows.append({"node": node, "id": identifier, "name": name, "status": status})
+    return {"containers": rows}
+
+
 def _wait(variant, alive, healthy):
     deadline = time.monotonic() + variant["readiness"]["timeoutSeconds"]
     while time.monotonic() < deadline:

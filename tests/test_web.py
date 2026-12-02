@@ -54,6 +54,41 @@ class WebTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn('main', json.loads(body)['profiles']['dummy']['applications'])
 
+    def test_dashboard_observes_only_the_selected_compose_services(self):
+        root = Path(self.temporary.name)
+        path = root / 'registry.json'
+        data = json.loads(path.read_bytes())
+        variant = data['nodes'][1]['variants']['local']
+        variant['execution'] = {'type': 'compose', 'projectName': 'test', 'file': 'compose.yml', 'service': 'db'}
+        data['nodes'][1]['variants']['health'] = {**variant, 'readiness': {'type': 'compose', 'timeoutSeconds': 3}}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        body = {'target': 'main', 'project': str(root), 'profile': 'dummy'}
+        endpoint = '/api/containers'
+        headers = {'X-Injector-Token': json.loads(self.request('/api/info')[1])['token']}
+        self.assertEqual(self.request(endpoint, body)[0], 403)
+        listing = 'one\ttest\tdb\tFalse\nother\tforeign\tdb\tFalse\ntask\ttest\tdb\tTrue'
+        def inspect(health, payload):
+            with patch('injector_core.runtime._docker', side_effect=[listing, 'one /db running ' + health]) as docker:
+                status, response = self.request(endpoint, payload, headers)
+                self.assertEqual(status, 200)
+                args = docker.call_args_list[-1].args[0]
+                self.assertEqual(args[0], 'inspect')
+                self.assertEqual(args[-1:], ['one'])
+                self.assertNotIn('other', args)
+                self.assertNotIn('task', args)
+                return json.loads(response)['containers'][0]['status']
+        health_plan = {**body, 'variants': {'dependency': 'health'}}
+        for health, expected in [('starting', 'waiting'), ('healthy', 'ready'), ('unhealthy', 'unhealthy'), ('none', 'no-healthcheck')]:
+            self.assertEqual(inspect(health, health_plan), expected)
+        with patch('injector_core.runtime._ready', return_value=False):
+            self.assertEqual(inspect('healthy', body), 'waiting')
+        with patch('injector_core.runtime._docker', return_value=''):
+            self.assertEqual(json.loads(self.request(endpoint, body, headers)[1])['containers'][0]['status'], 'absent')
+        with patch('injector_core.runtime._docker', side_effect=['plain other', 'plain /manual running none\nother /healthy running healthy']):
+            status, response = self.request(endpoint, {'scope': 'all'}, headers)
+            self.assertEqual(status, 200)
+            self.assertEqual([r['status'] for r in json.loads(response)['containers']], ['no-healthcheck', 'ready'])
+
     def test_loopback_startup_does_not_need_reverse_dns(self):
         with patch('socket.getfqdn', side_effect=AssertionError('unexpected DNS lookup')):
             with make_server(self.temporary.name, 0) as server:

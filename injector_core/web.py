@@ -15,7 +15,7 @@ from .registry import RegistryError, _parse_json, registry_path
 from .registry_completion import complete_registry
 from .registry_editor import MAX_BYTES, RegistryConflict, open_registry, save_registry, validate_registry
 from .rendering import _artifact_path, _replace_file
-from .runtime import check_requirements, parse_variants, prepare, project_info, select_plan, stop
+from .runtime import check_requirements, container_status, parse_variants, prepare, project_info, running_containers, select_plan, stop
 
 ASSETS = Path(__file__).resolve().parent / "web"
 REGISTRIES = ASSETS.parent.parent / "registries"
@@ -275,7 +275,7 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
             editor = self.path in ("/api/registry/open", "/api/registry/validate", "/api/registry/save", "/api/registry/complete")
             comparison = self.path == "/api/observations/compare"
             if not editor and not comparison and self.path not in ("/api/project", "/api/project/pick", "/api/check", "/api/prepare", "/api/stop", "/api/shutdown",
-                                                                    "/api/suite/check", "/api/suite/run", "/api/suite/history"):
+                                                                    "/api/suite/check", "/api/suite/run", "/api/suite/history", "/api/containers"):
                 return self.respond(404, {"error": "not found"})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -326,11 +326,14 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
                     if "run" in body:
                         return self.respond(200, saved_run(VERIFICATION_RUNS, project, body["run"], body.get("case")))
                     return self.respond(200, {"runs": saved_runs(VERIFICATION_RUNS, project)})
-                if action == "check":
+                if action == "containers" and body.get("scope") == "all":
+                    return self.respond(200, running_containers())
+                if action in ("check", "containers"):
                     keys = ("project", "target", "profile")
                     if not all(isinstance(body.get(key), str) and body[key].strip() for key in keys):
                         raise RegistryError("project, target and profile are required")
-                    result = check_requirements(body["project"], body["target"], body["profile"],
+                    inspect = container_status if action == "containers" else check_requirements
+                    result = inspect(body["project"], body["target"], body["profile"],
                                                 variants=body.get("variants"), registry=control.registry_for(body))
                     return self.respond(200, result)
                 control.start("suite" if self.path == "/api/suite/run" else action, body)

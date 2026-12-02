@@ -183,6 +183,10 @@ button:disabled, select:disabled { opacity: .58; cursor: default; }
 progress { width: 100%; margin-top: 12px; height: 9px; accent-color: var(--blue); }
 .plan-heading { margin-top: 17px; }
 .plan-heading .hint { margin: 0; }
+#docker-containers { list-style: none; padding: 0; margin: 6px 0; }
+#docker-containers li { padding: 5px 0; overflow-wrap: anywhere; }
+#docker-containers li[data-state="ready"] { color: var(--green); }
+#docker-containers li[data-state="unhealthy"], #docker-containers li[data-state="dead"] { color: var(--red); }
 .plan {
   list-style: none;
   padding: 0;

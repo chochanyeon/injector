@@ -108,6 +108,12 @@ Under **Injection rules** (**주입 규칙**), select an existing rule to edit i
 
 The native file and folder dialogs open on the desktop running Injector. When using a remote preview, type the path if the host desktop is inaccessible. Restart an existing Injector server after installing an update to use its new API.
 
+## Watch Docker readiness
+
+Under **준비 현황 → Docker 컨테이너 상태**, the dashboard checks the selected app's Compose services every three seconds after each response. It finds existing containers by Compose project and service labels, including services started outside Injector. It uses the registry's HTTP, TCP, or Compose health check. Multiple replicas sharing a host endpoint cannot be checked individually through that endpoint.
+
+Select **Docker 전체 · 실행 중** to watch running containers on the active Docker context without loading a registry. This view uses Docker health checks and identifies containers without one. **최초 확인** is the time this page first observed the current ready state. Refreshing the page starts a new observation and retains the selected scope in the tab. Monitoring is read-only.
+
 ## View the dependency graph
 
 The graph shows the applications in the selected profile and the infrastructure they use. Arrows point from each node to its direct dependencies. A shared dependency is shown once.

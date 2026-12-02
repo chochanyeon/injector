@@ -4,6 +4,7 @@ let editor, completion, editorBusy = false, pickerBusy = false;
 let variants = {}, planReady = false, planRequest = 0, loadRequest = 0;
 let checking = false, suiteChecking = false, activeAction, selectionWarning = '';
 let historyRequest = 0, savedSuite;
+let containerTimer, containerSelection, containerRequest = 0;
 let serverStopped = false;
 const phases = {starting:'시작 중', waiting:'준비 확인 중', ready:'준비 완료', 'debug-ready':'Debug 가능', stopping:'종료 중'};
 const runners = {process:'로컬 프로세스', compose:'Docker Compose', intellij:'IntelliJ', external:'외부 서비스'};
@@ -95,9 +96,54 @@ function buttons() {
   editorButtons();
 }
 function clearPlan(message) {
+  containerSelection = null;
+  if ($('docker-scope').value !== 'all') refreshContainerMonitor();
   $('progress').hidden = $('execution-log').hidden = $('ide-hint').hidden = true;
   $('plan').replaceChildren();
   $('summary').textContent = message;
+}
+
+function refreshContainerMonitor() {
+  if (containerTimer !== undefined) clearTimeout(containerTimer);
+  const generation = ++containerRequest;
+  const input = $('docker-scope').value === 'all' ? {scope:'all'} : containerSelection;
+  $('docker-containers').replaceChildren();
+  $('docker-updated').textContent = input ? '조회 중…' : '조회할 Compose 서비스 없음';
+  if (input && token) void monitorContainers(generation, input);
+}
+
+async function monitorContainers(generation, input, readySince = new Map()) {
+  if (generation !== containerRequest || serverStopped) return;
+  const current = () => generation === containerRequest && !serverStopped;
+  const labels = {absent:'컨테이너 없음', created:'생성됨', waiting:'준비 중', ready:'준비 완료', unhealthy:'상태 검사 실패',
+    'no-healthcheck':'실행 중 · Docker 상태 검사 없음', 'shared-endpoint':'공유 주소 · 개별 준비 상태 확인 불가', 'invalid-endpoint':'준비 확인 주소 오류',
+    paused:'일시 정지', restarting:'재시작 중', removing:'삭제 중', exited:'종료됨', dead:'중단됨'};
+  try {
+    const {containers} = await api('/api/containers', input);
+    if (!current()) return;
+    const previous = readySince;
+    readySince = new Map();
+    const now = new Date();
+    $('docker-containers').replaceChildren(...containers.map(container => {
+      const row = document.createElement('li');
+      const key = container.node + '/' + container.id;
+      let label = labels[container.status] || container.status;
+      if (container.status === 'ready') {
+        readySince.set(key, previous.get(key) || now.toLocaleString());
+        label += ' · 최초 확인 ' + readySince.get(key);
+      }
+      row.dataset.state = container.status;
+      row.textContent = [container.node, container.name, label].filter(Boolean).join(' · ');
+      return row;
+    }));
+    $('docker-updated').textContent = (containers.length ? '' : '컨테이너 없음 · ') + '최근 확인 ' + now.toLocaleTimeString();
+  } catch (e) {
+    if (!current()) return;
+    readySince.clear();
+    $('docker-containers').replaceChildren();
+    $('docker-updated').textContent = e.message + ' · 다시 확인 중';
+  }
+  if (current()) containerTimer = setTimeout(() => monitorContainers(generation, input, readySince), 3000);
 }
 async function plan() {
   const generation = ++planRequest;
@@ -127,6 +173,10 @@ async function plan() {
     if (!selectionWarning) feedback('result', '실행 환경을 준비할 수 있습니다.');
     planReady = true;
     buttons();
+    if (result.steps.some(step => step.runner === 'compose')) {
+      containerSelection = {...selection(), target:$('target').value, profile:$('profile').value, variants:{...variants}};
+      if ($('docker-scope').value !== 'all') refreshContainerMonitor();
+    }
   } catch(e) {
     if (generation !== planRequest) return;
     $('plan').replaceChildren();
@@ -892,6 +942,10 @@ $('check').onclick=checkRequirements;
 $('prepare').onclick=() => run('prepare');
 $('stop').onclick=() => run('stop');
 $('shutdown-server').onclick = shutdownServer;
+$('docker-scope').onchange = () => {
+  try { window.sessionStorage?.setItem('injector.dockerScope', $('docker-scope').value); } catch {}
+  refreshContainerMonitor();
+};
 $('suite-pick-candidate').onclick = () => pickPath('project', false, 'suite-candidate', 'suite-pick-candidate');
 $('suite-pick-file').onclick = () => pickPath('suite', false, 'suite-file', 'suite-pick-file');
 $('suite-candidate').oninput = $('suite-file').oninput = suiteChanged;
@@ -940,6 +994,11 @@ window.addEventListener('beforeunload', event => {
     const info=await api('/api/info');
     connection(true);
     token=info.token;
+    $('docker-scope').disabled = false;
+    try {
+      if (window.sessionStorage?.getItem('injector.dockerScope') === 'all') $('docker-scope').value = 'all';
+    } catch {}
+    if ($('docker-scope').value === 'all') refreshContainerMonitor();
     $('shutdown-server').disabled = false;
     $('project').value=info.project;
     $('registry').value=info.registry;
