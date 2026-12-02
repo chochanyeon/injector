@@ -50,6 +50,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |
 | Docker readiness monitor | Implemented | Watches Compose dependencies by registry readiness and running containers by Docker health. | T-450 |
+| Graph running badges | Implemented | Marks running Compose nodes in the graph's selected app or all-apps view. | T-460 |
 | Saved verification evidence | Implemented | Reopens project-scoped web runs from disk and shows case verdicts, differences, and recordings. | T-410 |
 | Shop monorepo demo | Implemented | Six Gradle JVM modules run with shared infrastructure and replaceable pricing. | T-270 |
 | Shop demo Vault and logs | Implemented | All six apps read their own Vault path, including both Pricing variants. One Loki query finds related checkout HTTP and Kafka events by request ID. | T-280, T-290 |

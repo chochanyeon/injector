@@ -66,7 +66,13 @@ class WebTests(unittest.TestCase):
         endpoint = '/api/containers'
         headers = {'X-Injector-Token': json.loads(self.request('/api/info')[1])['token']}
         self.assertEqual(self.request(endpoint, body)[0], 403)
-        listing = 'one\ttest\tdb\tFalse\nother\tforeign\tdb\tFalse\ntask\ttest\tdb\tTrue'
+        def compose_listing(state):
+            return '\n'.join(map(json.dumps, [
+                ['one', 'test', 'db', 'False', state],
+                ['other', 'foreign', 'db', 'False', 'running'],
+                ['task', 'test', 'db', 'True', 'running'],
+            ]))
+        listing = compose_listing('running')
         def inspect(health, payload):
             with patch('injector_core.runtime._docker', side_effect=[listing, 'one /db running ' + health]) as docker:
                 status, response = self.request(endpoint, payload, headers)
@@ -88,6 +94,14 @@ class WebTests(unittest.TestCase):
             status, response = self.request(endpoint, {'scope': 'all'}, headers)
             self.assertEqual(status, 200)
             self.assertEqual([r['status'] for r in json.loads(response)['containers']], ['no-healthcheck', 'ready'])
+        graph = {**body, 'scope': 'graph', 'target': ''}
+        for state, expected in [('running', ['dependency']), ('paused', []), ('restarting', []), ('exited', [])]:
+            with patch('injector_core.runtime._docker', return_value=compose_listing(state)) as docker:
+                status, response = self.request(endpoint, graph, headers)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(response)['runningNodes'], expected)
+                docker.assert_called_once()
+                self.assertEqual(docker.call_args.args[0][0], 'ps')
 
     def test_loopback_startup_does_not_need_reverse_dns(self):
         with patch('socket.getfqdn', side_effect=AssertionError('unexpected DNS lookup')):

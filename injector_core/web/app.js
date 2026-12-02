@@ -61,6 +61,7 @@ async function shutdownServer() {
     await api('/api/shutdown', {});
     serverStopped = true;
     clearTimeout(timer);
+    dependencyGraph.stopMonitoring();
     feedback('shutdown-feedback', '');
     $('dashboard').inert = true;
     $('connection').dataset.state = 'offline';

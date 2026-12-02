@@ -15,7 +15,8 @@ from .registry import RegistryError, _parse_json, registry_path
 from .registry_completion import complete_registry
 from .registry_editor import MAX_BYTES, RegistryConflict, open_registry, save_registry, validate_registry
 from .rendering import _artifact_path, _replace_file
-from .runtime import check_requirements, container_status, parse_variants, prepare, project_info, running_containers, select_plan, stop
+from .runtime import (check_requirements, container_status, parse_variants, prepare, project_info,
+                      running_compose_nodes, running_containers, select_plan, stop)
 
 ASSETS = Path(__file__).resolve().parent / "web"
 REGISTRIES = ASSETS.parent.parent / "registries"
@@ -328,6 +329,12 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
                     return self.respond(200, {"runs": saved_runs(VERIFICATION_RUNS, project)})
                 if action == "containers" and body.get("scope") == "all":
                     return self.respond(200, running_containers())
+                if action == "containers" and body.get("scope") == "graph":
+                    project, profile, target = (body.get(key) for key in ("project", "profile", "target"))
+                    if not all(isinstance(value, str) and value.strip() for value in (project, profile)) or not isinstance(target, str):
+                        raise RegistryError("project, profile and graph target are required")
+                    return self.respond(200, running_compose_nodes(project, target or None, profile,
+                                                                  variants=body.get("variants"), registry=control.registry_for(body)))
                 if action in ("check", "containers"):
                     keys = ("project", "target", "profile")
                     if not all(isinstance(body.get(key), str) and body[key].strip() for key in keys):

@@ -483,31 +483,52 @@ def running_containers():
                            for identifier, (name, state, health) in _container_states(ids).items()]}
 
 
-def container_status(project, target, profile, *, variants=None, registry=None):
-    """Read readiness of Compose services in the selected plan without acquiring a runtime session."""
+def _compose_services(project, target, profile, variants, registry):
     data, plan = select_plan(project, target, profile, variants=variants, registry=registry)
     nodes = {node["id"]: node for node in data["nodes"]}
-    services = [(step["node"], nodes[step["node"]]["variants"][step["variant"]])
-                for step in plan["steps"] if step["runner"] == "compose"]
-    if not services:
-        return {"containers": []}
-    matches = {(v["execution"]["projectName"], v["execution"]["service"]): [] for _, v in services}
-    labels = ('{{.ID}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}'
-              '\t{{.Label "com.docker.compose.oneoff"}}')
+    return {step["node"]: nodes[step["node"]]["variants"][step["variant"]]
+            for step in plan["steps"] if step["runner"] == "compose"}
+
+
+def _compose_key(variant):
+    execution = variant["execution"]
+    return execution["projectName"], execution["service"]
+
+
+def _compose_matches(services):
+    matches = {_compose_key(variant): [] for variant in services.values()}
+    if not matches:
+        return matches
+    labels = ('[{{json .ID}},{{json (.Label "com.docker.compose.project")}},'
+              '{{json (.Label "com.docker.compose.service")}},{{json (.Label "com.docker.compose.oneoff")}},{{json .State}}]')
     listing = _docker(["ps", "-a", "--no-trunc", "--filter", "label=com.docker.compose.service", "--format", labels], timeout=8)
     for line in listing.splitlines():
-        fields = line.split("\t")
-        if len(fields) < 3 or (len(fields) > 3 and fields[3].lower() == "true"):
+        identifier, project, service, oneoff, state = json.loads(line)
+        if oneoff.lower() == "true":
             continue
-        group = matches.get((fields[1], fields[2]))
+        group = matches.get((project, service))
         if group is not None:
-            group.append(fields[0])
-    ids = [identifier for group in matches.values() for identifier in group]
+            group.append((identifier, state))
+    return matches
+
+
+def running_compose_nodes(project, target, profile, *, variants=None, registry=None):
+    """Report running Compose nodes in a graph without probing readiness endpoints."""
+    services = _compose_services(project, target, profile, variants, registry)
+    matches = _compose_matches(services)
+    return {"runningNodes": [node for node, variant in services.items()
+                             if any(state == "running" for _, state in matches[_compose_key(variant)])]}
+
+
+def container_status(project, target, profile, *, variants=None, registry=None):
+    """Read readiness of Compose services in the selected plan without acquiring a runtime session."""
+    services = _compose_services(project, target, profile, variants, registry)
+    matches = _compose_matches(services)
+    ids = [identifier for group in matches.values() for identifier, _ in group]
     states = _container_states(ids)
     rows = []
-    for node, variant in services:
-        execution = variant["execution"]
-        group = matches[execution["projectName"], execution["service"]]
+    for node, variant in services.items():
+        group = [identifier for identifier, _ in matches[_compose_key(variant)]]
         running = sum(states[i][1] == "running" for i in group if i in states)
         for identifier in group or [None]:
             name, state, health = states.get(identifier, ("", "absent", "none"))

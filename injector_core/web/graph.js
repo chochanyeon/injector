@@ -19,7 +19,7 @@ class DependencyGraph {
   }
 
   reset() {
-    this.generation++;
+    this.stopMonitoring();
     this.project = null;
     this.scope.replaceChildren(new Option('전체 앱', ''));
     this.scope.disabled = true;
@@ -51,18 +51,57 @@ class DependencyGraph {
   }
 
   async refresh() {
-    const generation = ++this.generation;
+    this.stopMonitoring();
+    const generation = this.generation;
+    const target = this.scope.value;
     const query = new URLSearchParams({project: this.project, registry: this.registry, profile: this.profile});
-    if (this.scope.value) query.set('target', this.scope.value);
+    if (target) query.set('target', target);
     for (const [node, variant] of Object.entries(this.variants)) query.append('variant', node + '=' + variant);
     this.clear();
     this.status.textContent = '의존성을 읽는 중…';
     try {
       const graph = await this.request('/api/graph?' + query);
-      if (generation === this.generation) this.render(graph.steps);
+      if (generation !== this.generation) return;
+      this.render(graph.steps);
+      if (graph.steps.some(step => step.runner === 'compose')) {
+        void this.monitorRunning(generation, {scope:'graph', project:this.project, registry:this.registry,
+          profile:this.profile, target, variants:{...this.variants}});
+      }
     } catch (error) {
       if (generation === this.generation) this.status.textContent = error.message;
     }
+  }
+
+  stopMonitoring() {
+    this.generation++;
+    clearTimeout(this.runningTimer);
+    this.showRunning([]);
+  }
+
+  async monitorRunning(generation, input) {
+    let running = [];
+    try {
+      ({runningNodes: running} = await this.request('/api/containers', input));
+    } catch {
+      // Remove badges when Docker status cannot be confirmed.
+    }
+    if (generation !== this.generation) return;
+    this.showRunning(running);
+    this.runningTimer = setTimeout(() => this.monitorRunning(generation, input), 3000);
+  }
+
+  showRunning(running) {
+    const active = new Set(running);
+    let changed = false;
+    for (const [id, {element}] of this.nodes) {
+      const badge = element.querySelector('.graph-running');
+      const hidden = !active.has(id);
+      if (badge && badge.hidden !== hidden) {
+        badge.hidden = hidden;
+        changed = true;
+      }
+    }
+    if (changed) this.scheduleDraw();
   }
 
   render(steps) {
@@ -133,6 +172,13 @@ class DependencyGraph {
     caption.textContent = `${application ? '앱' : '인프라'} · ${step.variant} · ${step.runner}`;
     element.addEventListener('click', () => this.select(this.active === step.node ? null : step.node));
     element.append(name, caption);
+    if (step.runner === 'compose') {
+      const badge = document.createElement('span');
+      badge.className = 'graph-running';
+      badge.textContent = '실행 중';
+      badge.hidden = true;
+      element.append(badge);
+    }
     return element;
   }
 
