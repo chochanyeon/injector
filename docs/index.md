@@ -63,6 +63,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-480](work-items/T-480.md) | Write IntelliJ configuration to a selected path | Complete | Complete | Windows CLI and Chrome |
 | [T-490](work-items/T-490.md) | Pick an IntelliJ XML destination | Complete | Complete | Windows native dialog and Chrome |
 | [T-500](work-items/T-500.md) | Rediscover Docker containers after a restart | Complete | Complete | Windows Docker restart and Chrome |
+| [T-510](work-items/T-510.md) | Java dependency upgrade verification | Complete | Not started | Not run |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

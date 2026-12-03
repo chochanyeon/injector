@@ -63,6 +63,7 @@
 | [T-480](work-items/T-480.ko.md) | 지정한 경로에 IntelliJ 실행 구성 쓰기 | 완료 | 완료 | Windows CLI와 Chrome |
 | [T-490](work-items/T-490.ko.md) | IntelliJ XML 경로 선택 | 완료 | 완료 | Windows 기본 창과 Chrome |
 | [T-500](work-items/T-500.ko.md) | 재시작 후 Docker 컨테이너 다시 찾기 | 완료 | 완료 | Windows Docker 재시작과 Chrome |
+| [T-510](work-items/T-510.ko.md) | Java 의존성 업그레이드 검증 | 완료 | 미착수 | 미수행 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

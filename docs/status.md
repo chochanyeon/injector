@@ -42,6 +42,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Registry execution check | Implemented | Browser and CLI check declared settings and runner requirements. Both report the IntelliJ module and main class for IDE confirmation. | T-220, T-230, T-320 |
 | Dependency graph | Partially verified | Profile and app filters and direct connection highlighting. Small and large layout checks remain. | T-180 |
 | Verifier | Integrated | The original Gradle upgrade verifier runs from `verifier/`. | T-250 |
+| Java dependency upgrades | Design complete | Planned comparison of resolved dependencies, consumer compatibility, runtime behavior, and upstream release evidence. | [T-510](work-items/T-510.md) |
 | HTTP observation | Implemented for one local edge | CLI recording, paired worktree execution, and Verifier comparison with side-by-side results on the dependency graph. | T-260, T-310 |
 | Correlated request trace | Implemented for local Loki | Compares HTTP and Kafka events across worktrees and identifies missing required events. | T-330 |
 | Local fix verification | Implemented for version 2 scenarios | Checks initial and final state, verifies a named failure and its fix, and saves node startup evidence. | T-350 |
