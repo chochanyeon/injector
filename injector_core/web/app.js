@@ -88,6 +88,7 @@ function buttons() {
   const locked = busy || pickerBusy;
   $('prepare').disabled = locked || !planReady;
   $('check').disabled = locked || checking || !planReady;
+  $('run-config-path').disabled = locked || !planReady || $('run-config-field').hidden;
   $('variant-options').disabled = locked;
   for (const id of ['load','project','registry']) $(id).disabled = locked;
   $('stop').disabled = locked || !selection().project;
@@ -100,7 +101,7 @@ function buttons() {
 function clearPlan(message) {
   containerSelection = null;
   if ($('docker-scope').value !== 'all') refreshContainerMonitor();
-  $('progress').hidden = $('execution-log').hidden = $('ide-hint').hidden = true;
+  $('progress').hidden = $('execution-log').hidden = $('ide-hint').hidden = $('run-config-field').hidden = true;
   $('plan').replaceChildren();
   $('summary').textContent = message;
 }
@@ -180,7 +181,7 @@ async function plan() {
       item.append(number,name,phase); $('plan').append(item);
     });
     $('summary').textContent = `${result.order.length}개 노드`;
-    $('ide-hint').hidden = result.steps.at(-1)?.runner !== 'intellij';
+    $('ide-hint').hidden = $('run-config-field').hidden = result.steps.at(-1)?.runner !== 'intellij';
     badge('badge', '실행 대기');
     if (!selectionWarning) feedback('result', '실행 환경을 준비할 수 있습니다.');
     planReady = true;
@@ -202,6 +203,11 @@ function refreshPlan() {
   return Promise.all([plan(),
     dependencyGraph.update(catalog.project, name, catalog.profiles[name].applications, variants, catalog.registry, $('target').value)]);
 }
+function executionSelection() {
+  const runConfigPath = $('run-config-path').value.trim();
+  return {...selection(), target:$('target').value, profile:$('profile').value, variants,
+    ...(!$('run-config-field').hidden && runConfigPath ? {runConfigPath} : {})};
+}
 async function checkRequirements() {
   const generation = planRequest;
   const result = $('check-result');
@@ -209,11 +215,12 @@ async function checkRequirements() {
   feedback('check-result', '실행 조건을 확인하는 중…', 'pending');
   buttons();
   try {
-    const check = await api('/api/check', {...selection(), target:$('target').value, profile:$('profile').value, variants});
+    const check = await api('/api/check', executionSelection());
     if (generation === planRequest) {
       result.textContent = check.intellij
         ? `IDE 확인 필요 · 등록된 실행 조건을 확인했습니다. IntelliJ에서 모듈 ${check.intellij.module}과 메인 클래스 ${check.intellij.mainClass}를 확인하세요.`
         : `통과 · 선택한 앱과 의존성 ${check.order.length}개 노드의 등록된 실행 조건을 확인했습니다.`;
+      if (check.intellij?.runConfiguration) result.textContent += `\n덮어쓸 파일 · ${check.intellij.runConfiguration}`;
       result.dataset.state = 'success';
     }
   } catch(e) {
@@ -224,10 +231,12 @@ async function checkRequirements() {
   }
 }
 async function targets(preferred) {
+  const previousTarget = $('target').value;
   const profile = catalog.profiles[$('profile').value];
   $('target').replaceChildren(...profile.applications.map(name => new Option(name,name)));
   if (profile.applications.includes(preferred)) $('target').value = preferred;
   else if (profile.targets.length) $('target').value = profile.targets[0];
+  if ($('target').value !== previousTarget) $('run-config-path').value = '';
   variants = {};
   const options = $('variant-options');
   options.replaceChildren();
@@ -251,6 +260,7 @@ async function targets(preferred) {
 async function load(remember = false) {
   const generation = ++loadRequest;
   const profile = $('profile').value, target = $('target').value;
+  const previous = catalog;
   catalog = null; planReady = false; planRequest++; $('variant-picker').hidden = true; buttons();
   badge('project-state', '불러오는 중', 'running');
   clearPlan('프로젝트를 읽는 중…');
@@ -272,6 +282,9 @@ async function load(remember = false) {
     }
     if (generation !== loadRequest) return;
     catalog = result;
+    if (previous && (previous.project !== result.project || previous.registry !== result.registry)) {
+      $('run-config-path').value = '';
+    }
     $('project').title = $('project').value = catalog.project;
     $('registry').title = $('registry').value = catalog.registry;
     $('profile').replaceChildren(...Object.keys(catalog.profiles).map(name => new Option(name,name)));
@@ -406,8 +419,8 @@ function showExecution(job) {
   if (job.status==='succeeded') {
     const result=job.result;
     const instruction = result.externalRunConfiguration
-      ? 'IntelliJ에서 아래 실행 구성을 가져온 뒤 Debug를 누르세요.'
-      : `IntelliJ에서 Injector-${result.profile}-${result.target}를 선택하고 Debug를 누르세요.`;
+      ? 'IntelliJ 프로젝트에서 사용할 실행 구성 경로를 지정한 뒤 준비를 다시 실행하세요.'
+      : `IntelliJ에서 ${result.runConfigurationName ?? `Injector-${result.profile}-${result.target}`}를 선택하고 Debug를 누르세요.`;
     const message = result.status==='stopped' ? 'Injector가 시작한 자원을 종료했습니다.'
       : result.runConfiguration ? `${instruction}\n${result.runConfiguration}` : '앱과 의존성이 준비됐습니다.';
     const count = job.result.order?.length ?? ready;
@@ -433,7 +446,7 @@ async function run(action) {
   }
   busy=true; buttons(); clearTimeout(timer);
   try {
-    const inputs = suite ? suiteSelection() : {...selection(),target:$('target').value,profile:$('profile').value,variants};
+    const inputs = suite ? suiteSelection() : action === 'prepare' ? executionSelection() : selection();
     const job = await api(suite ? '/api/suite/run' : '/api/'+action, inputs);
     ownJob = job.id;
     await poll();
@@ -951,8 +964,12 @@ $('project-form').onsubmit = $('load').onclick = event => { event?.preventDefaul
 $('pick-project').onclick=() => pickPath('project');
 $('pick-registry').onclick=() => pickPath('registry');
 $('profile').onchange=() => targets();
-$('target').onchange=refreshPlan;
+$('target').onchange=() => {
+  $('run-config-path').value = '';
+  return refreshPlan();
+};
 $('project').oninput=$('registry').oninput=() => {
+  $('run-config-path').value = '';
   catalog=null; planReady=false; planRequest++; loadRequest++;
   feedback('check-result', ''); feedback('result', '바뀐 경로를 불러오세요.');
   badge('project-state', '불러오기 필요'); badge('badge', '대기 중');

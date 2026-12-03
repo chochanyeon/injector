@@ -16,6 +16,7 @@
 |---|---|---|---|
 | VM 옵션·환경변수 합성 | 부분 구현 | 레거시 데모는 단순 합성. 일반 등록은 VM/환경/Spring 값의 출처·충돌 검사, process·Compose env·IntelliJ 연결 지원(제한은 T-060) | `injector.py:resolve` |
 | IntelliJ 주입 | 부분 구현 | 데모 XML과 일반 등록의 Spring YAML·전용 XML 생성. 기존 구성 병합·IDE 자동 실행 없음 | `injector.py:generate` |
+| IntelliJ XML 경로 | 구현 | 웹과 CLI에서 IntelliJ 프로젝트 실행 구성 파일의 경로를 지정하고 기존 구성 이름을 유지한다. | T-480 |
 | 모의 API·실제 API 전환 | 부분 구현 | mock/real 두 프로필로 WireMock 또는 Catalog 선택. 일반적인 의존성별 선택 아님 | 데모 `config/project.json` |
 | DB·Kafka·Redis 기동 | 부분 구현 | Compose의 고정 서비스 선택 및 healthcheck 대기. 데모 앱의 실제 인프라 사용은 없음 | 데모 `docker/compose.yaml` |
 | 메인 앱 실행 | 부분 구현 | CLI Java 실행과 Docker 실행. IntelliJ Debug는 개발자가 직접 시작 | `injector.py:main` |

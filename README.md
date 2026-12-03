@@ -274,7 +274,15 @@ python injector.py prepare platform-service --project "<worktree path>" --regist
 python injector.py stop --project "<worktree path>" --registry registries/my-monorepo
 ```
 
-The CLI also accepts an explicit file such as `--registry registries/my-monorepo/local-dev.json`. With an external registry, Injector saves generated Spring YAML, IntelliJ XML, Compose overrides, and session files in a directory under `.local/injector/` scoped to the registry file and worktree. Import the generated run configuration into the IDE for that worktree, then start Debug. [IntelliJ run configuration documentation](https://www.jetbrains.com/help/idea/run-debug-configuration.html#share-run-debug-configurations)
+The CLI also accepts an explicit file such as `--registry registries/my-monorepo/local-dev.json`. By default, with an external registry, Injector saves generated Spring YAML, IntelliJ XML, Compose overrides, and session files in a directory under `.local/injector/` scoped to the registry file and worktree.
+
+For an IntelliJ target, enter the file that IntelliJ reads under **IntelliJ 실행 구성 경로** before preparing. The path can be absolute or relative to the registered IntelliJ `projectPath`, for example `.idea/runConfigurations/MyApp.xml`. An existing destination must be a standalone IntelliJ run configuration. Injector replaces its XML after the dependencies are ready and keeps its existing configuration name. The completion message shows the name to select in IntelliJ and the file that was written. [IntelliJ Application run configurations](https://www.jetbrains.com/help/idea/run-debug-configuration-java-application.html)
+
+```bash
+python injector.py prepare platform-service --project "<worktree path>" --registry registries/my-monorepo --profile local --run-config-path ".idea/runConfigurations/MyApp.xml"
+```
+
+Use the same option with `check` to see the resolved destination before writing.
 
 ### Prepare automatically before IntelliJ Run or Debug
 

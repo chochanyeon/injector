@@ -16,6 +16,7 @@ from .resolution import ResolvedSettings, _spring_leaves, resolve_node, selected
 class RenderedConfig:
     yaml_path: Path | None
     run_path: Path
+    run_name: str
     settings: ResolvedSettings = field(repr=False)
     fingerprint: str = field(repr=False)
     spring_fingerprint: str | None = field(repr=False)
@@ -55,7 +56,26 @@ def _replace_file(path, content):
             temporary.unlink(missing_ok=True)
 
 
-def plan_render(data, project, profile_name, node_id, environ=None, *, allow_plain=False, registry=None):
+def _existing_run_configuration(path):
+    if path.is_symlink():
+        raise RegistryError("IntelliJ configuration destination must not be a symbolic link")
+    if not path.exists():
+        return None, None
+    if not path.is_file():
+        raise RegistryError("IntelliJ configuration destination must be an XML file")
+    try:
+        content = path.read_bytes()
+        root = ET.fromstring(content)
+    except (ET.ParseError, OSError) as error:
+        raise RegistryError("cannot read the existing IntelliJ configuration XML") from error
+    if (root.tag != "component" or root.get("name") != "ProjectRunConfigurationManager"
+            or len(root) != 1 or root[0].tag != "configuration" or not root[0].get("name")):
+        raise RegistryError("selected XML must contain a single IntelliJ run configuration")
+    return root[0].get("name"), sha256(content).digest()
+
+
+def plan_render(data, project, profile_name, node_id, environ=None, *, allow_plain=False, registry=None,
+                run_config_path=None):
     """Validate and serialize the artifacts before touching an existing configuration."""
     settings = resolve_node(data, profile_name, node_id, environ, defer_spring_env=True)
     nodes = {node["id"]: node for node in data["nodes"]}
@@ -87,9 +107,21 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
     storage = path.parent
     yaml_path = directory / profile_name / node_id / "spring-overrides.yml"
     run_folder = directory / ".run" if registry is not None else application / ".run"
-    run_path = run_folder / f"Injector-{profile_name}-{node_id}.run.xml"
+    run_name = f"Injector-{profile_name}-{node_id}"
+    existing_revision = None
+    if run_config_path is None:
+        run_path = run_folder / f"{run_name}.run.xml"
+    else:
+        requested = Path(run_config_path)
+        if requested.suffix.lower() != ".xml" or (requested.anchor and not requested.is_absolute()):
+            raise RegistryError("select an absolute or project-relative IntelliJ XML file path")
+        destination = application / requested
+        run_path = destination.parent.resolve() / destination.name
+        existing_name, existing_revision = _existing_run_configuration(run_path)
+        run_name = existing_name or run_name
     _artifact_path(storage, yaml_path)
-    _artifact_path(storage, run_path)
+    if run_config_path is None:
+        _artifact_path(storage, run_path)
     if settings.spring_properties:
         settings.vm_properties[managed] = yaml_path.as_uri()
         settings.origins["vmProperties"][managed] = "generated/spring-overrides.yml"
@@ -97,7 +129,7 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
         yaml_path = None
 
     component = ET.Element("component", name="ProjectRunConfigurationManager")
-    run = ET.SubElement(component, "configuration", default="false", name=f"Injector-{profile_name}-{node_id}",
+    run = ET.SubElement(component, "configuration", default="false", name=run_name,
                         type="Application", factoryName="Application")
     ET.SubElement(run, "option", name="MAIN_CLASS_NAME", value=execution["mainClass"])
     ET.SubElement(run, "module", name=execution["module"])
@@ -116,14 +148,18 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
 
     def write():
         try:
-            _artifact_path(storage, run_path)
+            if run_config_path is None:
+                _artifact_path(storage, run_path)
             if yaml_path:
                 _artifact_path(storage, yaml_path)
                 previous = yaml_path.read_bytes() if yaml_path.exists() else None
                 _replace_file(yaml_path, content)
             try:
+                if run_config_path is not None and (run_path.parent.resolve() != run_path.parent
+                        or _existing_run_configuration(run_path)[1] != existing_revision):
+                    raise RegistryError("the selected IntelliJ configuration changed during preparation")
                 _replace_file(run_path, xml)
-            except OSError:
+            except (OSError, RegistryError):
                 if yaml_path:
                     if previous is None:
                         yaml_path.unlink()
@@ -131,8 +167,8 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
                         _replace_file(yaml_path, previous)
                 raise
         except OSError as error:
-            raise RegistryError("cannot write generated Spring configuration") from error
+            raise RegistryError("cannot write the generated IntelliJ XML or Spring YAML") from error
 
     fingerprint = sha256(xml + b"\0" + content).hexdigest()
-    return RenderedConfig(yaml_path, run_path, settings, fingerprint,
+    return RenderedConfig(yaml_path, run_path, run_name, settings, fingerprint,
                           sha256(content).hexdigest() if yaml_path else None), write

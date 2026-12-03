@@ -103,6 +103,7 @@ def main():
     parser.add_argument("--candidate-project", type=Path, help="candidate checkout directory for a worktree check or comparison")
     parser.add_argument("--prove-fix", metavar="CHECK_ID", help="require the named check to fail only on the baseline")
     parser.add_argument("--expected-config", help="IntelliJ configuration fingerprint for a before-launch prepare")
+    parser.add_argument("--run-config-path", type=Path, help="IntelliJ XML destination, relative to the IDE project or absolute")
     parser.add_argument("--node", help="node to resolve or render")
     parser.add_argument("--infra", nargs="*", choices=INFRA, default=[])
     parser.add_argument("--main-docker", action="store_true", help="also start the main app in Docker (up only)")
@@ -111,6 +112,8 @@ def main():
     args = parser.parse_args()
     if args.expected_config is not None and (args.command != "prepare" or not args.expected_config):
         parser.error("--expected-config requires prepare and a configuration fingerprint")
+    if args.run_config_path is not None and (args.command not in ("check", "prepare") or args.expected_config is not None):
+        parser.error("--run-config-path requires check or a regular prepare")
     if args.output and args.command not in ("draft-convert", "observe-http", "compare-worktrees", "verify-suite"):
         parser.error("--output requires draft-convert, observe-http, compare-worktrees or verify-suite")
     if args.scenario and args.command not in ("observe-http", "compare-worktrees"):
@@ -236,7 +239,8 @@ def main():
                     parser.error("check requires an application ID and --profile")
                 from injector_core.runtime import check_requirements, parse_variants
                 result = check_requirements(args.project or Path.cwd(), args.target, args.profile,
-                                            variants=parse_variants(args.variant), registry=args.registry)
+                                            variants=parse_variants(args.variant), registry=args.registry,
+                                            run_config_path=args.run_config_path)
                 print(json.dumps(result, indent=2))
             elif args.command == "serve":
                 from injector_core.web import serve
@@ -252,7 +256,7 @@ def main():
                 result = prepare(args.project or Path.cwd(), args.target, args.profile, args.mode,
                                  emit=lambda event: print(json.dumps(event), flush=True),
                                  variants=parse_variants(args.variant), registry=args.registry,
-                                 before_launch=args.expected_config)
+                                 before_launch=args.expected_config, run_config_path=args.run_config_path)
                 print(json.dumps(result, indent=2))
         except (RegistryError, OSError) as error:
             parser.exit(1, f"Injector failed: {error}\n" if isinstance(error, RegistryError) else "Injector failed: local runtime operation failed\n")

@@ -24,6 +24,13 @@ WEB_SELECTION = ASSETS.parent.parent / ".local" / "web-selection.json"
 VERIFICATION_RUNS = ASSETS.parent.parent / ".local" / "verification"
 
 
+def _run_config_options(body):
+    path = body.get("runConfigPath", "")
+    if not isinstance(path, str) or "\x00" in path:
+        raise RegistryError("runConfigPath must be an XML file path")
+    return {"run_config_path": path.strip()} if path.strip() else {}
+
+
 class Control:
     def __init__(self, project, registry, selection_file, restore_selection):
         self.selection = {"project": str(Path(project).resolve()),
@@ -159,6 +166,7 @@ class Control:
         registry = self.registry_for(body)
         if action == "prepare" and not all(isinstance(body.get(key), str) for key in ("target", "profile")):
             raise RegistryError("target and profile are required")
+        run_config_options = _run_config_options(body) if action == "prepare" else {}
         if action == "suite":
             suite_inputs = self.suite_inputs(body)
             destination = VERIFICATION_RUNS / secrets.token_hex(8)
@@ -184,7 +192,7 @@ class Control:
             try:
                 if action == "prepare":
                     result = prepare(project, body["target"], profile=body["profile"], emit=emit,
-                                     variants=body.get("variants"), registry=registry)
+                                     variants=body.get("variants"), registry=registry, **run_config_options)
                 elif action == "suite":
                     from verifier.worktree_suite import SuitePreflightError, verify_suite
                     try:
@@ -344,7 +352,8 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
                         raise RegistryError("project, target and profile are required")
                     inspect = container_status if action == "containers" else check_requirements
                     result = inspect(body["project"], body["target"], body["profile"],
-                                                variants=body.get("variants"), registry=control.registry_for(body))
+                                     variants=body.get("variants"), registry=control.registry_for(body),
+                                     **(_run_config_options(body) if action == "check" else {}))
                     return self.respond(200, result)
                 job_id = control.start("suite" if self.path == "/api/suite/run" else action, body)
                 self.respond(202, {"id": job_id, "status": "running"})

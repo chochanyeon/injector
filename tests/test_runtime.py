@@ -473,6 +473,39 @@ class RuntimeTests(unittest.TestCase):
         result = prepare(self.root, 'main', mode='dummy')
         self.assertIn('file:./local-config/', Path(result['runConfiguration']).read_text())
 
+    def test_explicit_intellij_xml_is_replaced_after_prepare_with_external_registry(self):
+        worktree = self.root / 'source worktree'
+        app = worktree / 'app'
+        app.mkdir(parents=True)
+        self.data['schemaVersion'] = '1.1'
+        main = self.data['nodes'][0]['variants']['local']
+        main['execution'] = {'type': 'intellij', 'projectPath': 'app', 'module': 'probe', 'mainClass': 'example.Main'}
+        main['springProperties'] = {'demo.message': 'replacement value'}
+        write_registry(self.root, self.data)
+        registry = self.root / 'registry.json'
+        relative = Path('.idea/runConfigurations/Local Debug.xml')
+        output = app / relative
+        output.parent.mkdir(parents=True)
+        original = '<component name="ProjectRunConfigurationManager"><configuration name="Local Debug"/></component>'
+        output.write_text(original, encoding='utf-8')
+        report = check_requirements(worktree, 'main', 'dummy', registry=registry, run_config_path=relative)
+        self.assertEqual(Path(report['intellij']['runConfiguration']), output.resolve())
+        self.assertEqual(output.read_text(encoding='utf-8'), original)
+        try:
+            result = prepare(worktree, 'main', 'dummy', registry=registry, run_config_path=output)
+            self.assertEqual(Path(result['runConfiguration']), output.resolve())
+            self.assertEqual(result['runConfigurationName'], 'Local Debug')
+            self.assertFalse(result['externalRunConfiguration'])
+            xml = output.read_text(encoding='utf-8')
+            self.assertIn('name="Local Debug"', xml)
+            self.assertIn('value="example.Main"', xml)
+            yaml_file = runtime_directory(worktree, registry) / 'dummy/main/spring-overrides.yml'
+            self.assertIn(yaml_file.as_uri(), xml)
+            self.assertTrue(yaml_file.is_file())
+            self.assertFalse((app / '.run').exists())
+        finally:
+            stop(worktree, registry=registry)
+
     def test_reprepare_stops_previous_owned_processes(self):
         prepare(self.root, 'main', mode='dummy')
         old = json.loads((self.root / '.local/injector/session.json').read_text())

@@ -13,7 +13,7 @@ import yaml
 
 import injector
 from injector_core.registry import RegistryError, load_registry
-from injector_core.rendering import render_node
+from injector_core.rendering import plan_render, render_node
 from injector_core.resolution import resolve_node
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +72,23 @@ class SpringRenderingTest(unittest.TestCase):
         self.assertEqual(content["probe.options"], {"enabled": True, "items": [1, {"name": "한글"}]})
         self.assertEqual(content["probe.message"], "profile override")
         self.assertIn("overrides/spring-probe", result.settings.origins["springProperties"]["probe.message"])
+
+    def test_explicit_xml_rejects_other_xml_and_preserves_a_concurrent_edit(self):
+        target = self.root / "debug.run.xml"
+        target.write_text("<project/>", encoding="utf-8")
+        with self.assertRaisesRegex(RegistryError, "single IntelliJ run configuration"):
+            plan_render(self.data, self.root, "local", "spring-probe", environ={}, run_config_path=target)
+        self.assertEqual(target.read_text(encoding="utf-8"), "<project/>")
+
+        original = '<component name="ProjectRunConfigurationManager"><configuration name="Debug"/></component>'
+        target.write_text(original, encoding="utf-8")
+        result, write = plan_render(self.data, self.root, "local", "spring-probe", environ={}, run_config_path=target)
+        revision = original.replace('name="Debug"', 'name="Debug" type="Application"')
+        target.write_text(revision, encoding="utf-8")
+        with self.assertRaisesRegex(RegistryError, "changed during preparation"):
+            write()
+        self.assertEqual(target.read_text(encoding="utf-8"), revision)
+        self.assertFalse(result.yaml_path.exists())
 
     def test_spring_injection_uses_dependency_endpoint(self):
         dependency = copy.deepcopy(self.data["nodes"][0])

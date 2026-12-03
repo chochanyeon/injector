@@ -556,11 +556,13 @@ def _wait(variant, alive, healthy):
 
 
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
-               injection_urls=None):
+               injection_urls=None, run_config_path=None):
     profile = plan["profile"]
     nodes = {node["id"]: node for node in data["nodes"]}
     selected = [(step["node"], selected_variant(nodes, data["profiles"][profile], step["node"])[1])
                 for step in plan["steps"]]
+    if run_config_path is not None and plan["steps"][-1]["runner"] != "intellij":
+        raise RegistryError("a configuration output path requires an IntelliJ target")
     if check_hosts:
         check_resolution(data, (variant for _, variant in selected), root)
     prepared = []
@@ -580,7 +582,8 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
             if kind == "intellij":
                 if node != target:
                     raise RegistryError("an IntelliJ dependency needs a process or compose variant")
-                artifact, write_config = plan_render(data, root, profile, node, allow_plain=True, registry=registry)
+                artifact, write_config = plan_render(data, root, profile, node, allow_plain=True, registry=registry,
+                                                     run_config_path=run_config_path)
             else:
                 if settings.spring_properties:
                     raise RegistryError("runtime Spring YAML currently requires an IntelliJ target")
@@ -644,17 +647,19 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
     return prepared, artifact, write_config
 
 
-def check_requirements(project, target, profile, *, variants=None, registry=None):
+def check_requirements(project, target, profile, *, variants=None, registry=None, run_config_path=None):
     """Check declared requirements without starting resources or writing artifacts."""
     if not target:
         raise RegistryError("select an application target")
     root = Path(project).resolve()
     data, plan = select_plan(root, target, profile, variants=variants, registry=registry)
-    prepared, _, _ = _preflight(data, plan, root, target, registry)
+    prepared, artifact, _ = _preflight(data, plan, root, target, registry, run_config_path=run_config_path)
     execution = prepared[-1][1]["execution"]
     result = {"order": plan["order"]}
     if execution["type"] == "intellij":
         result["intellij"] = {"module": execution["module"], "mainClass": execution["mainClass"]}
+        if run_config_path is not None:
+            result["intellij"]["runConfiguration"] = str(artifact.run_path)
     return result
 
 
@@ -727,9 +732,11 @@ def ide_tool(project, target, profile, *, variants=None, registry=None):
 
 
 def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *,
-            variants=None, registry=None, before_launch=None, observation=None):
+            variants=None, registry=None, before_launch=None, observation=None, run_config_path=None):
     if target is None:
         raise RegistryError("prepare requires an application target")
+    if run_config_path is not None and (before_launch is not None or observation is not None):
+        raise RegistryError("a configuration output path requires a regular prepare")
     root = Path(project).resolve()
     data, plan = select_plan(root, target, profile, mode, variants=variants, registry=registry)
     profile = plan["profile"]
@@ -746,7 +753,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         compose_fingerprints = {} if before_launch is not None else None
         prepared, artifact, write_config = _preflight(data, plan, root, target, registry, check_hosts=True,
                                                      compose_fingerprints=compose_fingerprints,
-                                                     injection_urls=injection_urls)
+                                                     injection_urls=injection_urls, run_config_path=run_config_path)
         _verify_daemon(previous)
         daemon = _compose_conflicts(prepared, previous, root)
         ide_key = None
@@ -836,9 +843,11 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                 _save(directory, session)
             if prepared[-1][1]["execution"]["type"] == "intellij":
                 result["runConfiguration"] = str(artifact.run_path)
-                result["externalRunConfiguration"] = registry is not None
-                result["next"] = ("IntelliJ: import the generated configuration and press Debug" if registry is not None
-                                  else f"IntelliJ: select Injector-{profile}-{target} and press Debug")
+                result["runConfigurationName"] = artifact.run_name
+                result["externalRunConfiguration"] = registry is not None and run_config_path is None
+                result["next"] = ("Set --run-config-path to a run configuration in the IntelliJ project."
+                                  if result["externalRunConfiguration"]
+                                  else f"IntelliJ: select {artifact.run_name} and press Debug")
             return result
         except BaseException as error:
             emit({"phase": "rollback"})

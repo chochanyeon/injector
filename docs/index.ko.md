@@ -60,6 +60,7 @@
 | [T-450](work-items/T-450.ko.md) | Docker 컨테이너 준비 상태 관측 | 완료 | 완료 | Windows Docker와 Chrome |
 | [T-460](work-items/T-460.ko.md) | 의존성 그래프에 Docker 실행 상태 표시 | 완료 | 완료 | Windows Docker와 Chrome |
 | [T-470](work-items/T-470.ko.md) | 종료 완료와 준비 완료 표시 | 완료 | 완료 | Windows Docker와 Chrome |
+| [T-480](work-items/T-480.ko.md) | 지정한 경로에 IntelliJ 실행 구성 쓰기 | 완료 | 완료 | Windows CLI와 Chrome |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

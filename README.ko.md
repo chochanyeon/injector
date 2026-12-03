@@ -283,7 +283,15 @@ python injector.py prepare platform-service --project "<워크트리 경로>" --
 python injector.py stop --project "<워크트리 경로>" --registry registries/my-monorepo
 ```
 
-CLI에서도 `--registry registries/my-monorepo/local-dev.json`처럼 파일을 직접 지정할 수 있다. 외부 Registry를 쓰면 Injector가 생성하는 Spring YAML, IntelliJ 실행 XML, Compose override와 세션 파일은 Registry 폴더의 `.local/injector/` 아래에서 Registry 파일과 워크트리 조합별로 저장된다. IntelliJ 대상은 결과에 표시된 실행 구성을 해당 워크트리의 IDE에서 가져와 Debug한다. [IntelliJ 실행 구성 문서](https://www.jetbrains.com/help/idea/run-debug-configuration.html#share-run-debug-configurations)
+CLI에서도 `--registry registries/my-monorepo/local-dev.json`처럼 파일을 직접 지정할 수 있다. 외부 Registry를 쓰면 Spring YAML, IntelliJ 실행 XML, Compose override와 세션 파일은 기본적으로 Registry 폴더의 `.local/injector/` 아래에서 Registry 파일과 워크트리 조합별로 저장된다.
+
+IntelliJ 대상은 준비 전에 **IntelliJ 실행 구성 경로**에 IDE가 읽을 파일을 입력할 수 있다. 절대 경로나 `.idea/runConfigurations/MyApp.xml`처럼 등록된 IntelliJ `projectPath` 기준 상대 경로를 사용한다. 이미 파일이 있으면 단독 IntelliJ 실행 구성 XML이어야 한다. 의존성 준비가 끝나면 기존 구성 이름을 유지하고 XML을 교체한다. 완료 메시지는 IntelliJ에서 선택할 이름과 저장한 경로를 표시한다. [IntelliJ Application 실행 구성](https://www.jetbrains.com/help/idea/run-debug-configuration-java-application.html)
+
+```bash
+python injector.py prepare platform-service --project "<worktree path>" --registry registries/my-monorepo --profile local --run-config-path ".idea/runConfigurations/MyApp.xml"
+```
+
+`check`에도 같은 옵션을 주면 저장하기 전에 실제 절대 경로를 확인할 수 있다.
 
 ### IntelliJ 실행·디버그 전에 자동 준비
 
