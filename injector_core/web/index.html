@@ -54,8 +54,11 @@
       <p id="ide-hint" class="hint" hidden>준비가 끝나면 IntelliJ에서 Debug로 실행하세요.</p>
       <div id="run-config-field" hidden>
         <label for="run-config-path">IntelliJ 실행 구성 경로</label>
-        <input id="run-config-path" type="text" placeholder=".idea/runConfigurations/MyApp.xml" spellcheck="false" autocomplete="off"
-               aria-describedby="run-config-hint" disabled>
+        <div class="path-row">
+          <input id="run-config-path" type="text" placeholder=".idea/runConfigurations/MyApp.xml" spellcheck="false" autocomplete="off"
+                 aria-describedby="run-config-hint" disabled>
+          <button id="pick-run-config" class="secondary" type="button" aria-label="IntelliJ 실행 구성 파일 선택" disabled>파일 선택</button>
+        </div>
         <p id="run-config-hint" class="hint">IntelliJ 프로젝트의 실행 구성 파일 경로를 입력하세요. 상대 경로는 IntelliJ 프로젝트 폴더 기준이며, 준비 시 기존 XML을 덮어씁니다.</p>
       </div>
       <div class="execution-actions">

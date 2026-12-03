@@ -128,6 +128,31 @@ test('registry selection loads the exact path returned by the picker', async () 
   assert.deepEqual(Array.from(selection), [registry, true]);
 });
 
+test('the IntelliJ path picker preserves cancellation and sends the selected path to prepare', async () => {
+  const path = 'C:/source tree/IDE/새 구성.xml';
+  const requests = [];
+  const selections = [null, path];
+  const page = browser(async (url, options) => {
+    requests.push([url, options?.body ? JSON.parse(options.body) : null]);
+    return {ok:true, json:async () => url === '/api/project/pick' ? {project:selections.shift()}
+      : url === '/api/prepare' ? {id:'prepared'} : {status:'idle'}};
+  });
+  page.element('project').value = 'C:/source tree';
+  page.element('registry').value = 'C:/settings/registry.json';
+  page.element('profile').value = 'dev';
+  page.element('target').value = 'app';
+  page.element('run-config-path').value = '.idea/runConfigurations/Old.xml';
+  await page.element('pick-run-config').onclick();
+  assert.equal(page.element('run-config-path').value, '.idea/runConfigurations/Old.xml');
+  await page.element('pick-run-config').onclick();
+  assert.equal(page.element('run-config-path').value, path);
+  assert.deepEqual(requests[1], ['/api/project/pick', {kind:'run-config', project:'C:/source tree',
+    registry:'C:/settings/registry.json', profile:'dev', target:'app', variants:{}, runConfigPath:'.idea/runConfigurations/Old.xml'}]);
+  await page.element('prepare').onclick();
+  assert.deepEqual(requests.map(([url]) => url), ['/api/project/pick', '/api/project/pick', '/api/prepare', '/api/job']);
+  assert.equal(requests[2][1].runConfigPath, path);
+});
+
 test('manual load saves both paths while startup loads them without saving', async () => {
   const paths = {project: 'C:\\source tree', registry: 'C:\\registries\\local.json'};
   const requests = [];

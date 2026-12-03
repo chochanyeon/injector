@@ -336,6 +336,42 @@ class WebTests(unittest.TestCase):
             picker.return_value = str(project / 'missing')
             self.assertEqual(self.request(endpoint, body, headers)[0], 400)
 
+    def test_intellij_destination_picker_uses_the_selected_variant_and_only_returns_a_path(self):
+        root = Path(self.temporary.name).resolve()
+        worktree = root / 'source tree'
+        app = worktree / 'nested app'
+        app.mkdir(parents=True)
+        registry = root / 'registry.json'
+        data = json.loads(registry.read_bytes())
+        variants = data['nodes'][0]['variants']
+        variants['ide'] = {**variants['local'], 'execution': {
+            'type': 'intellij', 'projectPath': 'nested app', 'module': 'app', 'mainClass': 'example.Main'}}
+        registry.write_text(json.dumps(data), encoding='utf-8')
+        endpoint = '/api/project/pick'
+        body = {'kind': 'run-config', 'project': str(worktree), 'registry': str(registry),
+                'profile': 'dummy', 'target': 'main', 'variants': {'main': 'ide'}}
+        headers = {'X-Injector-Token': json.loads(self.request('/api/info')[1])['token']}
+        fresh = app / '새 구성.xml'
+        existing = app / '기존 구성.xml'
+        existing.write_text('<component name="ProjectRunConfigurationManager"/>', encoding='utf-8')
+        with patch('injector_core.web.choose_run_configuration_file') as picker:
+            self.assertEqual(self.request(endpoint, body)[0], 403)
+            self.assertEqual(self.request(endpoint, {**body, 'variants': {}}, headers)[0], 400)
+            picker.assert_not_called()
+            picker.return_value = None
+            status, response = self.request(endpoint, body, headers)
+            self.assertEqual((status, json.loads(response)), (200, {'project': None}))
+            picker.assert_called_once_with(app / '.idea/runConfigurations/Injector-dummy-main.xml')
+            for selected in (existing, fresh):
+                picker.return_value = str(selected)
+                status, response = self.request(endpoint, {**body, 'runConfigPath': existing.name}, headers)
+                self.assertEqual((status, json.loads(response)), (200, {'project': str(selected)}))
+                picker.assert_called_with(existing)
+            picker.return_value = str(app / 'not-xml.json')
+            self.assertEqual(self.request(endpoint, body, headers)[0], 400)
+        self.assertFalse(fresh.exists())
+        self.assertTrue(existing.read_text(encoding='utf-8').startswith('<component'))
+
     def test_central_registry_editor_catalog_and_graph_use_the_selected_worktree(self):
         storage = Path(self.temporary.name).resolve()
         worktree = storage / 'source tree'

@@ -1,4 +1,4 @@
-"""Ask the desktop running Injector for a project directory or registry file."""
+"""Ask the desktop running Injector for a directory or file path."""
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +12,8 @@ on run argv
         set initialFolder to (POSIX file (item 1 of argv)) as alias
         if (item 2 of argv) is "project" then
             set selectedItem to choose folder with prompt "Injector에서 사용할 폴더를 선택하세요." default location initialFolder
+        else if (item 2 of argv) is "run-config" then
+            set selectedItem to choose file name with prompt "IntelliJ 실행 구성 XML의 위치를 선택하세요." default name (item 3 of argv) default location initialFolder
         else
             set caption to "Registry 파일을 선택하세요."
             if (item 2 of argv) is "suite" then set caption to "스위트 JSON 파일을 선택하세요."
@@ -38,10 +40,17 @@ def choose_suite_file(initial):
     return _choose_path(initial, "suite")
 
 
-def _choose_path(initial, kind):
+def choose_run_configuration_file(initial):
+    path = Path(initial)
+    return _choose_path(path.parent, "run-config", path.name)
+
+
+def _choose_path(initial, kind, filename=None):
     try:
         start = Path(initial).resolve()
-        if kind != "project" and not start.is_dir():
+        if kind == "run-config":
+            start = next((directory for directory in (start, *start.parents) if directory.is_dir()), Path.home())
+        elif kind != "project" and not start.is_dir():
             start = start.parent
         if not start.is_dir():
             start = Path.home()
@@ -56,6 +65,8 @@ def _choose_path(initial, kind):
         command = ["/usr/bin/osascript", "-e", MACOS_SCRIPT, str(start), kind]
     else:
         raise RegistryError("선택 창은 Windows와 macOS에서 지원합니다. 경로를 직접 입력하세요.")
+    if filename is not None:
+        command.append(filename)
 
     try:
         result = subprocess.run(command, **options)

@@ -17,6 +17,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | JVM and environment merge | Partial | Legacy merge. Registry supports provenance and conflict checks for JVM, environment, and Spring settings. Runner limits are in T-060. | `injector.py:resolve` |
 | IntelliJ injection | Implemented for Application configurations | Generates XML and Spring YAML. A configured local External Tool prepares dependencies before Run or Debug. | T-060, T-120 |
 | IntelliJ XML destination | Implemented | Dashboard and CLI can write directly to an IntelliJ project file and preserve the existing configuration name. | T-480 |
+| IntelliJ XML destination picker | Implemented | The dashboard opens a desktop dialog to select an existing or new XML path. | T-490 |
 | Legacy real or mocked API | Partial | The mock or real profile chooses WireMock or Catalog. | Demo `config/project.json` |
 | DB, Kafka, and Redis startup | Partial | Fixed Compose services with healthchecks. The demo app does not use those services directly. | Demo `docker/compose.yaml` |
 | Main app | Partial | CLI Java and Docker paths. Developers start IntelliJ Debug. | `injector.py:main` |

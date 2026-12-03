@@ -278,6 +278,8 @@ The CLI also accepts an explicit file such as `--registry registries/my-monorepo
 
 For an IntelliJ target, enter the file that IntelliJ reads under **IntelliJ 실행 구성 경로** before preparing. The path can be absolute or relative to the registered IntelliJ `projectPath`, for example `.idea/runConfigurations/MyApp.xml`. An existing destination must be a standalone IntelliJ run configuration. Injector replaces its XML after the dependencies are ready and keeps its existing configuration name. The completion message shows the name to select in IntelliJ and the file that was written. [IntelliJ Application run configurations](https://www.jetbrains.com/help/idea/run-debug-configuration-java-application.html)
 
+Use **파일 선택** beside the field to choose an existing XML or name a new file in the desktop dialog on Windows or macOS. It opens in the IntelliJ configuration directory when it exists and uses the field's current path if one is entered. **실행 환경 준비** writes the chosen XML.
+
 ```bash
 python injector.py prepare platform-service --project "<worktree path>" --registry registries/my-monorepo --profile local --run-config-path ".idea/runConfigurations/MyApp.xml"
 ```

@@ -89,6 +89,7 @@ function buttons() {
   $('prepare').disabled = locked || !planReady;
   $('check').disabled = locked || checking || !planReady;
   $('run-config-path').disabled = locked || !planReady || $('run-config-field').hidden;
+  $('pick-run-config').disabled = $('run-config-path').disabled || !token || editorBusy;
   $('variant-options').disabled = locked;
   for (const id of ['load','project','registry']) $(id).disabled = locked;
   $('stop').disabled = locked || !selection().project;
@@ -308,14 +309,17 @@ async function pickPath(kind, inEditor = false, field = kind, buttonId = inEdito
   if (busy || editorBusy || pickerBusy) return;
   const button = $(buttonId);
   const caption = button.textContent;
+  const runConfig = kind === 'run-config';
   let project;
   pickerBusy = true;
   button.textContent = '선택 중…';
   buttons();
   try {
-    ({project} = await api('/api/project/pick', {kind, project:(inEditor && editor?.project) || $(field).value.trim()}));
+    const input = runConfig ? {kind, ...executionSelection()} : {kind, project:(inEditor && editor?.project) || $(field).value.trim()};
+    ({project} = await api('/api/project/pick', input));
   } catch (e) {
     if (inEditor) registryStatus(e.message, 'error');
+    else if (runConfig) feedback('check-result', e.message, 'error');
     else if (field.startsWith('suite-')) feedback('suite-result', e.message, 'error');
     else error(e.message);
     return;
@@ -331,6 +335,7 @@ async function pickPath(kind, inEditor = false, field = kind, buttonId = inEdito
     if (editor?.project !== project) return;
   }
   $(field).value = project;
+  if (runConfig) return feedback('check-result', '');
   if (field.startsWith('suite-')) return suiteChanged();
   await load(true);
 }
@@ -963,6 +968,8 @@ $('observation-baseline').onchange = $('observation-candidate').onchange = clear
 $('project-form').onsubmit = $('load').onclick = event => { event?.preventDefault(); return load(true); };
 $('pick-project').onclick=() => pickPath('project');
 $('pick-registry').onclick=() => pickPath('registry');
+$('pick-run-config').onclick=() => pickPath('run-config', false, 'run-config-path');
+$('run-config-path').oninput=() => feedback('check-result', '');
 $('profile').onchange=() => targets();
 $('target').onchange=() => {
   $('run-config-path').value = '';

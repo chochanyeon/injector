@@ -74,6 +74,21 @@ def _existing_run_configuration(path):
     return root[0].get("name"), sha256(content).digest()
 
 
+def intellij_project_directory(root, execution):
+    application = _project_path(root, execution["projectPath"], "IntelliJ projectPath").resolve()
+    if not application.is_dir():
+        raise RegistryError("IntelliJ projectPath must be an existing directory inside the project")
+    return application
+
+
+def run_configuration_path(application, value):
+    requested = Path(value)
+    if requested.suffix.lower() != ".xml" or (requested.anchor and not requested.is_absolute()):
+        raise RegistryError("select an absolute or project-relative IntelliJ XML file path")
+    destination = application / requested
+    return destination.parent.resolve() / destination.name
+
+
 def plan_render(data, project, profile_name, node_id, environ=None, *, allow_plain=False, registry=None,
                 run_config_path=None):
     """Validate and serialize the artifacts before touching an existing configuration."""
@@ -99,9 +114,7 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
         raise RegistryError("Spring rendering cannot combine an opaque application JSON override")
 
     root = Path(project).resolve()
-    application = _project_path(root, execution["projectPath"], "IntelliJ projectPath").resolve()
-    if not application.is_dir():
-        raise RegistryError("IntelliJ projectPath must be an existing directory inside the project")
+    application = intellij_project_directory(root, execution)
     path = registry_path(root, registry)
     directory = partitioned_runtime_directory(root, path) if registry is not None else runtime_directory(root)
     storage = path.parent
@@ -112,11 +125,7 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
     if run_config_path is None:
         run_path = run_folder / f"{run_name}.run.xml"
     else:
-        requested = Path(run_config_path)
-        if requested.suffix.lower() != ".xml" or (requested.anchor and not requested.is_absolute()):
-            raise RegistryError("select an absolute or project-relative IntelliJ XML file path")
-        destination = application / requested
-        run_path = destination.parent.resolve() / destination.name
+        run_path = run_configuration_path(application, run_config_path)
         existing_name, existing_revision = _existing_run_configuration(run_path)
         run_name = existing_name or run_name
     _artifact_path(storage, yaml_path)

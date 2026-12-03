@@ -8,13 +8,14 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import ProxyHandler, build_opener
 import webbrowser
 
-from .folder_picker import choose_project_folder, choose_registry_file, choose_suite_file
+from .folder_picker import choose_project_folder, choose_registry_file, choose_run_configuration_file, choose_suite_file
 from .loopback import LoopbackHTTPServer
 from .observation_contract import MAX_OBSERVATION_BYTES, decode_document
 from .registry import RegistryError, _parse_json, registry_path
 from .registry_completion import complete_registry
 from .registry_editor import MAX_BYTES, RegistryConflict, open_registry, save_registry, validate_registry
-from .rendering import _artifact_path, _replace_file
+from .rendering import _artifact_path, _replace_file, intellij_project_directory, run_configuration_path
+from .resolution import selected_variant
 from .runtime import (check_requirements, container_status, parse_variants, prepare, project_info,
                       running_containers, select_plan, stop)
 
@@ -92,13 +93,15 @@ class Control:
         if not isinstance(initial, str):
             raise RegistryError("project path must be a string")
         kind = body.get("kind", "project")
-        if kind not in ("project", "registry", "suite"):
+        if kind not in ("project", "registry", "suite", "run-config"):
             raise RegistryError("unknown picker kind")
         with self.lock:
             self._require_running_server()
             if not self.picker_lock.acquire(blocking=False):
                 raise RegistryConflict("선택 창이 이미 열려 있습니다.")
         try:
+            if kind == "run-config":
+                return {"project": self.pick_run_configuration(body)}
             default = self.selection["project"]
             if kind == "registry":
                 default = self.selection["registry"] or str(REGISTRIES if REGISTRIES.is_dir() else REGISTRIES.parent)
@@ -117,6 +120,32 @@ class Control:
             return {"project": str(folder)}
         finally:
             self.picker_lock.release()
+
+    def pick_run_configuration(self, body):
+        project, target, profile = (body.get(key) for key in ("project", "target", "profile"))
+        if not all(isinstance(value, str) and value.strip() for value in (project, target, profile)):
+            raise RegistryError("select an IntelliJ target first")
+        root = Path(project).resolve()
+        data, _ = select_plan(root, target, profile, variants=body.get("variants"), registry=self.registry_for(body))
+        nodes = {node["id"]: node for node in data["nodes"]}
+        _, variant = selected_variant(nodes, data["profiles"][profile], target)
+        execution = variant["execution"]
+        if execution["type"] != "intellij":
+            raise RegistryError("select an IntelliJ target first")
+        application = intellij_project_directory(root, execution)
+        initial = application / ".idea" / "runConfigurations" / f"Injector-{profile}-{target}.xml"
+        if current := _run_config_options(body).get("run_config_path"):
+            try:
+                initial = run_configuration_path(application, current)
+            except (RegistryError, OSError, RuntimeError):
+                pass
+        selected = choose_run_configuration_file(initial)
+        if selected is None:
+            return None
+        path = run_configuration_path(application, selected)
+        if path.is_dir() or path.is_symlink():
+            raise RegistryError("IntelliJ configuration destination must be an XML file")
+        return str(path)
 
     def registry_for(self, body):
         registry = body.get("registry", self.selection["registry"])
