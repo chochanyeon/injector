@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "reviewedRevision": "b5219c4b71ac4a8912871415498e01a5705b6e33",
+  "scopes": ["verifier", "examples/spring-config"],
+  "targets": [
+    {
+      "id": "verifier-gradle",
+      "coordinate": "org.springframework.boot:spring-boot-dependencies",
+      "baseline": "3.5.7",
+      "candidate": "4.0.0",
+      "versionBasis": "declared",
+      "coverage": "partial",
+      "coverageNote": "Reviewed 3.5.8, the 4.0.0 release, and the 3.5-to-4.0 migration guide. A saved Gradle test classpath independently shows Boot 3.5.7 and Jackson 2.19.2, with no checkout identity or candidate classpath in that artifact. Managed dependency and advisory parity were not exhaustively reviewed.",
+      "locations": [{"path": "verifier/build.gradle", "line": 9, "literal": "spring-boot-dependencies:3.5.7"}],
+      "sourceIds": ["boot-358", "boot-400", "migration", "gradle-test-classpath"]
+    },
+    {
+      "id": "spring-probe-maven",
+      "coordinate": "org.springframework.boot:spring-boot-starter-parent",
+      "baseline": "3.5.16",
+      "candidate": "4.0.0",
+      "versionBasis": "declared",
+      "coverage": "partial",
+      "coverageNote": "Reviewed the migration guide, both GA release dates, published management for Spring Framework and one matching advisory. The 3.5.16 baseline was published after 4.0.0. Fix parity across the two release branches is incomplete.",
+      "locations": [{"path": "examples/spring-config/pom.xml", "line": 7, "literal": "3.5.16"}],
+      "sourceIds": ["boot-3516", "boot-400", "boot-3516-bom", "migration", "spring-advisory"]
+    }
+  ],
+  "sources": [
+    {
+      "id": "migration", "kind": "migration",
+      "reference": "https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide",
+      "detail": "Boot 4 recommends the dedicated MVC starter, changes the default Jackson generation, and documents transitional Jackson 2 support."
+    },
+    {
+      "id": "boot-358", "kind": "release",
+      "reference": "https://github.com/spring-projects/spring-boot/releases/tag/v3.5.8",
+      "detail": "Reviewed the 3.5 patch release near the 4.0 branch cut. The highlighted Testcontainers Docker fix does not match a dependency or code path found in the selected build scopes."
+    },
+    {
+      "id": "boot-3516", "kind": "release",
+      "reference": "https://spring.io/blog/2026/06/25/spring-boot-3-5-16-available-now/",
+      "detail": "The baseline parent release was published on 2026-06-25."
+    },
+    {
+      "id": "boot-3516-bom", "kind": "dependency-management",
+      "reference": "https://central.sonatype.com/artifact/org.springframework.boot/spring-boot-dependencies/3.5.16",
+      "detail": "The published baseline BOM manages Spring Framework 6.2.19. The consumer could override it."
+    },
+    {
+      "id": "boot-400", "kind": "release",
+      "reference": "https://github.com/spring-projects/spring-boot/releases/tag/v4.0.0",
+      "detail": "The target GA release was published on 2025-11-20. The release records Spring Framework 7.0.1."
+    },
+    {
+      "id": "boot-400-bom", "kind": "dependency-management",
+      "reference": "https://central.sonatype.com/artifact/org.springframework.boot/spring-boot-dependencies/4.0.0",
+      "detail": "The published candidate BOM manages Spring Framework 7.0.1 and imports JUnit BOM 6.0.1. This is management evidence."
+    },
+    {
+      "id": "starter-400", "kind": "dependency-management",
+      "reference": "https://github.com/spring-projects/spring-boot/blob/v4.0.0/starter/spring-boot-starter-web/build.gradle",
+      "detail": "The legacy web starter remains present in the exact candidate tag, is deprecated and uses the Boot Jackson starter."
+    },
+    {
+      "id": "rewrite", "kind": "recipe",
+      "reference": "https://github.com/openrewrite/rewrite-spring/blob/main/src/main/resources/META-INF/rewrite/spring-boot-40.yml",
+      "detail": "Reviewed the upstream source rule that maps spring-boot-starter-web to spring-boot-starter-webmvc. It is a recipe source snapshot. No recipe output is available."
+    },
+    {
+      "id": "spring-advisory", "kind": "advisory",
+      "reference": "https://spring.io/security/cve-2026-41841/",
+      "detail": "The vendor specifies affected releases and lists fixed versions 6.2.19 on the 6.2 line and 7.0.8 on the 7.0 line."
+    },
+    {
+      "id": "gradle-test-classpath", "kind": "dependency-graph",
+      "reference": "Existing local verifier/build/tmp/test/verifier-classpath.json",
+      "detail": "Read the saved Gradle test classpath only. The 56 artifact entries include Boot 3.5.7, Jackson databind 2.19.2, Spring Test 6.2.12 and JUnit Jupiter 5.12.2. No producing commit or candidate output is embedded."
+    }
+  ],
+  "findings": [
+    {
+      "title": "Verifier discovers Jackson 2 application mapper beans by type",
+      "priority": "high", "applicability": "observed",
+      "action": "Decide whether Verifier should support Jackson 3, or migrate the target with the transitional Jackson 2 module. Review report serialization and application mapper discovery independently, then specify mapper and HTTP JSON expectations for a later run.",
+      "targetIds": ["verifier-gradle"], "sourceIds": ["migration", "gradle-test-classpath"],
+      "locations": [
+        {"path": "verifier/src/test/java/upgrade/verifier/UpgradeConsistencyVerifierTest.java", "line": 7, "literal": "com.fasterxml.jackson.databind.ObjectMapper"},
+        {"path": "verifier/src/test/java/upgrade/verifier/UpgradeConsistencyVerifierTest.java", "line": 47, "literal": "ObjectMapper REPORT"},
+        {"path": "verifier/src/test/java/upgrade/verifier/UpgradeConsistencyVerifierTest.java", "line": 89, "literal": "getBeansOfType(ObjectMapper.class)"}
+      ]
+    },
+    {
+      "title": "The Maven candidate may lose a fix present in the baseline's managed Framework",
+      "priority": "high", "applicability": "possible",
+      "action": "Compare the approved candidate's managed and resolved Spring Framework version with the affected intervals before adopting it. Published management moves from 6.2.19 to 7.0.1 in this comparison. Treat the advisory's app-specific prerequisites as a separate check.",
+      "targetIds": ["spring-probe-maven"], "sourceIds": ["boot-3516", "boot-3516-bom", "boot-400", "boot-400-bom", "spring-advisory"],
+      "locations": [{"path": "examples/spring-config/pom.xml", "line": 7, "literal": "3.5.16"}]
+    },
+    {
+      "title": "Both builds still declare the deprecated web starter",
+      "priority": "normal", "applicability": "observed",
+      "action": "Use the dedicated MVC starter when preparing the migration, and inspect the Jackson dependency in the resulting graph. The OpenRewrite source flags the same two dependency declarations.",
+      "targetIds": ["verifier-gradle", "spring-probe-maven"], "sourceIds": ["migration", "starter-400", "rewrite"],
+      "locations": [
+        {"path": "verifier/build.gradle", "line": 10, "literal": "spring-boot-starter-web"},
+        {"path": "examples/spring-config/pom.xml", "line": 19, "literal": "spring-boot-starter-web"}
+      ]
+    },
+    {
+      "title": "The Maven probe needs a JSON contract check for the local profile",
+      "priority": "normal", "applicability": "observed",
+      "action": "Preserve the /probe keys and values for YAML, JVM flags, label binding and the environment comparison under the local profile. The scoped Java code returns a Map and has no direct Jackson imports, so the planned check is at the MVC response boundary.",
+      "targetIds": ["spring-probe-maven"], "sourceIds": ["migration", "starter-400"],
+      "locations": [
+        {"path": "examples/spring-config/src/main/java/example/ConfigProbe.java", "line": 27, "literal": "/probe"},
+        {"path": "examples/spring-config/src/main/java/example/ConfigProbe.java", "line": 33, "literal": "probe.labels"},
+        {"path": "examples/spring-config/registry.json", "line": 30, "literal": "spring.profiles.active"}
+      ]
+    },
+    {
+      "title": "The Verifier's test dependency declarations may interact with the candidate BOM",
+      "priority": "normal", "applicability": "possible",
+      "action": "Compare the candidate's test runtime graph before attributing a change to the locally declared JUnit BOM. The saved baseline selected JUnit Jupiter 5.12.2 even though the verifier requests BOM 5.11.4. Compare the JUnit and Spring Test versions selected by the candidate.",
+      "targetIds": ["verifier-gradle"], "sourceIds": ["boot-400-bom", "gradle-test-classpath"],
+      "locations": [
+        {"path": "verifier/upgrade-verifier.gradle", "line": 23, "literal": "junit-bom:5.11.4"},
+        {"path": "verifier/upgrade-verifier.gradle", "line": 33, "literal": "org.springframework:spring-test"}
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "targetIds": ["verifier-gradle", "spring-probe-maven"],
+      "missing": "Candidate classpaths, effective Maven plugin resolution and a full managed-dependency comparison across the release branches",
+      "impact": "Version selections, binary compatibility, other advisory changes and deployment compatibility remain unverified.",
+      "next": "Supply existing candidate graph and API or advisory artifacts with their build settings and revisions."
+    },
+    {
+      "targetIds": ["verifier-gradle", "spring-probe-maven"],
+      "missing": "Paired runtime evidence for mapper discovery, MVC response and profile binding",
+      "impact": "Observed source usages establish migration work and review targets. Runtime outcomes are unknown.",
+      "next": "Use the identified expectations when a separate execution-based verification is requested."
+    }
+  ]
+}
