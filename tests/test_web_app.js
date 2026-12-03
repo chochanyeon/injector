@@ -23,12 +23,39 @@ function browser(fetch) {
     DependencyGraph: class { showComparison(report) { comparisons.push(report); } },
     URLSearchParams,
     TextDecoder,
+    clearTimeout() {},
     setTimeout: callback => timers.push(callback),
     fetch: (url, options) => url === '/api/info' ? new Promise(() => {}) : fetch(url, options)
   });
   vm.runInContext(app, context);
   return {element, timers, comparisons, run: code => vm.runInContext(code, context)};
 }
+
+test('a stop job started with a path alias reaches its terminal state on the dashboard', async () => {
+  const page = browser(async url => ({ok: true, json: async () => url === '/api/stop' ? {id:'own'}
+    : {id:'own', action:'stop', status:'succeeded', context:{project:'C:\\canonical', registry:''},
+      events:[{node:'cache', phase:'stopping'}, {node:'cache', phase:'stopped'}], result:{status:'stopped'}}}));
+  page.element('project').value = '.';
+  const phase = {};
+  page.element('plan').children = [{dataset:{node:'cache'}, querySelector:() => phase}];
+  await page.run('run("stop")');
+  assert.equal(page.element('badge').textContent, '종료됨');
+  assert.equal(phase.textContent, '종료됨');
+  assert.doesNotMatch(page.element('result').textContent, /종료 중/);
+  assert.match(page.element('events').textContent, /cache · 종료됨/);
+});
+
+test('a successful prepare keeps the completed progress and highlights the result', async () => {
+  const page = browser(() => {});
+  const rows = ['cache', 'app'].map(node => ({dataset:{node}, querySelector:() => ({})}));
+  page.element('plan').children = rows;
+  await page.run(`showExecution({action:'prepare', status:'succeeded', result:{status:'ready', order:['cache','app']},
+    events:[{node:'cache', phase:'ready'}, {node:'app', phase:'debug-ready'}]})`);
+  assert.equal(page.element('progress').hidden, false);
+  assert.equal(page.element('progress').value, 2);
+  assert.equal(page.element('result').dataset.state, 'ready');
+  assert.match(page.element('result').textContent, /준비 완료 · 2개 노드/);
+});
 
 test('container monitoring drops stale results and recovers after a Docker error', async () => {
   const responses = [];

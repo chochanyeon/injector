@@ -66,13 +66,11 @@ class WebTests(unittest.TestCase):
         endpoint = '/api/containers'
         headers = {'X-Injector-Token': json.loads(self.request('/api/info')[1])['token']}
         self.assertEqual(self.request(endpoint, body)[0], 403)
-        def compose_listing(state):
-            return '\n'.join(map(json.dumps, [
-                ['one', 'test', 'db', 'False', state],
-                ['other', 'foreign', 'db', 'False', 'running'],
-                ['task', 'test', 'db', 'True', 'running'],
-            ]))
-        listing = compose_listing('running')
+        listing = '\n'.join(map(json.dumps, [
+            ['one', 'test', 'db', 'False'],
+            ['other', 'foreign', 'db', 'False'],
+            ['task', 'test', 'db', 'True'],
+        ]))
         def inspect(health, payload):
             with patch('injector_core.runtime._docker', side_effect=[listing, 'one /db running ' + health]) as docker:
                 status, response = self.request(endpoint, payload, headers)
@@ -94,14 +92,16 @@ class WebTests(unittest.TestCase):
             status, response = self.request(endpoint, {'scope': 'all'}, headers)
             self.assertEqual(status, 200)
             self.assertEqual([r['status'] for r in json.loads(response)['containers']], ['no-healthcheck', 'ready'])
-        graph = {**body, 'scope': 'graph', 'target': ''}
-        for state, expected in [('running', ['dependency']), ('paused', []), ('restarting', []), ('exited', [])]:
-            with patch('injector_core.runtime._docker', return_value=compose_listing(state)) as docker:
+        graph = {**health_plan, 'scope': 'graph', 'target': ''}
+        for state, health, running, ready in [('running', 'starting', ['dependency'], []),
+                                               ('running', 'healthy', ['dependency'], ['dependency']),
+                                               ('running', 'unhealthy', ['dependency'], []),
+                                               ('paused', 'healthy', [], []), ('exited', 'healthy', [], [])]:
+            with patch('injector_core.runtime._docker', side_effect=[listing, f'one /db {state} {health}']):
                 status, response = self.request(endpoint, graph, headers)
                 self.assertEqual(status, 200)
-                self.assertEqual(json.loads(response)['runningNodes'], expected)
-                docker.assert_called_once()
-                self.assertEqual(docker.call_args.args[0][0], 'ps')
+                self.assertEqual(json.loads(response)['runningNodes'], running)
+                self.assertEqual(json.loads(response)['readyNodes'], ready)
 
     def test_loopback_startup_does_not_need_reverse_dns(self):
         with patch('socket.getfqdn', side_effect=AssertionError('unexpected DNS lookup')):
@@ -595,8 +595,10 @@ class WebTests(unittest.TestCase):
             emit({'node': target, 'phase': 'ready'})
             return {'status': 'ready'}
         with patch('injector_core.web.prepare', side_effect=fake) as runner:
-            status, _ = self.request('/api/prepare', {'target': 'main', 'profile': 'dummy',
-                                                     'variants': {'dependency': 'mock'}}, {'X-Injector-Token': token})
+            root = Path(self.temporary.name)
+            status, accepted = self.request('/api/prepare', {'target': 'main', 'profile': 'dummy',
+                                                             'registry': str(root),
+                                                             'variants': {'dependency': 'mock'}}, {'X-Injector-Token': token})
             self.assertEqual(status, 202)
             for _ in range(100):
                 job = json.loads(self.request('/api/job')[1])
@@ -604,6 +606,8 @@ class WebTests(unittest.TestCase):
                     break
                 time.sleep(.01)
             self.assertEqual(job['status'], 'succeeded')
+            self.assertEqual(job['id'], json.loads(accepted)['id'])
+            self.assertEqual(job['context']['registry'], str(root.resolve() / 'registry.json'))
             self.assertEqual(job['events'], [{'node': 'main', 'phase': 'ready'}])
             runner.assert_called_once()
             self.assertEqual(runner.call_args.kwargs['variants'], {'dependency': 'mock'})

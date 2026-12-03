@@ -130,11 +130,15 @@ class RuntimeTests(unittest.TestCase):
             with patch('injector_core.runtime._docker_daemon', return_value='original'), \
                     patch('injector_core.runtime._containers', side_effect=[['service-id'], ['db-id'], ['db-id']]), \
                     patch('injector_core.runtime._docker', side_effect=['', RegistryError('remove failed'), '']) as docker:
+                events = []
                 with self.assertRaisesRegex(RegistryError, 'remove failed'):
-                    stop(self.root)
+                    stop(self.root, events.append)
+                self.assertEqual([(event['node'], event['phase']) for event in events],
+                                 [('service', 'stopping'), ('service', 'stopped'), ('database', 'stopping')])
                 self.assertEqual(json.loads(session.read_bytes())['resources'], [resources[0]])
-                stop(self.root)
+                stop(self.root, events.append)
                 self.assertFalse(session.exists())
+                self.assertEqual(events[-1], {'node': 'database', 'phase': 'stopped'})
                 self.assertEqual([call.args[0][-1] for call in docker.call_args_list], ['service-id', 'db-id', 'db-id'])
         finally:
             session.unlink(missing_ok=True)

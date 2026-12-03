@@ -64,7 +64,7 @@ class DependencyGraph {
       if (generation !== this.generation) return;
       this.render(graph.steps);
       if (graph.steps.some(step => step.runner === 'compose')) {
-        void this.monitorRunning(generation, {scope:'graph', project:this.project, registry:this.registry,
+        void this.monitorReadiness(generation, {scope:'graph', project:this.project, registry:this.registry,
           profile:this.profile, target, variants:{...this.variants}});
       }
     } catch (error) {
@@ -75,31 +75,33 @@ class DependencyGraph {
   stopMonitoring() {
     this.generation++;
     clearTimeout(this.runningTimer);
-    this.showRunning([]);
+    this.showReadiness();
   }
 
-  async monitorRunning(generation, input) {
-    let running = [];
+  async monitorReadiness(generation, input) {
+    let status;
     try {
-      ({runningNodes: running} = await this.request('/api/containers', input));
+      status = await this.request('/api/containers', input);
     } catch {
       // Remove badges when Docker status cannot be confirmed.
     }
     if (generation !== this.generation) return;
-    this.showRunning(running);
-    this.runningTimer = setTimeout(() => this.monitorRunning(generation, input), 3000);
+    this.showReadiness(status);
+    this.runningTimer = setTimeout(() => this.monitorReadiness(generation, input), 3000);
   }
 
-  showRunning(running) {
-    const active = new Set(running);
+  showReadiness({runningNodes = [], readyNodes = []} = {}) {
+    const running = new Set(runningNodes), ready = new Set(readyNodes);
     let changed = false;
     for (const [id, {element}] of this.nodes) {
       const badge = element.querySelector('.graph-running');
-      const hidden = !active.has(id);
-      if (badge && badge.hidden !== hidden) {
-        badge.hidden = hidden;
-        changed = true;
-      }
+      if (!badge) continue;
+      const state = ready.has(id) ? 'ready' : running.has(id) ? 'running' : '';
+      if (badge.dataset.state === state) continue;
+      badge.dataset.state = state;
+      badge.hidden = !state;
+      badge.textContent = state === 'ready' ? '준비 완료' : '실행 중';
+      changed = true;
     }
     if (changed) this.scheduleDraw();
   }

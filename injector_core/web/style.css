@@ -180,10 +180,21 @@ button:disabled, select:disabled { opacity: .58; cursor: default; }
 .feedback[data-state="error"] { color: var(--red); background: #fff0f1; border-color: #f0c5cb; }
 .feedback[data-state="success"] { color: var(--green); background: #eef8f3; border-color: #cce8dc; }
 .feedback[data-state="pending"] { color: #6e4809; background: #fff8eb; border-color: #f1dfbc; }
+#result[data-state="ready"] {
+  color: var(--green);
+  background: #e6f5ec;
+  border-color: #a8d4ba;
+  border-inline-start: 4px solid var(--green);
+  font-size: 15px;
+  font-weight: 650;
+}
 progress { width: 100%; margin-top: 12px; height: 9px; accent-color: var(--blue); }
+#progress[data-state="ready"] { accent-color: var(--green); }
 .plan-heading { margin-top: 17px; }
 .plan-heading .hint { margin: 0; }
 #docker-containers { list-style: none; padding: 0; margin: 6px 0; }
+#docker-readiness { display: inline-block; margin-top: 8px; }
+#docker-readiness:empty { display: none; }
 #docker-containers li { padding: 5px 0; overflow-wrap: anywhere; }
 #docker-containers li[data-state="ready"] { color: var(--green); }
 #docker-containers li[data-state="unhealthy"], #docker-containers li[data-state="dead"] { color: var(--red); }
@@ -209,6 +220,7 @@ progress { width: 100%; margin-top: 12px; height: 9px; accent-color: var(--blue)
 .runner { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .phase { color: #566784; font-size: 12px; }
 .phase.ready, .phase.debug-ready { color: var(--green); }
+.phase.ready, .phase.debug-ready, .phase.stopped { font-weight: 650; }
 .phase.failed { color: var(--red); font-weight: 650; }
 details > summary { cursor: pointer; }
 .subpanel {
@@ -265,11 +277,16 @@ pre {
 .graph-node .graph-running {
   display: inline-block;
   padding: 2px 7px;
-  border: 1px solid #add9c3;
+  border: 1px solid #b1c8e4;
   border-radius: 12px;
+  background: #edf3fd;
+  color: #244d80;
+  font-weight: 650;
+}
+.graph-node .graph-running[data-state="ready"] {
+  border-color: #add9c3;
   background: #e7f6ee;
   color: var(--green);
-  font-weight: 650;
 }
 #graph-edges { position: absolute; top: 0; left: 0; pointer-events: none; }
 .graph-inspector { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }

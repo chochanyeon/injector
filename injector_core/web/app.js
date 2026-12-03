@@ -2,11 +2,12 @@ const $ = id => document.getElementById(id);
 let token, catalog, busy = false, timer;
 let editor, completion, editorBusy = false, pickerBusy = false;
 let variants = {}, planReady = false, planRequest = 0, loadRequest = 0;
-let checking = false, suiteChecking = false, activeAction, selectionWarning = '';
+let checking = false, suiteChecking = false, activeAction, ownJob, selectionWarning = '';
 let historyRequest = 0, savedSuite;
 let containerTimer, containerSelection, containerRequest = 0;
 let serverStopped = false;
-const phases = {starting:'시작 중', waiting:'준비 확인 중', ready:'준비 완료', 'debug-ready':'Debug 가능', stopping:'종료 중'};
+const phases = {starting:'시작 중', waiting:'준비 확인 중', ready:'준비 완료', 'debug-ready':'Debug 가능',
+  stopping:'종료 중', stopped:'종료됨', failed:'실패'};
 const runners = {process:'로컬 프로세스', compose:'Docker Compose', intellij:'IntelliJ', external:'외부 서비스'};
 const sides = {baseline:'기준', candidate:'후보'};
 const verdicts = {PASS:'통과', FAIL:'실패', INCONCLUSIVE:'판정 보류', NOT_RUN:'미실행'};
@@ -109,6 +110,7 @@ function refreshContainerMonitor() {
   const generation = ++containerRequest;
   const input = $('docker-scope').value === 'all' ? {scope:'all'} : containerSelection;
   $('docker-containers').replaceChildren();
+  badge('docker-readiness', '');
   $('docker-updated').textContent = input ? '조회 중…' : '조회할 Compose 서비스 없음';
   if (input && token) void monitorContainers(generation, input);
 }
@@ -120,11 +122,19 @@ async function monitorContainers(generation, input, readySince = new Map()) {
     'no-healthcheck':'실행 중 · Docker 상태 검사 없음', 'shared-endpoint':'공유 주소 · 개별 준비 상태 확인 불가', 'invalid-endpoint':'준비 확인 주소 오류',
     paused:'일시 정지', restarting:'재시작 중', removing:'삭제 중', exited:'종료됨', dead:'중단됨'};
   try {
-    const {containers} = await api('/api/containers', input);
+    const {containers, readyNodes = []} = await api('/api/containers', input);
     if (!current()) return;
     const previous = readySince;
     readySince = new Map();
     const now = new Date();
+    if (input.scope !== 'all') {
+      const total = new Set(containers.map(container => container.node)).size;
+      const complete = total > 0 && readyNodes.length === total;
+      const caption = total ? `${complete ? '준비 완료' : '준비된 서비스'} · ${readyNodes.length}/${total}` : '';
+      if ($('docker-readiness').textContent !== caption) {
+        badge('docker-readiness', caption, complete ? 'succeeded' : 'running');
+      }
+    }
     $('docker-containers').replaceChildren(...containers.map(container => {
       const row = document.createElement('li');
       const key = container.node + '/' + container.id;
@@ -142,6 +152,7 @@ async function monitorContainers(generation, input, readySince = new Map()) {
     if (!current()) return;
     readySince.clear();
     $('docker-containers').replaceChildren();
+    badge('docker-readiness', '');
     $('docker-updated').textContent = e.message + ' · 다시 확인 중';
   }
   if (current()) containerTimer = setTimeout(() => monitorContainers(generation, input, readySince), 3000);
@@ -347,9 +358,11 @@ async function poll(restore = false) {
       }
     } else showExecution(job);
   } else if (busy) feedback('result', '다른 실행 대상의 작업이 진행 중입니다.', 'pending');
+  if (!busy) ownJob = undefined;
   if (busy) timer=setTimeout(poll, 700);
 }
 function matchesJob(job) {
+  if (ownJob && ownJob === job.id) return true;
   const context = job.context;
   if (!context) return true;
   const current = job.action === 'suite' ? suiteSelection() : selection();
@@ -362,24 +375,34 @@ function matchesJob(job) {
     && Object.entries(variants).every(([node, variant]) => prepared[node] === variant);
 }
 function showExecution(job) {
-  badge('badge', ({running:'진행 중', succeeded:job.action === 'stop' ? '종료됨' : '준비 완료', failed:'실패'})[job.status], job.status);
+  const stopping = job.action === 'stop';
+  const prepared = !stopping && job.status === 'succeeded';
+  badge('badge', ({running:stopping ? '종료 중' : '준비 중', succeeded:stopping ? '종료됨' : '준비 완료', failed:'실패'})[job.status], job.status);
   const events = job.events || [];
   $('execution-log').hidden = !events.length;
   $('events').textContent = events.map(event => event.order ? event.order.join(' → ')
     : [event.node, phases[event.phase] || event.phase].filter(Boolean).join(' · ')).join('\n');
   const states = new Map(events.filter(event => event.node).map(event => [event.node, event.phase]));
+  const last = events.filter(event => event.node).at(-1);
   let ready = 0;
   for (const row of $('plan').children) {
-    const state = states.get(row.dataset.node);
+    const node = row.dataset.node;
+    let state = states.get(node);
+    if (stopping && state === 'stopping') {
+      if (job.status === 'succeeded') state = 'stopped';
+      else if (job.status === 'failed' && last?.node === node) state = 'failed';
+    }
+    if (prepared && !state && job.result.order?.includes(node)) state = 'ready';
     const phase = row.querySelector('.phase');
-    phase.textContent = job.status === 'succeeded' && job.action === 'stop' ? '대기' : phases[state] || state || '대기';
+    phase.textContent = phases[state] || state || '대기';
     phase.className = 'phase ' + (state || '');
     if (['ready', 'debug-ready'].includes(state)) ready++;
   }
   const progress = $('progress');
   progress.max = Math.max(1, $('plan').children.length);
   progress.value = ready;
-  progress.hidden = job.status !== 'running' || job.action === 'stop' || !$('plan').children.length;
+  progress.hidden = stopping || job.status === 'failed' || !$('plan').children.length;
+  progress.dataset.state = prepared ? 'ready' : '';
   if (job.status==='succeeded') {
     const result=job.result;
     const instruction = result.externalRunConfiguration
@@ -387,16 +410,17 @@ function showExecution(job) {
       : `IntelliJ에서 Injector-${result.profile}-${result.target}를 선택하고 Debug를 누르세요.`;
     const message = result.status==='stopped' ? 'Injector가 시작한 자원을 종료했습니다.'
       : result.runConfiguration ? `${instruction}\n${result.runConfiguration}` : '앱과 의존성이 준비됐습니다.';
-    feedback('result', message, 'success');
+    const count = job.result.order?.length ?? ready;
+    feedback('result', prepared ? `✓ 준비 완료 · ${count}개 노드\n${message}` : message, prepared ? 'ready' : 'success');
   } else if(job.status==='failed') error(job.error);
   else {
-    const current = events.filter(event => event.node).at(-1);
-    const message = current ? `${current.node} · ${phases[current.phase] || current.phase}`
-      : job.action === 'stop' ? '의존성을 종료하는 중…' : '의존성을 준비하는 중…';
+    const message = last ? `${last.node} · ${phases[last.phase] || last.phase}`
+      : stopping ? '의존성을 종료하는 중…' : '의존성을 준비하는 중…';
     feedback('result', message, 'pending');
   }
 }
 async function run(action) {
+  ownJob = undefined;
   activeAction = action;
   const suite = action === 'suite';
   if (suite) {
@@ -410,7 +434,8 @@ async function run(action) {
   busy=true; buttons(); clearTimeout(timer);
   try {
     const inputs = suite ? suiteSelection() : {...selection(),target:$('target').value,profile:$('profile').value,variants};
-    await api(suite ? '/api/suite/run' : '/api/'+action, inputs);
+    const job = await api(suite ? '/api/suite/run' : '/api/'+action, inputs);
+    ownJob = job.id;
     await poll();
   } catch(e) {
     busy=false; buttons();

@@ -67,6 +67,7 @@
       <ol id="plan" class="plan" tabindex="0" aria-label="의존성 기동 순서"></ol>
       <section id="docker-monitor" class="subpanel" aria-labelledby="docker-title">
         <div class="plan-heading"><h3 id="docker-title">Docker 컨테이너 상태</h3><span id="docker-updated" class="hint"></span></div>
+        <span id="docker-readiness" class="badge" role="status"></span>
         <label for="docker-scope">조회 범위</label><select id="docker-scope" disabled>
           <option value="plan">선택한 앱의 Compose 서비스</option><option value="all">Docker 전체 · 실행 중</option>
         </select>

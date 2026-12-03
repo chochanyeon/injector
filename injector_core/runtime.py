@@ -307,6 +307,7 @@ def _stop(directory, emit):
             _stop_process(resource)
         session["resources"].pop()
         _save(directory, session)
+        emit({"node": resource["node"], "phase": "stopped"})
     (directory / "session.json").unlink()
 
 
@@ -500,36 +501,31 @@ def _compose_matches(services):
     if not matches:
         return matches
     labels = ('[{{json .ID}},{{json (.Label "com.docker.compose.project")}},'
-              '{{json (.Label "com.docker.compose.service")}},{{json (.Label "com.docker.compose.oneoff")}},{{json .State}}]')
+              '{{json (.Label "com.docker.compose.service")}},{{json (.Label "com.docker.compose.oneoff")}}]')
     listing = _docker(["ps", "-a", "--no-trunc", "--filter", "label=com.docker.compose.service", "--format", labels], timeout=8)
     for line in listing.splitlines():
-        identifier, project, service, oneoff, state = json.loads(line)
+        identifier, project, service, oneoff = json.loads(line)
         if oneoff.lower() == "true":
             continue
         group = matches.get((project, service))
         if group is not None:
-            group.append((identifier, state))
+            group.append(identifier)
     return matches
-
-
-def running_compose_nodes(project, target, profile, *, variants=None, registry=None):
-    """Report running Compose nodes in a graph without probing readiness endpoints."""
-    services = _compose_services(project, target, profile, variants, registry)
-    matches = _compose_matches(services)
-    return {"runningNodes": [node for node, variant in services.items()
-                             if any(state == "running" for _, state in matches[_compose_key(variant)])]}
 
 
 def container_status(project, target, profile, *, variants=None, registry=None):
     """Read readiness of Compose services in the selected plan without acquiring a runtime session."""
     services = _compose_services(project, target, profile, variants, registry)
     matches = _compose_matches(services)
-    ids = [identifier for group in matches.values() for identifier, _ in group]
+    ids = [identifier for group in matches.values() for identifier in group]
     states = _container_states(ids)
-    rows = []
+    rows, ready_nodes, running_nodes = [], [], []
     for node, variant in services.items():
-        group = [identifier for identifier, _ in matches[_compose_key(variant)]]
+        group = matches[_compose_key(variant)]
         running = sum(states[i][1] == "running" for i in group if i in states)
+        if running:
+            running_nodes.append(node)
+        ready = 0
         for identifier in group or [None]:
             name, state, health = states.get(identifier, ("", "absent", "none"))
             status = _health_status(state, health)
@@ -542,7 +538,10 @@ def container_status(project, target, profile, *, variants=None, registry=None):
                     except RegistryError:
                         status = "invalid-endpoint"
             rows.append({"node": node, "id": identifier, "name": name, "status": status})
-    return {"containers": rows}
+            ready += status == "ready"
+        if running and ready == running:
+            ready_nodes.append(node)
+    return {"containers": rows, "runningNodes": running_nodes, "readyNodes": ready_nodes}
 
 
 def _wait(variant, alive, healthy):

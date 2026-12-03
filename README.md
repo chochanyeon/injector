@@ -120,9 +120,11 @@ The graph shows the applications in the selected profile and the infrastructure 
 
 The graph opens for the selected app. Use **Display scope** (**표시 범위**) to switch apps or show all apps. Select a node to highlight its direct connections. The details show which nodes it uses and which nodes use it. **Direct dependencies** (**직접 의존성 목록**) shows the relationships as text.
 
-A Compose node shows an **실행 중** badge when a matching Docker container is running. The graph checks its own display scope about every three seconds. For readiness, see **Docker 컨테이너 상태** under **준비 현황**.
+A Compose node shows **실행 중** while its container is running and **준비 완료** once its registry readiness check passes. The graph refreshes its own display scope about every three seconds.
 
 Use the header navigation to move between execution, dependencies, and verification. Preparation status, progress, and execution order appear together. Expand **Progress log** (**진행 기록**) for individual events.
+
+The **준비 현황** panel highlights completed preparation and keeps its progress bar filled. The Docker panel shows how many of the selected application's Compose services are currently ready. During shutdown, each managed resource changes to **종료됨** after cleanup.
 
 In the demo, **All apps** (**전체 앱**) shows both apps sharing Catalog and the Vault mock. Both `platform-service` and Catalog connect to Redis. The `dummy` profile has five nodes. The `real` profile adds PostgreSQL as a Catalog dependency.
 

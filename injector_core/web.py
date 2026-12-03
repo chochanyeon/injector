@@ -16,7 +16,7 @@ from .registry_completion import complete_registry
 from .registry_editor import MAX_BYTES, RegistryConflict, open_registry, save_registry, validate_registry
 from .rendering import _artifact_path, _replace_file
 from .runtime import (check_requirements, container_status, parse_variants, prepare, project_info,
-                      running_compose_nodes, running_containers, select_plan, stop)
+                      running_containers, select_plan, stop)
 
 ASSETS = Path(__file__).resolve().parent / "web"
 REGISTRIES = ASSETS.parent.parent / "registries"
@@ -163,16 +163,18 @@ class Control:
             suite_inputs = self.suite_inputs(body)
             destination = VERIFICATION_RUNS / secrets.token_hex(8)
             _artifact_path(ASSETS.parent.parent, destination / "report.json")
-        context = {"project": str(Path(project).resolve()), "registry": str(registry or "")}
+        context = {"project": str(Path(project).resolve()),
+                   "registry": str(registry_path(project, registry)) if registry is not None else ""}
         if action == "prepare":
             context.update(target=body["target"], profile=body["profile"], variants=body.get("variants", {}))
         elif action == "suite":
             context.update(suite=body["suite"].strip(), candidate=body["candidate"].strip())
+        job_id = secrets.token_hex(8)
         with self.lock:
             self._require_running_server()
             if self.job["status"] == "running":
                 raise RegistryError("a job is already running")
-            self.job = {"status": "running", "action": action, "context": context, "events": []}
+            self.job = {"id": job_id, "status": "running", "action": action, "context": context, "events": []}
 
         def emit(event):
             with self.lock:
@@ -200,6 +202,7 @@ class Control:
                                     else "Local operation failed. Check project files and runtime availability.")
 
         threading.Thread(target=run, daemon=True).start()
+        return job_id
 
 
 def make_server(project, port=18770, *, registry=None, selection_file=None, restore_selection=True):
@@ -333,8 +336,8 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
                     project, profile, target = (body.get(key) for key in ("project", "profile", "target"))
                     if not all(isinstance(value, str) and value.strip() for value in (project, profile)) or not isinstance(target, str):
                         raise RegistryError("project, profile and graph target are required")
-                    return self.respond(200, running_compose_nodes(project, target or None, profile,
-                                                                  variants=body.get("variants"), registry=control.registry_for(body)))
+                    return self.respond(200, container_status(project, target or None, profile,
+                                                               variants=body.get("variants"), registry=control.registry_for(body)))
                 if action in ("check", "containers"):
                     keys = ("project", "target", "profile")
                     if not all(isinstance(body.get(key), str) and body[key].strip() for key in keys):
@@ -343,8 +346,8 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
                     result = inspect(body["project"], body["target"], body["profile"],
                                                 variants=body.get("variants"), registry=control.registry_for(body))
                     return self.respond(200, result)
-                control.start("suite" if self.path == "/api/suite/run" else action, body)
-                self.respond(202, {"status": "running"})
+                job_id = control.start("suite" if self.path == "/api/suite/run" else action, body)
+                self.respond(202, {"id": job_id, "status": "running"})
             except RegistryConflict as error:
                 self.respond(409, {"error": str(error)})
             except RegistryError as error:

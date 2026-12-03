@@ -59,6 +59,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-440](work-items/T-440.md) | Validate and repair injection rules | Complete | Complete | Windows API and desktop verified |
 | [T-450](work-items/T-450.md) | Monitor Docker container readiness | Complete | Complete | Windows Docker and Chrome |
 | [T-460](work-items/T-460.md) | Show running Docker services on the dependency graph | Complete | Complete | Windows Docker and Chrome |
+| [T-470](work-items/T-470.md) | Show completed shutdown and readiness | Complete | Complete | Windows Docker and Chrome |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
