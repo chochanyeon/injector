@@ -12,8 +12,9 @@ const runners = {process:'로컬 프로세스', compose:'Docker Compose', intell
 const sides = {baseline:'기준', candidate:'후보'};
 const verdicts = {PASS:'통과', FAIL:'실패', INCONCLUSIVE:'판정 보류', NOT_RUN:'미실행'};
 const changeTypes = {added:'추가', removed:'삭제', changed:'변경'};
-async function api(path, body) {
+async function api(path, body, refreshed = false) {
   const endpoint = path.split('?')[0];
+  const requestToken = token;
   let response, result;
   try {
     response = await fetch(path, body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json', 'X-Injector-Token':token}, body:JSON.stringify(body)});
@@ -30,6 +31,13 @@ async function api(path, body) {
     throw new Error(`Injector 서버 응답 형식이 올바르지 않습니다 (${endpoint}).`);
   }
   connection(true);
+  if (!refreshed && endpoint === '/api/containers' && response.status === 403 && result.error === 'local control token required') {
+    if (token === requestToken) {
+      const info = await api('/api/info');
+      if (typeof info.token === 'string' && info.token) token = info.token;
+    }
+    if (token !== requestToken) return api(path, body, true);
+  }
   if (!response.ok) throw new Error(result.error || '요청에 실패했습니다.');
   return result;
 }
@@ -37,6 +45,19 @@ const dependencyGraph = new DependencyGraph($('dependency-graph'), api);
 const registryDialog = $('registry-editor');
 function selection() {
   return {project:$('project').value.trim(), registry:$('registry').value.trim()};
+}
+function savedExecution(project, state) {
+  const key = 'injector.execution:' + JSON.stringify([project.project, project.registry]);
+  try {
+    if (state) window.localStorage?.setItem(key, JSON.stringify(state));
+    else return JSON.parse(window.localStorage?.getItem(key) || 'null');
+  } catch {}
+}
+
+function rememberExecution() {
+  const profile = $('profile').value, target = $('target').value;
+  if (!catalog?.profiles[profile]?.applications.includes(target)) return;
+  savedExecution(catalog, {profile, target, variants, runConfigPath:$('run-config-path').value});
 }
 function feedback(id, message, state = '') {
   $(id).textContent = message;
@@ -110,26 +131,35 @@ function clearPlan(message) {
 function refreshContainerMonitor() {
   if (containerTimer !== undefined) clearTimeout(containerTimer);
   const generation = ++containerRequest;
-  const input = $('docker-scope').value === 'all' ? {scope:'all'} : containerSelection;
+  const scope = $('docker-scope').value;
+  const input = scope === 'all' || (scope === 'auto' && !containerSelection) ? {scope:'all'} : containerSelection;
   $('docker-containers').replaceChildren();
   badge('docker-readiness', '');
   $('docker-updated').textContent = input ? '조회 중…' : '조회할 Compose 서비스 없음';
-  if (input && token) void monitorContainers(generation, input);
+  if (input && token) void monitorContainers(generation, input, new Map(), scope === 'auto');
 }
 
-async function monitorContainers(generation, input, readySince = new Map()) {
+async function monitorContainers(generation, input, readySince = new Map(), auto = false) {
   if (generation !== containerRequest || serverStopped) return;
   const current = () => generation === containerRequest && !serverStopped;
   const labels = {absent:'컨테이너 없음', created:'생성됨', waiting:'준비 중', ready:'준비 완료', unhealthy:'상태 검사 실패',
     'no-healthcheck':'실행 중 · Docker 상태 검사 없음', 'shared-endpoint':'공유 주소 · 개별 준비 상태 확인 불가', 'invalid-endpoint':'준비 확인 주소 오류',
     paused:'일시 정지', restarting:'재시작 중', removing:'삭제 중', exited:'종료됨', dead:'중단됨'};
   try {
-    const {containers, readyNodes = []} = await api('/api/containers', input);
+    const {containers, readyNodes = [], runningNodes = []} = await api('/api/containers', input);
     if (!current()) return;
+    const fallback = auto && !runningNodes.length;
+    let visible = containers;
+    if (fallback && input.scope !== 'all') {
+      ({containers: visible} = await api('/api/containers', {scope:'all'}));
+      if (!current()) return;
+    }
     const previous = readySince;
     readySince = new Map();
     const now = new Date();
-    if (input.scope !== 'all') {
+    if (fallback) {
+      badge('docker-readiness', input.scope === 'all' ? 'Docker 전체 · 실행 중' : '실행 중인 Compose 일치 없음 · Docker 전체', '');
+    } else if (input.scope !== 'all') {
       const total = new Set(containers.map(container => container.node)).size;
       const complete = total > 0 && readyNodes.length === total;
       const caption = total ? `${complete ? '준비 완료' : '준비된 서비스'} · ${readyNodes.length}/${total}` : '';
@@ -137,7 +167,7 @@ async function monitorContainers(generation, input, readySince = new Map()) {
         badge('docker-readiness', caption, complete ? 'succeeded' : 'running');
       }
     }
-    $('docker-containers').replaceChildren(...containers.map(container => {
+    $('docker-containers').replaceChildren(...visible.map(container => {
       const row = document.createElement('li');
       const key = container.node + '/' + container.id;
       let label = labels[container.status] || container.status;
@@ -149,7 +179,7 @@ async function monitorContainers(generation, input, readySince = new Map()) {
       row.textContent = [container.node, container.name, label].filter(Boolean).join(' · ');
       return row;
     }));
-    $('docker-updated').textContent = (containers.length ? '' : '컨테이너 없음 · ') + '최근 확인 ' + now.toLocaleTimeString();
+    $('docker-updated').textContent = (visible.length ? '' : '컨테이너 없음 · ') + '최근 확인 ' + now.toLocaleTimeString();
   } catch (e) {
     if (!current()) return;
     readySince.clear();
@@ -157,7 +187,7 @@ async function monitorContainers(generation, input, readySince = new Map()) {
     badge('docker-readiness', '');
     $('docker-updated').textContent = e.message + ' · 다시 확인 중';
   }
-  if (current()) containerTimer = setTimeout(() => monitorContainers(generation, input, readySince), 3000);
+  if (current()) containerTimer = setTimeout(() => monitorContainers(generation, input, readySince, auto), 3000);
 }
 async function plan() {
   const generation = ++planRequest;
@@ -189,18 +219,20 @@ async function plan() {
     buttons();
     if (result.steps.some(step => step.runner === 'compose')) {
       containerSelection = {...selection(), target:$('target').value, profile:$('profile').value, variants:{...variants}};
-      if ($('docker-scope').value !== 'all') refreshContainerMonitor();
     }
+    if ($('docker-scope').value !== 'all') refreshContainerMonitor();
   } catch(e) {
     if (generation !== planRequest) return;
     $('plan').replaceChildren();
     $('summary').textContent = '실행 계획을 확인할 수 없습니다.';
     error(e.message);
+    if ($('docker-scope').value === 'auto') refreshContainerMonitor();
   }
 }
 function refreshPlan() {
   const name = $('profile').value;
   if (!catalog?.profiles[name]) return;
+  rememberExecution();
   return Promise.all([plan(),
     dependencyGraph.update(catalog.project, name, catalog.profiles[name].applications, variants, catalog.registry, $('target').value)]);
 }
@@ -222,6 +254,7 @@ async function checkRequirements() {
         ? `IDE 확인 필요 · 등록된 실행 조건을 확인했습니다. IntelliJ에서 모듈 ${check.intellij.module}과 메인 클래스 ${check.intellij.mainClass}를 확인하세요.`
         : `통과 · 선택한 앱과 의존성 ${check.order.length}개 노드의 등록된 실행 조건을 확인했습니다.`;
       if (check.intellij?.runConfiguration) result.textContent += `\n덮어쓸 파일 · ${check.intellij.runConfiguration}`;
+      if (check.intellij?.externalRunConfiguration) result.textContent += '\n등록된 IntelliJ 프로젝트 폴더 밖의 파일입니다.';
       result.dataset.state = 'success';
     }
   } catch(e) {
@@ -231,13 +264,16 @@ async function checkRequirements() {
     buttons();
   }
 }
-async function targets(preferred) {
+async function targets(preferred, saved) {
   const previousTarget = $('target').value;
   const profile = catalog.profiles[$('profile').value];
   $('target').replaceChildren(...profile.applications.map(name => new Option(name,name)));
   if (profile.applications.includes(preferred)) $('target').value = preferred;
   else if (profile.targets.length) $('target').value = profile.targets[0];
   if ($('target').value !== previousTarget) $('run-config-path').value = '';
+  if (saved?.target === $('target').value && typeof saved.runConfigPath === 'string') {
+    $('run-config-path').value = saved.runConfigPath;
+  }
   variants = {};
   const options = $('variant-options');
   options.replaceChildren();
@@ -246,7 +282,9 @@ async function targets(preferred) {
     label.textContent = node;
     const select = document.createElement('select');
     select.append(...choice.options.map(value => new Option(value, value)));
-    select.value = choice.default;
+    const savedVariant = saved?.variants?.[node];
+    select.value = choice.options.includes(savedVariant) ? savedVariant : choice.default;
+    if (select.value !== choice.default) variants[node] = select.value;
     select.onchange = () => {
       if (select.value === choice.default) delete variants[node];
       else variants[node] = select.value;
@@ -288,13 +326,16 @@ async function load(remember = false) {
     }
     $('project').title = $('project').value = catalog.project;
     $('registry').title = $('registry').value = catalog.registry;
+    const saved = savedExecution(catalog);
     $('profile').replaceChildren(...Object.keys(catalog.profiles).map(name => new Option(name,name)));
-    if (Object.hasOwn(catalog.profiles, profile)) $('profile').value = profile;
+    const preferredProfile = saved?.profile || profile;
+    if (Object.hasOwn(catalog.profiles, preferredProfile)) $('profile').value = preferredProfile;
     badge('project-state', '불러옴', 'succeeded');
     if (result.remembered === false) selectionWarning = '경로를 불러왔습니다. 이 선택이 저장됐는지는 확인할 수 없습니다.';
     feedback('result', selectionWarning || '실행 환경을 준비할 수 있습니다.', selectionWarning ? 'pending' : '');
     $('suite-baseline').textContent = `기준 워크트리 · ${catalog.project}`;
-    buttons(); await targets($('profile').value === profile ? target : undefined);
+    const restore = saved?.profile === $('profile').value ? saved : undefined;
+    buttons(); await targets(restore?.target || ($('profile').value === profile ? target : undefined), restore);
     if ($('suite-history').open) await loadSuiteHistory();
   } catch(e) {
     if (generation !== loadRequest) return;
@@ -335,7 +376,10 @@ async function pickPath(kind, inEditor = false, field = kind, buttonId = inEdito
     if (editor?.project !== project) return;
   }
   $(field).value = project;
-  if (runConfig) return feedback('check-result', '');
+  if (runConfig) {
+    rememberExecution();
+    return feedback('check-result', '');
+  }
   if (field.startsWith('suite-')) return suiteChanged();
   await load(true);
 }
@@ -969,7 +1013,10 @@ $('project-form').onsubmit = $('load').onclick = event => { event?.preventDefaul
 $('pick-project').onclick=() => pickPath('project');
 $('pick-registry').onclick=() => pickPath('registry');
 $('pick-run-config').onclick=() => pickPath('run-config', false, 'run-config-path');
-$('run-config-path').oninput=() => feedback('check-result', '');
+$('run-config-path').oninput=() => {
+  rememberExecution();
+  feedback('check-result', '');
+};
 $('profile').onchange=() => targets();
 $('target').onchange=() => {
   $('run-config-path').value = '';
@@ -993,7 +1040,7 @@ $('prepare').onclick=() => run('prepare');
 $('stop').onclick=() => run('stop');
 $('shutdown-server').onclick = shutdownServer;
 $('docker-scope').onchange = () => {
-  try { window.sessionStorage?.setItem('injector.dockerScope', $('docker-scope').value); } catch {}
+  try { window.localStorage?.setItem('injector.dockerScope', $('docker-scope').value); } catch {}
   refreshContainerMonitor();
 };
 $('suite-pick-candidate').onclick = () => pickPath('project', false, 'suite-candidate', 'suite-pick-candidate');
@@ -1046,7 +1093,8 @@ window.addEventListener('beforeunload', event => {
     token=info.token;
     $('docker-scope').disabled = false;
     try {
-      if (window.sessionStorage?.getItem('injector.dockerScope') === 'all') $('docker-scope').value = 'all';
+      const scope = window.localStorage?.getItem('injector.dockerScope') || window.sessionStorage?.getItem('injector.dockerScope');
+      if (['all', 'plan', 'auto'].includes(scope)) $('docker-scope').value = scope;
     } catch {}
     if ($('docker-scope').value === 'all') refreshContainerMonitor();
     $('shutdown-server').disabled = false;

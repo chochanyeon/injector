@@ -660,6 +660,7 @@ def check_requirements(project, target, profile, *, variants=None, registry=None
         result["intellij"] = {"module": execution["module"], "mainClass": execution["mainClass"]}
         if run_config_path is not None:
             result["intellij"]["runConfiguration"] = str(artifact.run_path)
+            result["intellij"]["externalRunConfiguration"] = not artifact.run_in_project
     return result
 
 
@@ -844,7 +845,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             if prepared[-1][1]["execution"]["type"] == "intellij":
                 result["runConfiguration"] = str(artifact.run_path)
                 result["runConfigurationName"] = artifact.run_name
-                result["externalRunConfiguration"] = registry is not None and run_config_path is None
+                result["externalRunConfiguration"] = not artifact.run_in_project or (registry is not None and run_config_path is None)
                 result["next"] = ("Set --run-config-path to a run configuration in the IntelliJ project."
                                   if result["externalRunConfiguration"]
                                   else f"IntelliJ: select {artifact.run_name} and press Debug")

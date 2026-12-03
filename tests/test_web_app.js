@@ -10,6 +10,7 @@ function browser(fetch) {
   const elements = new Map();
   const timers = [];
   const comparisons = [];
+  let startup = true;
   const element = id => {
     if (!elements.has(id)) elements.set(id, {
       value: '', textContent: '', children: [], dataset: {}, addEventListener() {}, focus() {},
@@ -25,11 +26,36 @@ function browser(fetch) {
     TextDecoder,
     clearTimeout() {},
     setTimeout: callback => timers.push(callback),
-    fetch: (url, options) => url === '/api/info' ? new Promise(() => {}) : fetch(url, options)
+    fetch: (url, options) => {
+      if (url === '/api/info' && startup) {
+        startup = false;
+        return new Promise(() => {});
+      }
+      return fetch(url, options);
+    }
   });
   vm.runInContext(app, context);
   return {element, timers, comparisons, run: code => vm.runInContext(code, context)};
 }
+
+test('Docker monitoring renews an expired server token and shows running containers when the plan has no matches', async () => {
+  const calls = [];
+  const page = browser(async (url, options) => {
+    calls.push([url, options.headers?.['X-Injector-Token']]);
+    if (url === '/api/info') return {ok:true, json:async () => ({token:'new'})};
+    if (options.headers['X-Injector-Token'] === 'old') {
+      return {ok:false, status:403, json:async () => ({error:'local control token required'})};
+    }
+    const input = JSON.parse(options.body);
+    return {ok:true, json:async () => ({containers:input.scope === 'all'
+      ? [{name:'existing-cache', id:'one', status:'ready'}] : [{node:'cache', id:'old-cache', status:'exited'}]})};
+  });
+  await page.run('token = "old"; monitorContainers(++containerRequest, {target:"app"}, new Map(), true)');
+  assert.deepEqual(calls, [['/api/containers', 'old'], ['/api/info', undefined],
+    ['/api/containers', 'new'], ['/api/containers', 'new']]);
+  assert.match(page.element('docker-readiness').textContent, /Compose 일치 없음/);
+  assert.match(page.element('docker-containers').children[0].textContent, /existing-cache/);
+});
 
 test('a stop job started with a path alias reaches its terminal state on the dashboard', async () => {
   const page = browser(async url => ({ok: true, json: async () => url === '/api/stop' ? {id:'own'}

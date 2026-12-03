@@ -17,6 +17,7 @@ class RenderedConfig:
     yaml_path: Path | None
     run_path: Path
     run_name: str
+    run_in_project: bool
     settings: ResolvedSettings = field(repr=False)
     fingerprint: str = field(repr=False)
     spring_fingerprint: str | None = field(repr=False)
@@ -179,5 +180,5 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
             raise RegistryError("cannot write the generated IntelliJ XML or Spring YAML") from error
 
     fingerprint = sha256(xml + b"\0" + content).hexdigest()
-    return RenderedConfig(yaml_path, run_path, run_name, settings, fingerprint,
+    return RenderedConfig(yaml_path, run_path, run_name, run_path.is_relative_to(application), settings, fingerprint,
                           sha256(content).hexdigest() if yaml_path else None), write

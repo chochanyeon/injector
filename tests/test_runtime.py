@@ -490,6 +490,9 @@ class RuntimeTests(unittest.TestCase):
         output.write_text(original, encoding='utf-8')
         report = check_requirements(worktree, 'main', 'dummy', registry=registry, run_config_path=relative)
         self.assertEqual(Path(report['intellij']['runConfiguration']), output.resolve())
+        self.assertFalse(report['intellij']['externalRunConfiguration'])
+        outside = check_requirements(worktree, 'main', 'dummy', registry=registry, run_config_path=self.root / 'outside.xml')
+        self.assertTrue(outside['intellij']['externalRunConfiguration'])
         self.assertEqual(output.read_text(encoding='utf-8'), original)
         try:
             result = prepare(worktree, 'main', 'dummy', registry=registry, run_config_path=output)

@@ -117,7 +117,9 @@ python injector.py serve --open
 
 **준비 현황 → Docker 컨테이너 상태**에서 선택한 앱의 Compose 서비스를 조회한다. 조회가 끝나면 3초 뒤 다시 확인한다. Compose 프로젝트와 서비스 라벨이 일치하면 Injector 밖에서 띄운 컨테이너도 표시한다. Registry에 지정한 HTTP·TCP·Compose 상태 검사를 사용한다. 여러 컨테이너가 공유하는 호스트 주소는 개별 컨테이너의 준비 상태를 판별할 수 없다.
 
-**Docker 전체 · 실행 중**을 선택하면 Registry를 불러오지 않아도 활성 Docker 컨텍스트의 실행 중인 컨테이너를 볼 수 있다. 이 범위에서는 Docker 헬스체크를 사용하고, 헬스체크가 없으면 별도로 표시한다. **최초 확인**은 현재 화면에서 준비 완료를 처음 관측한 시각이다. 새로고침하면 선택한 범위를 유지하고 관측 시각을 새로 기록한다. 상태 조회는 읽기 전용이다.
+기본값인 **자동 · 선택한 앱 우선**은 선택한 앱과 일치하는 Compose 컨테이너가 실행 중이지 않으면 활성 Docker 컨텍스트의 실행 목록을 보여준다. **Docker 전체 · 실행 중**을 선택하면 해당 목록을 바로 볼 수 있다. 전체 목록은 Docker 헬스체크를 사용하며, 그래프의 Compose 상태는 Registry의 프로젝트·서비스 라벨로 연결한다.
+
+브라우저는 조회 범위와 체크아웃·Registry 조합별 프로필, 앱, variant, IntelliJ XML 경로를 기억한다. **최초 확인** 시각은 새로고침 후 다시 기록한다.
 
 ## 의존성 그래프 보기
 
@@ -288,6 +290,8 @@ CLI에서도 `--registry registries/my-monorepo/local-dev.json`처럼 파일을 
 IntelliJ 대상은 준비 전에 **IntelliJ 실행 구성 경로**에 IDE가 읽을 파일을 입력할 수 있다. 절대 경로나 `.idea/runConfigurations/MyApp.xml`처럼 등록된 IntelliJ `projectPath` 기준 상대 경로를 사용한다. 이미 파일이 있으면 단독 IntelliJ 실행 구성 XML이어야 한다. 의존성 준비가 끝나면 기존 구성 이름을 유지하고 XML을 교체한다. 완료 메시지는 IntelliJ에서 선택할 이름과 저장한 경로를 표시한다. [IntelliJ Application 실행 구성](https://www.jetbrains.com/help/idea/run-debug-configuration-java-application.html)
 
 옆의 **파일 선택**을 누르면 Windows 또는 macOS 기본 창에서 기존 XML이나 새 파일 이름을 고를 수 있다. IntelliJ 실행 구성 폴더가 있으면 그곳에서 열리고, 경로가 이미 입력돼 있으면 그 경로를 기준으로 연다. 선택한 XML에는 **실행 환경 준비**를 눌렀을 때 쓴다.
+
+IDE가 프로젝트 실행 구성을 찾을 수 있도록 등록된 IntelliJ 프로젝트 안의 경로를 사용한다. **실행 조건 확인**에 프로젝트 폴더 밖의 경로인지 표시된다.
 
 ```bash
 python injector.py prepare platform-service --project "<worktree path>" --registry registries/my-monorepo --profile local --run-config-path ".idea/runConfigurations/MyApp.xml"
