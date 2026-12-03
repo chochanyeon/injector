@@ -16,6 +16,61 @@ class JavaUpgradeReviewTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)],
                               capture_output=True, text=True)
 
+    @unittest.skipUnless(sys.version_info >= (3, 11), "catalog parsing uses tomllib")
+    def test_gradle_tracks_bundle_request_and_configuration_lock_separately(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+            (root / "gradle").mkdir()
+            (root / "app").mkdir()
+            (root / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+            (root / "app/build.gradle.kts").write_text(
+                'implementation(libs.bundles.web.stack)\nimplementation(platform("example:stack-bom:7"))\n',
+                encoding="utf-8")
+            (root / "gradle/libs.versions.toml").write_text(
+                '[versions]\ncore = { strictly = "[1.0, 3.0[", prefer = "1.5" }\n'
+                '[libraries]\ncore-client = { module = "example:core", version.ref = "core" }\n'
+                '[bundles]\nweb-stack = ["core-client"]\n', encoding="utf-8")
+            (root / "app/gradle.lockfile").write_text(
+                'example:core:2.1=compileClasspath, runtimeClasspath\n'
+                'example:core-client:9.0=testRuntimeClasspath\n', encoding="utf-8")
+            result = self.run_helper("gradle", "--root", root, "--scope", "app", "--coordinate", "example:core")
+
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        evidence = json.loads(result.stdout)
+        declarations = {entry["accessor"]: entry for entry in evidence["catalogDeclarations"]}
+        self.assertEqual(declarations["libs.core.client"]["versionDeclaration"],
+                         {"strictly": "[1.0, 3.0[", "prefer": "1.5"})
+        self.assertEqual(declarations["libs.bundles.web.stack"]["members"], ["core-client"])
+        self.assertEqual([(item["version"], item["configurations"]) for item in evidence["lockedVersions"]],
+                         [("2.1", ["compileClasspath", "runtimeClasspath"])])
+        counts = {item["literal"]: item["count"] for item in evidence["sourceCandidates"]["matches"]}
+        self.assertEqual(counts["libs.bundles.web.stack"], 1)
+        self.assertEqual(counts["platform"], 1)
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), "catalog parsing uses tomllib")
+    def test_gradle_finds_plugin_alias_in_explicit_catalog(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+            (root / "gradle").mkdir()
+            (root / "settings.gradle").write_text(
+                "dependencyResolutionManagement { defaultLibrariesExtensionName = 'tools' }\n", encoding="utf-8")
+            (root / "build.gradle").write_text("plugins { alias(tools.plugins.boot.app) }\n", encoding="utf-8")
+            (root / "gradle/libs.versions.toml").write_text(
+                '[plugins]\nboot_app = "org.springframework.boot:3.5.7"\n', encoding="utf-8")
+            result = self.run_helper("gradle", "--root", root, "--scope", "build.gradle", "--plugin-id",
+                                     "org.springframework.boot", "--catalog", "tools=gradle/libs.versions.toml")
+
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        evidence = json.loads(result.stdout)
+        declarations = [(entry["accessor"], entry["versionDeclaration"]) for entry in evidence["catalogDeclarations"]]
+        self.assertEqual(declarations, [("tools.plugins.boot.app", "3.5.7")])
+        self.assertEqual(evidence["lockedVersions"], [])
+        candidates = {item["literal"]: item["locations"] for item in evidence["sourceCandidates"]["matches"]}
+        self.assertEqual(candidates["tools.plugins.boot.app"][0]["path"], "build.gradle")
+        self.assertEqual(candidates["defaultLibrariesExtensionName"][0]["path"], "settings.gradle")
+
     def test_locate_searches_scoped_json_and_reports_filtered_files(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

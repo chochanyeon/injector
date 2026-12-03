@@ -2,7 +2,7 @@
 
 [English](README.md) · **한국어** · [Injector](../README.ko.md)
 
-코드와 기존 근거를 읽어서 Java 업그레이드를 검토하려면 Codex에 [Java 업그레이드 리뷰 스킬](../skills/java-upgrade-review/SKILL.ko.md), 목표 좌표·버전, 조사할 모듈 경로를 지정한다. 공식 변경과 기존 도구 결과를 저장소 위치에 연결한다. [Gradle·Maven 도그푸딩](../docs/work-items/T-520.ko.md)
+Gradle 업그레이드를 읽기 전용으로 검토하려면 Codex에 [업그레이드 리뷰 스킬](../skills/java-upgrade-review/SKILL.ko.md), 좌표나 플러그인 ID, 목표 버전, 모듈 경로를 지정한다. 보조 명령은 카탈로그와 소스 위치, configuration별 잠금 기록을 연결한다. [Gradle 도그푸딩](../docs/work-items/T-530.ko.md)
 
 Injector에서 기록한 HTTP 파일 두 개는 루트에서 `python injector.py compare-http <baseline.json> --candidate <current.json>`으로 비교한다. `compare-worktrees`는 기존 워크트리 두 개에서 같은 시나리오를 실행해 기록과 비교를 한 번에 수행한다. [HTTP 관측 데모](../examples/demo/http-observation/README.ko.md)
 

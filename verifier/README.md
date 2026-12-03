@@ -4,7 +4,7 @@
 
 Verifier compares an application's behavior before and after a dependency upgrade. The Gradle verifier runs on Java 17+ and supports Spring Boot 3.x, Spring MVC, and Jackson 2. It profiles the application classpath, Spring beans and MVC mappings, DTO serialization, selected JSON GET responses, and user-defined probes.
 
-For an upgrade review that reads the checkout and existing evidence, ask Codex to use the [Java upgrade review skill](../skills/java-upgrade-review/SKILL.md) with a target coordinate, candidate version, and module paths. The skill links official changes and existing tool outputs to source locations. [Gradle and Maven dogfood](../docs/work-items/T-520.md)
+For a read-only Gradle upgrade review, ask Codex to use the [upgrade review skill](../skills/java-upgrade-review/SKILL.md) with a coordinate or plugin ID, a candidate version, and the module paths. Its helper connects version catalogs, source locations, and configuration-scoped lock entries. [Gradle dogfood](../docs/work-items/T-530.md)
 
 Use `python injector.py compare-http <baseline.json> --candidate <current.json>` from the repository root for two Injector HTTP recordings. Use `compare-worktrees` to record and compare one scenario across two existing checkouts in a single command. [HTTP observation demo](../examples/demo/http-observation/README.md)
 
