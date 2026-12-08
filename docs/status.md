@@ -46,6 +46,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Read-only Gradle upgrade review | Dogfooded | The skill traces catalog and plugin declarations, scoped lock entries, publisher guidance and existing reports to source. | [T-530](work-items/T-530.md) |
 | Container engine | Podman is the default | CLI, web, IntelliJ preparation and Verifier use the shared selector. Docker is an explicit choice and existing sessions retain their engine. | [T-550](work-items/T-550.md) |
 | Registry-based project setup | Verified on Windows | A central registry can select the source folder, default profile, and IntelliJ XML path. The dashboard and CLI allow worktree overrides. | [T-560](work-items/T-560.md) |
+| Cross-registry dependencies | Verified on Windows | Import an application profile into one DFS plan and start it in its own checkout under the root session. | [T-570](work-items/T-570.md) |
 | HTTP observation | Implemented for one local edge | CLI recording, paired worktree execution, and Verifier comparison with side-by-side results on the dependency graph. | T-260, T-310 |
 | Correlated request trace | Implemented for local Loki | Compares HTTP and Kafka events across worktrees and identifies missing required events. | T-330 |
 | Local fix verification | Implemented for version 2 scenarios | Checks initial and final state, verifies a named failure and its fix, and saves node startup evidence. | T-350 |

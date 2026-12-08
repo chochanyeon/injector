@@ -32,6 +32,22 @@
       "minItems": 1,
       "uniqueItems": true
     },
+    "imports": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "registry": { "type": "string", "minLength": 1 },
+          "target": { "$ref": "#/$defs/id" },
+          "profile": { "$ref": "#/$defs/id" }
+        },
+        "required": ["registry", "target"],
+        "additionalProperties": false
+      }
+    },
     "profiles": {
       "type": "object",
       "propertyNames": {

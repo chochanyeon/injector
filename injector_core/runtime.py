@@ -17,6 +17,7 @@ import uuid
 import psutil
 
 from .container_cli import compose_environment, selected_engine
+from .federation import expand_registry
 from .hostnames import check_resolution
 from .planning import build_plan
 from .process_runner import terminate_job
@@ -97,6 +98,7 @@ def select_plan(project, target, profile=None, mode=None, *, variants=None, regi
             selection["selections"][node] = variant
     selection["targets"] = [target] if target is not None else _applications(data, selection)
     _validate_references(data, project, profile)
+    data = expand_registry(data, profile)
     return data, build_plan(data, profile)
 
 
@@ -280,8 +282,8 @@ def _verify_daemon(session):
 
 
 def _compose_conflicts(prepared, previous, root):
-    names = [(variant["execution"]["projectName"], variant["execution"]["service"], environment)
-             for _, variant, _, _, _, environment in prepared if variant["execution"]["type"] == "compose"]
+    names = [(variant["execution"]["projectName"], variant["execution"]["service"], working, environment)
+             for _, variant, _, _, working, environment in prepared if variant["execution"]["type"] == "compose"]
     if not names:
         return None
     engine = _engine()
@@ -289,10 +291,11 @@ def _compose_conflicts(prepared, previous, root):
     connection_keys = _podman_connection_keys if engine == "podman" else _docker_connection_keys
     owned = None
     checked = set()
-    for project, service, environment in names:
-        connection = tuple(environment.get(key) for key in connection_keys)
+    for project, service, working, environment in names:
+        cwd = working or root
+        connection = (cwd, *(environment.get(key) for key in connection_keys))
         if connection not in checked:
-            if _docker_daemon(environment, root) != daemon:
+            if _docker_daemon(environment, cwd) != daemon:
                 raise RegistryError(f"{service}: registry settings select another {engine.title()} engine")
             checked.add(connection)
         candidates = _containers("com.docker.compose.project=" + project, "com.docker.compose.service=" + service)
@@ -653,8 +656,18 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                 for step in plan["steps"]]
     if run_config_path is not None and plan["steps"][-1]["runner"] != "intellij":
         raise RegistryError("a configuration output path requires an IntelliJ target")
+    contexts = data.get("_nodeContexts", {})
     if check_hosts:
-        check_resolution(data, (variant for _, variant in selected), root)
+        if contexts:
+            groups = {}
+            for node, variant in selected:
+                context = contexts[node]
+                key = (context["registry"], context["project"])
+                groups.setdefault(key, (context, []))[1].append(variant)
+            for context, choices in groups.values():
+                check_resolution(context, choices, Path(context["project"]))
+        else:
+            check_resolution(data, (variant for _, variant in selected), root)
     prepared = []
     compose_keys = set()
     compose_dependencies = {}
@@ -663,6 +676,7 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
         try:
             execution = variant["execution"]
             kind = execution["type"]
+            project = Path(contexts[node]["project"]) if node in contexts else root
             settings = resolve_node(data, profile, node, defer_spring_env=kind == "intellij",
                                     injection_urls=injection_urls)
             environment = {**os.environ, **settings.env}
@@ -678,7 +692,7 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                 if settings.spring_properties:
                     raise RegistryError("runtime Spring YAML currently requires an IntelliJ target")
                 if kind == "process":
-                    working = _project_path(root, execution["workingDirectory"], "process workingDirectory")
+                    working = _project_path(project, execution["workingDirectory"], "process workingDirectory")
                     command = _process_command(execution, working, environment)
                     if settings.jvm_arguments() and Path(command[0]).stem.lower() != "java":
                         raise RegistryError("VM settings on a process require a java executable")
@@ -689,17 +703,18 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     if key in compose_keys:
                         raise RegistryError("multiple nodes select the same Compose service")
                     compose_keys.add(key)
-                    compose_file = _project_path(root, execution["file"], "Compose file")
+                    working = project
+                    compose_file = _project_path(project, execution["file"], "Compose file")
                     if not compose_file.is_file():
                         raise RegistryError("Compose file does not exist in the project")
                     command = ["compose", "-p", execution["projectName"]]
-                    root_env = root / ".env"
+                    root_env = project / ".env"
                     if (root_env.is_file() and not (compose_file.parent / ".env").is_file()
                             and not environment.get("COMPOSE_ENV_FILES")
                             and environment.get("COMPOSE_DISABLE_ENV_FILE", "").lower() not in ("1", "true")):
                         command.extend(["--env-file", str(root_env)])
                     command.extend(["-f", str(compose_file)])
-                    config_text = _docker([*command, "config", "--format", "json"], env=environment, cwd=root)
+                    config_text = _docker([*command, "config", "--format", "json"], env=environment, cwd=working)
                     if compose_fingerprints is not None:
                         compose_fingerprints[node] = sha256(config_text.encode("utf-8")).hexdigest()
                     config = json.loads(config_text)
@@ -906,7 +921,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     session["resources"].append({"node": node, "type": kind})
                     _save(directory, session)
                     _docker([*command, "-f", str(override), "up", "-d", "--build", "--no-deps", service],
-                            env=environment, cwd=root)
+                            env=environment, cwd=working)
                     ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + node)
                     if len(ids) != 1:
                         raise RegistryError("expected one container for the selected Compose service")

@@ -69,6 +69,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-540](work-items/T-540.md) | Podman container engine | Complete | Complete | Partial · Podman CLI simulation and live Windows Docker |
 | [T-550](work-items/T-550.md) | Podman default engine | Complete | Complete | Windows Podman build and demo; macOS pending |
 | [T-560](work-items/T-560.md) | Registry-based project setup | Complete | Complete | CLI, web, and Windows Podman demo |
+| [T-570](work-items/T-570.md) | Cross-registry dependencies and Podman pods | Complete | Complete | Windows cross-registry launch and Kubernetes YAML smoke |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

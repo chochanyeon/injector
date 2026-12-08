@@ -69,6 +69,7 @@
 | [T-540](work-items/T-540.ko.md) | Podman 컨테이너 엔진 | 완료 | 완료 | 부분 · Podman CLI 모의 검증과 Windows Docker 실기 |
 | [T-550](work-items/T-550.ko.md) | Podman 기본 엔진 전환 | 완료 | 완료 | Windows Podman 빌드·데모, macOS 미검증 |
 | [T-560](work-items/T-560.ko.md) | Registry 기반 프로젝트 설정 | 완료 | 완료 | CLI·웹·Windows Podman 데모 |
+| [T-570](work-items/T-570.ko.md) | Registry 간 의존성과 Podman Pod | 완료 | 완료 | Windows 교차 registry 실행과 Kubernetes YAML 검증 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

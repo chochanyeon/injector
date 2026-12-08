@@ -15,6 +15,9 @@ def build_plan(data, profile_name):
     """Plan the profile's targets in declared dependency order."""
     if profile_name not in data["profiles"]:
         raise RegistryError(f"unknown profile: {profile_name}")
+    if data.get("imports"):
+        from .federation import expand_registry
+        data = expand_registry(data, profile_name)
     nodes = {node["id"]: node for node in data["nodes"]}
     profile = data["profiles"][profile_name]
     states = {}
@@ -50,5 +53,7 @@ def build_plan(data, profile_name):
                 "runner": execution["type"], "dependencies": list(variant["dependencies"])}
         if "runConfigPath" in execution:
             step["runConfigPath"] = execution["runConfigPath"]
+        if context := data.get("_nodeContexts", {}).get(node_id):
+            step["sourceProject"] = context["project"]
         steps.append(step)
     return {"profile": profile_name, "targets": list(profile["targets"]), "order": order, "steps": steps}

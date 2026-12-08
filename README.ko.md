@@ -335,6 +335,24 @@ python injector.py ide-tool platform-service --project examples/demo --profile d
 
 `nodeFiles`는 선택한 Registry 파일의 상위 폴더 기준이고, `projectPath`, `workingDirectory`, Compose 경로는 소스 폴더 기준이다. [데모 registry](examples/demo/registry.json)와 [platform-service 설정](examples/demo/registry/nodes/platform-service.json)을 참고한다.
 
+### 다른 체크아웃의 등록된 앱 실행
+
+소비하는 registry에 `imports` 별칭을 추가한다. 경로는 별칭을 선언한 registry 파일 기준이며, 참조된 registry의 `projectRoot`와 노드 설정을 사용한다. 참조 대상에 기본 프로필이 있거나 프로필이 하나면 `profile`을 생략할 수 있다.
+
+```json
+{
+  "imports": {
+    "catalog-real": {
+      "registry": "../catalog/registry.json",
+      "target": "catalog-service",
+      "profile": "local-real"
+    }
+  }
+}
+```
+
+소비 앱 variant의 `dependencies`와 주입의 `source.node`에 `catalog-real`을 사용한다. 접속점은 참조한 앱에서 읽는다. 대역 variant는 로컬 WireMock 노드를 연결할 수 있다. 자동으로 띄울 앱에는 process 또는 Compose variant를 사용한다. `plan`은 각 소스 경로와 `catalog-real.redis` 같은 참조 의존성 이름을 보여준다. `stop`은 원래 세션이 시작한 자원을 종료한다. [소유권과 Podman 조사](docs/work-items/T-570.ko.md)
+
 ```powershell
 python injector.py validate --project examples/registry
 python injector.py validate --project examples/registry --profile local-real

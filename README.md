@@ -324,6 +324,24 @@ Injector also supports a source-root `registry.json`. Use registry schema 1.1 fo
 
 Resolve `nodeFiles` relative to the selected registry file's directory, and resolve `projectPath`, `workingDirectory`, and Compose paths relative to the source directory. [Demo registry](examples/demo/registry.json) · [Platform service settings](examples/demo/registry/nodes/platform-service.json)
 
+### Start an application registered in another checkout
+
+Add an `imports` alias to the consuming registry. The path is relative to the registry declaring the alias, and the imported registry supplies its own `projectRoot` and node settings. `profile` can be omitted when the imported registry has a default or a single profile.
+
+```json
+{
+  "imports": {
+    "catalog-real": {
+      "registry": "../catalog/registry.json",
+      "target": "catalog-service",
+      "profile": "local-real"
+    }
+  }
+}
+```
+
+Use `catalog-real` in the consuming variant's `dependencies` and as `source.node` for an injection. The imported target supplies the endpoint. A mock variant can depend on a local WireMock node instead. Use a process or Compose variant for an automatically started application. `plan` shows the imported source paths and uses names such as `catalog-real.redis` for imported dependencies. `stop` operates on resources started by the original session. [Ownership and Podman research](docs/work-items/T-570.md)
+
 ```powershell
 python injector.py validate --project examples/registry
 python injector.py validate --project examples/registry --profile local-real

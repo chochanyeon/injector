@@ -61,7 +61,13 @@ def _validate_references(data, root, profile):
             raise RegistryError(f"duplicate node ID: {node['id']}")
         nodes[node["id"]] = node
 
+    imports = data.get("imports", {})
+    if shared := nodes.keys() & imports.keys():
+        raise RegistryError("import aliases conflict with local nodes: " + ", ".join(sorted(shared)))
+
     for node in nodes.values():
+        context = data.get("_nodeContexts", {}).get(node["id"])
+        project = Path(context["project"]) if context else root
         for name in node.get("profileOverrides", {}):
             if name not in data["profiles"]:
                 raise RegistryError(f"nodes/{node['id']}/profileOverrides: unknown profile {name}")
@@ -71,13 +77,13 @@ def _validate_references(data, root, profile):
             path_field = {"process": "workingDirectory", "intellij": "projectPath",
                           "compose": "file"}.get(execution["type"])
             if path_field:
-                working = _project_path(root, execution[path_field], f"{field}/execution/{path_field}")
+                working = _project_path(project, execution[path_field], f"{field}/execution/{path_field}")
                 if "runConfigPath" in execution:
                     run_file = _project_path(working.resolve(), execution["runConfigPath"], f"{field}/execution/runConfigPath")
                     if run_file.suffix.lower() != ".xml":
                         raise RegistryError(f"{field}/execution/runConfigPath: expected an IntelliJ XML path")
             for dependency in variant["dependencies"]:
-                if dependency not in nodes:
+                if dependency not in nodes and dependency not in imports:
                     raise RegistryError(f"{field}: unknown dependency {dependency}")
             for rule in variant.get("injections", []):
                 if rule["source"]["node"] not in variant["dependencies"]:
@@ -119,6 +125,8 @@ def _validate_references(data, root, profile):
         visited = set()
         while pending:
             node_id = pending.pop()
+            if node_id in imports:
+                continue
             if node_id in visited:
                 continue
             visited.add(node_id)
@@ -134,6 +142,8 @@ def _validate_references(data, root, profile):
             for rule in variant.get("injections", []):
                 source = rule["source"]
                 target = source["node"]
+                if target in imports:
+                    continue
                 if target not in selections:
                     raise RegistryError(f"profiles/{name}: missing selection for {target}")
                 target_variant = nodes[target]["variants"][selections[target]]
@@ -295,5 +305,7 @@ def parse_registry(text, root, registry, profile=None, *, node_draft=None):
     if data.get("nameMappings"):
         from .hostnames import name_mappings
         name_mappings(data)
+    if data.get("imports"):
+        data["_registrySource"] = {"registry": str(registry), "project": str(root)}
     _validate_references(data, root, profile)
     return data

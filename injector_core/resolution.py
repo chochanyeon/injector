@@ -125,6 +125,8 @@ _CHANNELS = {"environment": "env", "vmProperty": "vmProperties", "springProperty
 
 def settings_layers(data, profile_name, node, name):
     node_id = node["id"]
+    if context := data.get("_nodeContexts", {}).get(node_id):
+        return context["layers"]
     return [
         (data.get("defaults", {}), "defaults"),
         (node["variants"][name], f"nodes/{node_id}/variants/{name}"),
@@ -150,6 +152,9 @@ def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=Fal
     """Accept a validated registry and return actual values plus provenance."""
     if profile_name not in data["profiles"]:
         raise RegistryError(f"unknown profile: {profile_name}")
+    if data.get("imports"):
+        from .federation import expand_registry
+        data = expand_registry(data, profile_name, extra_nodes=(node_id,))
     nodes = {node["id"]: node for node in data["nodes"]}
     profile = data["profiles"][profile_name]
     name, variant = selected_variant(nodes, profile, node_id)
