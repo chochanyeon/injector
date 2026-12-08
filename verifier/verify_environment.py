@@ -16,6 +16,11 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+
+from injector_core.container_cli import compose_environment, selected_engine
+
 VERIFIER = ROOT / "verifier"
 SPRING_JAR = ROOT / "examples/spring-config/target/spring-config-probe-0.1.0.jar"
 MAVEN_VERSION = "3.9.16"
@@ -73,8 +78,8 @@ class Verification:
         print(f"{result['status']} {name}", file=sys.stderr, flush=True)
         return result["status"] == "PASS"
 
-    def command(self, name, arguments, *, cwd=ROOT):
-        return self.stage(name, lambda log: subprocess.run(arguments, cwd=cwd, env=self.env,
+    def command(self, name, arguments, *, cwd=ROOT, env=None):
+        return self.stage(name, lambda log: subprocess.run(arguments, cwd=cwd, env=self.env if env is None else env,
                                                          stdout=log, stderr=subprocess.STDOUT, check=True))
 
     def blocked(self, name, reason):
@@ -84,7 +89,11 @@ class Verification:
         if sys.version_info < (3, 10):
             raise RuntimeError("Use Python 3.10 or newer.")
         self.node = _tool("node")
-        self.docker = _tool("docker")
+        try:
+            self.engine = selected_engine()
+        except ValueError as error:
+            raise RuntimeError(str(error)) from error
+        self.container_cli = _tool(self.engine)
         git = _tool("git")
         if os.name == "nt":
             git_root = Path(_capture([git, "--exec-path"])).parents[2]
@@ -111,10 +120,13 @@ class Verification:
         if not match or int(match[1]) < 17:
             raise RuntimeError("Use JDK 17 or newer.")
         self.env.update(JAVA_HOME=str(java_bin.parent), PATH=str(java_bin) + os.pathsep + self.env.get("PATH", ""))
-        for details in (version, _capture([self.node, "--version"]), _capture([self.docker, "compose", "version"])):
+        compose_env = compose_environment(self.engine, self.env)
+        for details in (version, _capture([self.node, "--version"]),
+                        _capture([self.container_cli, "compose", "version"], compose_env)):
             print(details, file=log)
-        if _capture([self.docker, "info", "--format", "{{.OSType}}"], self.env) != "linux":
-            raise RuntimeError("Start Docker with a Linux container engine.")
+        os_format = "{{.Host.OS}}" if self.engine == "podman" else "{{.OSType}}"
+        if _capture([self.container_cli, "info", "--format", os_format], self.env) != "linux":
+            raise RuntimeError(f"Start {self.engine.title()} with a Linux container engine.")
 
     def maven(self, log):
         self.mvn = shutil.which("mvn")
@@ -140,13 +152,14 @@ class Verification:
 
     def python_tests(self, python):
         project = f"injector-test-{uuid4().hex[:12]}"
-        compose = [self.docker, "compose", "-p", project, "-f", "examples/demo/docker/prepare-compose.yaml"]
+        compose = [self.container_cli, "compose", "-p", project, "-f", "examples/demo/docker/prepare-compose.yaml"]
+        compose_env = compose_environment(self.engine, self.env)
 
         def start_vault(log):
             subprocess.run([*compose, "run", "-d", "--rm", "--no-deps", "--name", project,
                             "--publish", "127.0.0.1::8080", "vault-mock"],
-                           cwd=ROOT, env=self.env, stdout=log, stderr=subprocess.STDOUT, check=True)
-            address = _capture([self.docker, "port", project, "8080/tcp"], self.env)
+                           cwd=ROOT, env=compose_env, stdout=log, stderr=subprocess.STDOUT, check=True)
+            address = _capture([self.container_cli, "port", project, "8080/tcp"], self.env)
             if not re.fullmatch(r"127\.0\.0\.1:\d+", address):
                 raise RuntimeError("Could not identify WireMock's isolated listener.")
             url = "http://" + address
@@ -170,7 +183,7 @@ class Verification:
             else:
                 self.blocked("python-tests", "WireMock Vault did not start")
         finally:
-            self.command("vault-cleanup", [*compose, "down", "--remove-orphans"])
+            self.command("vault-cleanup", [*compose, "down", "--remove-orphans"], env=compose_env)
 
     def run(self):
         if not self.stage("preflight", self.preflight):

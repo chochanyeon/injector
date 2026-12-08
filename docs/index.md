@@ -66,6 +66,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-510](work-items/T-510.md) | Java dependency upgrade verification | Complete | Not started | Not run |
 | [T-520](work-items/T-520.md) | Read-only Java upgrade review skill | Complete | Complete | Windows helper checks and Gradle/Maven dogfood |
 | [T-530](work-items/T-530.md) | Gradle-only upgrade review | Complete | Complete | Windows helper tests and two Gradle builds |
+| [T-540](work-items/T-540.md) | Podman container engine | Complete | Complete | Partial · Podman CLI simulation and live Windows Docker |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

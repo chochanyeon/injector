@@ -16,6 +16,7 @@ import uuid
 
 import psutil
 
+from .container_cli import compose_environment, selected_engine
 from .hostnames import check_resolution
 from .planning import build_plan
 from .process_runner import terminate_job
@@ -29,6 +30,9 @@ _active_observation_error = "stop the active Injector session before recording a
 _docker_connection_keys = ("DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_TLS",
                            "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION",
                            "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH")
+_podman_connection_keys = ("CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY", "PODMAN_CONNECTIONS_CONF",
+                           "CONTAINERS_CONF", "CONTAINERS_CONF_OVERRIDE", "CONTAINERS_STORAGE_CONF",
+                           "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "HOME", "USERPROFILE", "PATH")
 
 
 class ExecutionRequirementError(RegistryError):
@@ -150,25 +154,44 @@ def _locked_directories(project, registry):
         yield directories
 
 
+def _engine():
+    try:
+        return selected_engine()
+    except ValueError as error:
+        raise RegistryError(str(error)) from error
+
+
 def _docker(arguments, *, env=None, cwd=None, timeout=180):
+    """Run the selected container CLI."""
+    engine = _engine()
+    name = {"docker": "Docker", "podman": "Podman"}[engine]
     stage = arguments[0]
     if stage == "compose":
-        stage = "compose config" if "config" in arguments else "compose up"
+        action = next((item for item in ("config", "up", "down") if item in arguments), "")
+        stage = f"compose {action}".rstrip()
+        env = compose_environment(engine, env)
     try:
-        result = subprocess.run(["docker", *arguments], env=env, cwd=cwd, capture_output=True,
+        result = subprocess.run([engine, *arguments], env=env, cwd=cwd, capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=timeout,
                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     except OSError as error:
-        raise RegistryError(f"Docker {stage}: command unavailable; check Docker Desktop and PATH") from error
+        raise RegistryError(f"{name} {stage}: command unavailable; check installation and PATH") from error
     except subprocess.TimeoutExpired as error:
-        raise RegistryError(f"Docker {stage}: timed out") from error
+        raise RegistryError(f"{name} {stage}: timed out") from error
     if result.returncode:
         detail = result.stderr.lower()
         if "permission denied while trying to connect" in detail or "docker api" in detail and "access is denied" in detail:
-            reason = "Docker engine access denied"
+            reason = f"{name} engine access denied"
+        elif engine == "podman" and stage.startswith("compose") and any(
+                value in detail for value in ("compose provider", "unknown flag: --format", "unrecognized arguments: --format")):
+            reason = "install or select a Compose provider that supports config --format json"
+        elif engine == "podman" and any(value in detail for value in (
+                "unable to connect to podman", "connection refused", "podman machine start")):
+            reason = "Podman engine unreachable; check the running machine and selected connection"
         elif any(value in detail for value in ("cannot connect to the docker daemon", "error during connect",
                                                "failed to connect to the docker api", "docker daemon is not running")):
-            reason = "Docker engine unreachable; check Docker Desktop and the active context"
+            reason = ("Podman engine unreachable; check the running machine and selected connection" if engine == "podman"
+                      else "Docker engine unreachable; check Docker Desktop and the active context")
         elif "port is already allocated" in detail or "address already in use" in detail:
             reason = "published port is already in use"
         elif "pull access denied" in detail or "manifest unknown" in detail:
@@ -179,7 +202,7 @@ def _docker(arguments, *, env=None, cwd=None, timeout=180):
             reason = "configuration rejected; check YAML, imports and required environment variables"
         else:
             reason = "command rejected"
-        raise RegistryError(f"Docker {stage}: {reason} (exit {result.returncode})")
+        raise RegistryError(f"{name} {stage}: {reason} (exit {result.returncode})")
     return result.stdout.strip()
 
 
@@ -190,7 +213,50 @@ def _containers(*filters):
     return _docker(arguments).split()
 
 
+def _podman_inspect(ids):
+    for offset in range(0, len(ids), 128):
+        batch = ids[offset:offset + 128]
+        yield from json.loads(_docker(["inspect", "--type", "container", *batch], timeout=8))
+
+
+def _container_state(identifier):
+    if _engine() == "podman":
+        return next(_podman_inspect([identifier]))["State"]
+    return json.loads(_docker(["inspect", "--format", "{{json .State}}", identifier]))
+
+
+def _container_health(state):
+    return (state.get("Health") or {}).get("Status")
+
+
+def _container_ports(identifier):
+    if _engine() == "podman":
+        return next(_podman_inspect([identifier]))["NetworkSettings"].get("Ports")
+    return json.loads(_docker(["inspect", "--format", "{{json .NetworkSettings.Ports}}", identifier]))
+
+
 def _docker_daemon(env=None, cwd=None):
+    if _engine() == "podman":
+        environment = os.environ if env is None else env
+        try:
+            info = json.loads(_docker(["info", "--format", "json"], env=env, cwd=cwd, timeout=15))
+            host, store = info["host"], info["store"]
+            connection = environment.get("CONTAINER_CONNECTION")
+            endpoint = None if connection else environment.get("CONTAINER_HOST")
+            if not endpoint and (connection or host.get("serviceIsRemote") or sys.platform in ("win32", "darwin")):
+                connections = json.loads(_docker(["system", "connection", "list", "--format", "json"],
+                                                 env=env, cwd=cwd, timeout=15))
+                endpoint = next((entry["URI"] for entry in connections
+                                 if (entry["Name"] == connection if connection else entry["Default"])), None)
+                if not endpoint:
+                    raise RegistryError("Podman did not report the selected connection")
+            hostname, graph_root = host["hostname"], store["graphRoot"]
+            if not hostname or not graph_root:
+                raise RegistryError("Podman did not report its host and storage identity")
+            identity = [endpoint, hostname, graph_root, host["security"]["rootless"]]
+        except (KeyError, TypeError, json.JSONDecodeError) as error:
+            raise RegistryError("Podman did not report a usable engine identity") from error
+        return "podman:" + sha256(json.dumps(identity).encode("utf-8")).hexdigest()
     daemon = _docker(["info", "--format", "{{.ID}}"], env=env, cwd=cwd, timeout=15)
     if not daemon or daemon == "<no value>":
         raise RegistryError("Docker engine did not report its identity")
@@ -198,9 +264,11 @@ def _docker_daemon(env=None, cwd=None):
 
 
 def _verify_daemon(session):
-    if session and session.get("dockerDaemon") and any(item["type"] == "compose" for item in session["resources"]):
-        if _docker_daemon() != session["dockerDaemon"]:
-            raise RegistryError("Docker engine changed; select the original Docker context before stopping this session")
+    if session and any(item["type"] == "compose" for item in session["resources"]):
+        engine = session.get("containerEngine", "docker")
+        identity = session.get("containerIdentity", session.get("dockerDaemon"))
+        if engine != _engine() or (identity and _docker_daemon() != identity):
+            raise RegistryError(f"{engine.title()} engine changed; select the original engine and connection before stopping this session")
 
 
 def _compose_conflicts(prepared, previous, root):
@@ -208,14 +276,16 @@ def _compose_conflicts(prepared, previous, root):
              for _, variant, _, _, _, environment in prepared if variant["execution"]["type"] == "compose"]
     if not names:
         return None
+    engine = _engine()
     daemon = _docker_daemon()
+    connection_keys = _podman_connection_keys if engine == "podman" else _docker_connection_keys
     owned = None
     checked = set()
     for project, service, environment in names:
-        connection = tuple(environment.get(key) for key in _docker_connection_keys)
+        connection = tuple(environment.get(key) for key in connection_keys)
         if connection not in checked:
             if _docker_daemon(environment, root) != daemon:
-                raise RegistryError(f"{service}: registry settings select another Docker engine")
+                raise RegistryError(f"{service}: registry settings select another {engine.title()} engine")
             checked.add(connection)
         candidates = _containers("com.docker.compose.project=" + project, "com.docker.compose.service=" + service)
         if candidates and owned is None:
@@ -363,7 +433,7 @@ def _owned_listeners(session):
         if resource["type"] == "compose":
             ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + resource["node"])
             for container in ids:
-                ports = json.loads(_docker(["inspect", "--format", "{{json .NetworkSettings.Ports}}", container]))
+                ports = _container_ports(container)
                 for protocol, bindings in (ports or {}).items():
                     if protocol.endswith("/tcp"):
                         listeners.update((entry["HostIp"], int(entry["HostPort"])) for entry in bindings or [])
@@ -462,6 +532,10 @@ def _ready(variant, healthy):
 
 
 def _container_states(ids):
+    if _engine() == "podman":
+        return {container["Id"]: (container["Name"].lstrip("/"), container["State"]["Status"],
+                                  _container_health(container["State"]))
+                for container in _podman_inspect(ids)}
     states = {}
     template = '{{.Id}} {{.Name}} {{.State.Status}} {{with index .State "Health"}}{{.Status}}{{else}}none{{end}}'
     for offset in range(0, len(ids), 128):
@@ -500,11 +574,19 @@ def _compose_matches(services):
     matches = {_compose_key(variant): [] for variant in services.values()}
     if not matches:
         return matches
-    labels = ('[{{json .ID}},{{json (.Label "com.docker.compose.project")}},'
-              '{{json (.Label "com.docker.compose.service")}},{{json (.Label "com.docker.compose.oneoff")}}]')
-    listing = _docker(["ps", "-a", "--no-trunc", "--filter", "label=com.docker.compose.service", "--format", labels], timeout=8)
-    for line in listing.splitlines():
-        identifier, project, service, oneoff = json.loads(line)
+    if _engine() == "podman":
+        ids = _docker(["ps", "-aq", "--no-trunc", "--filter", "label=com.docker.compose.service"], timeout=8).split()
+        rows = []
+        for container in _podman_inspect(ids):
+            labels = container["Config"].get("Labels") or {}
+            rows.append((container["Id"], labels.get("com.docker.compose.project"),
+                         labels.get("com.docker.compose.service"), labels.get("com.docker.compose.oneoff", "")))
+    else:
+        labels = ('[{{json .ID}},{{json (.Label "com.docker.compose.project")}},'
+                  '{{json (.Label "com.docker.compose.service")}},{{json (.Label "com.docker.compose.oneoff")}}]')
+        listing = _docker(["ps", "-a", "--no-trunc", "--filter", "label=com.docker.compose.service", "--format", labels], timeout=8)
+        rows = [json.loads(line) for line in listing.splitlines()]
+    for identifier, project, service, oneoff in rows:
         if oneoff.lower() == "true":
             continue
         group = matches.get((project, service))
@@ -706,10 +788,10 @@ def _ide_session_ready(session, prepared, key):
             ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + node)
             if len(ids) != 1:
                 return False
-            state = json.loads(_docker(["inspect", "--format", "{{json .State}}", ids[0]]))
+            state = _container_state(ids[0])
             if not state["Running"]:
                 return False
-            healthy = lambda: state.get("Health", {}).get("Status") == "healthy"
+            healthy = lambda: _container_health(state) == "healthy"
         if not _ready(variant, healthy):
             return False
     return True
@@ -721,7 +803,7 @@ def ide_tool(project, target, profile, *, variants=None, registry=None):
     artifact, write = plan_render(data, root, plan["profile"], target, allow_plain=True, registry=registry)
     entry = Path(__file__).resolve().parents[1] / "injector.py"
     arguments = [entry.as_posix(), "prepare", target, "--project", root.as_posix(), "--profile", plan["profile"],
-                 "--expected-config", artifact.fingerprint]
+                 "--expected-config", artifact.fingerprint, "--container-engine", _engine()]
     if registry is not None:
         arguments.extend(["--registry", registry_path(root, registry).as_posix()])
     for node, choice in sorted((variants or {}).items()):
@@ -751,11 +833,11 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             if previous is not None:
                 raise RegistryError(_active_observation_error)
             injection_urls = stack.enter_context(observation.proxy(data, plan))
+        _verify_daemon(previous)
         compose_fingerprints = {} if before_launch is not None else None
         prepared, artifact, write_config = _preflight(data, plan, root, target, registry, check_hosts=True,
                                                      compose_fingerprints=compose_fingerprints,
                                                      injection_urls=injection_urls, run_config_path=run_config_path)
-        _verify_daemon(previous)
         daemon = _compose_conflicts(prepared, previous, root)
         ide_key = None
         if before_launch is not None:
@@ -778,7 +860,8 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         _stop(directory, emit)
         session = {"id": uuid.uuid4().hex, "profile": profile, "target": target, "resources": []}
         if daemon is not None:
-            session["dockerDaemon"] = daemon
+            session["containerIdentity"] = daemon
+            session["containerEngine"] = _engine()
         _save(directory, session)
         try:
             for node, variant, settings, command, working, environment in prepared:
@@ -820,9 +903,9 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     if len(ids) != 1:
                         raise RegistryError("expected one container for the selected Compose service")
                     def state():
-                        return json.loads(_docker(["inspect", "--format", "{{json .State}}", ids[0]]))
+                        return _container_state(ids[0])
                     alive = lambda: state()["Running"]
-                    healthy = lambda: state().get("Health", {}).get("Status") == "healthy"
+                    healthy = lambda: _container_health(state()) == "healthy"
                 else:
                     alive, healthy = lambda: True, lambda: False
                 emit({"node": node, "phase": "waiting"})

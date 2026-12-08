@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:17.6
+    image: docker.io/library/postgres:17.6
     environment:
       POSTGRES_DB: shop
       POSTGRES_USER: shop
@@ -15,7 +15,7 @@ services:
       retries: 30
 
   pricing-db:
-    image: postgres:17.6
+    image: docker.io/library/postgres:17.6
     environment:
       POSTGRES_DB: shop
       POSTGRES_USER: shop
@@ -30,7 +30,7 @@ services:
       retries: 30
 
   redis:
-    image: redis:7.4.6
+    image: docker.io/library/redis:7.4.6
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports: ["127.0.0.1:19761:6379"]
     tmpfs: ["/data"]
@@ -41,7 +41,7 @@ services:
       retries: 30
 
   kafka:
-    image: apache/kafka:3.9.1
+    image: docker.io/apache/kafka:3.9.1
     ports: ["127.0.0.1:19762:19762"]
     environment:
       KAFKA_NODE_ID: "1"
@@ -70,7 +70,7 @@ services:
       retries: 25
 
   pricing-mock:
-    image: wiremock/wiremock:3.13.2
+    image: docker.io/wiremock/wiremock:3.13.2
     environment: [VAULT_URL, VAULT_TOKEN]
     entrypoint: ["/bin/sh", "-ec"]
     command:
@@ -87,7 +87,7 @@ services:
       retries: 30
 
   vault-mock:
-    image: wiremock/wiremock:3.13.2
+    image: docker.io/wiremock/wiremock:3.13.2
     ports: ["127.0.0.1:19765:8080"]
     volumes: ["./vault:/home/wiremock:ro"]
     healthcheck:
@@ -97,7 +97,7 @@ services:
       retries: 30
 
   loki:
-    image: grafana/loki:3.6.3
+    image: docker.io/grafana/loki:3.6.3
     command: ["-config.file=/etc/loki/config.yaml"]
     ports: ["127.0.0.1:19764:3100"]
     volumes: ["./loki.yaml:/etc/loki/config.yaml:ro"]

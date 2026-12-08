@@ -29,7 +29,7 @@ Run CLI examples from the repository root. Open the demo as a separate project i
 
 - JDK 17 or newer with `java` and `javac` on PATH
 - Python 3.10 or newer
-- Docker Desktop and Compose. Start Docker Desktop before preparing an environment.
+- Docker Desktop with Compose, or Podman with a Compose provider. Start the selected engine before preparing an environment.
 - IntelliJ IDEA. Open `examples/demo/pom.xml` as a Maven project.
 
 On macOS, install the dependencies in a virtual environment at the repository root.
@@ -45,6 +45,24 @@ On Windows, run the following in PowerShell.
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+### Use Podman
+
+Start your existing Podman machine on macOS or Windows and check that `podman compose version` works. Use Docker Compose v2 as the provider. Injector uses `config --format json` to check services before starting them. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html) · [Podman Desktop Compose setup](https://podman-desktop.io/docs/compose/setting-up-compose)
+
+On macOS, start the dashboard with:
+
+```sh
+.venv/bin/python injector.py serve --open --container-engine podman
+```
+
+On Windows PowerShell, start it with:
+
+```powershell
+.\.venv\Scripts\python.exe injector.py serve --open --container-engine podman
+```
+
+The same flag works with CLI commands such as `prepare` and `stop`. Set `INJECTOR_CONTAINER_ENGINE=podman` in the environment that launches Injector or Verifier to select Podman for those processes. Use the original engine and connection when stopping an existing session. [Verification scope](docs/work-items/T-540.md)
 
 ## Prepare an environment in the browser
 
@@ -108,11 +126,11 @@ Under **Injection rules** (**주입 규칙**), select an existing rule to edit i
 
 The native file and folder dialogs open on the desktop running Injector. When using a remote preview, type the path if the host desktop is inaccessible. Restart an existing Injector server after installing an update to use its new API.
 
-## Watch Docker readiness
+## Watch container readiness
 
-Under **준비 현황 → Docker 컨테이너 상태**, the dashboard checks the selected app's Compose services every three seconds after each response. It finds existing containers by Compose project and service labels, including services started outside Injector. It uses the registry's HTTP, TCP, or Compose health check. Multiple replicas sharing a host endpoint cannot be checked individually through that endpoint.
+Under **준비 현황 → 컨테이너 상태**, the dashboard checks the selected app's Compose services every three seconds after each response. It finds existing containers by Compose project and service labels, including services started outside Injector. It uses the registry's HTTP, TCP, or Compose health check. Multiple replicas sharing a host endpoint cannot be checked individually through that endpoint.
 
-The default **자동 · 선택한 앱 우선** scope shows the active Docker context's running containers when the selected app has no running Compose match. Select **Docker 전체 · 실행 중** to see that list directly. This list uses Docker health checks and identifies containers without one. Compose readiness in the graph follows the registry's project and service labels.
+The default **자동 · 선택한 앱 우선** scope shows the selected engine's running containers when the selected app has no running Compose match. Select **전체 컨테이너 · 실행 중** to see that list directly. This list uses container health checks and identifies containers without one. Compose readiness in the graph follows the registry's project and service labels.
 
 The browser remembers the scope and the selected profile, app, variants and IntelliJ XML path for each checkout and registry. **최초 확인** starts a new observation when the page reloads.
 
@@ -126,7 +144,7 @@ A Compose node shows **실행 중** while its container is running and **준비 
 
 Use the header navigation to move between execution, dependencies, and verification. Preparation status, progress, and execution order appear together. Expand **Progress log** (**진행 기록**) for individual events.
 
-The **준비 현황** panel highlights completed preparation and keeps its progress bar filled. The Docker panel shows how many of the selected application's Compose services are currently ready. During shutdown, each managed resource changes to **종료됨** after cleanup.
+The **준비 현황** panel highlights completed preparation and keeps its progress bar filled. The container panel shows how many of the selected application's Compose services are currently ready. During shutdown, each managed resource changes to **종료됨** after cleanup.
 
 In the demo, **All apps** (**전체 앱**) shows both apps sharing Catalog and the Vault mock. Both `platform-service` and Catalog connect to Redis. The `dummy` profile has five nodes. The `real` profile adds PostgreSQL as a Catalog dependency.
 
@@ -199,7 +217,7 @@ python injector.py up --profile mock --main-docker
 
 ## Run the full test environment
 
-Start Docker Desktop with Linux containers. Use Python 3.10+, JDK 17+, Node.js with `node --test`, and Git. On Windows use Git for Windows with Git Bash. On macOS make `bash` available. Run the command from the repository root.
+Start the selected engine with Linux containers. For Podman, set `INJECTOR_CONTAINER_ENGINE=podman` before launching the verification script. Use Python 3.10+, JDK 17+, Node.js with `node --test`, and Git. On Windows use Git for Windows with Git Bash. On macOS make `bash` available. Run the command from the repository root.
 
 ```text
 python verifier/verify_environment.py

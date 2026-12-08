@@ -83,7 +83,7 @@ class DependencyGraph {
     try {
       status = await this.request('/api/containers', input);
     } catch {
-      // Remove badges when Docker status cannot be confirmed.
+      // Remove badges when container status cannot be confirmed.
     }
     if (generation !== this.generation) return;
     this.showReadiness(status);

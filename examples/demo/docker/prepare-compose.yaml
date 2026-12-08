@@ -1,6 +1,6 @@
 services:
   redis:
-    image: redis:7.4.6
+    image: docker.io/library/redis:7.4.6
     ports: ["127.0.0.1:19379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -8,7 +8,7 @@ services:
       timeout: 2s
       retries: 30
   catalog-dummy:
-    image: wiremock/wiremock:3.13.2
+    image: docker.io/wiremock/wiremock:3.13.2
     ports: ["127.0.0.1:19081:8080"]
     volumes: ["./wiremock:/home/wiremock:ro"]
     healthcheck:
@@ -28,7 +28,7 @@ services:
       timeout: 2s
       retries: 30
   vault-mock:
-    image: wiremock/wiremock:3.13.2
+    image: docker.io/wiremock/wiremock:3.13.2
     ports: ["127.0.0.1:19083:8080"]
     volumes: ["./vault-mock:/home/wiremock:ro"]
     healthcheck:
@@ -37,7 +37,7 @@ services:
       timeout: 2s
       retries: 30
   postgres:
-    image: postgres:17.6
+    image: docker.io/library/postgres:17.6
     ports: ["127.0.0.1:19432:5432"]
     environment:
       POSTGRES_DB: demo

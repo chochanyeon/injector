@@ -1,7 +1,7 @@
 name: injector-poc
 services:
   vault-mock:
-    image: wiremock/wiremock:3.13.2
+    image: docker.io/wiremock/wiremock:3.13.2
     ports: ["127.0.0.1:18083:8080"]
     volumes: ["./vault-mock:/home/wiremock:ro"]
     healthcheck:
@@ -10,7 +10,7 @@ services:
       timeout: 3s
       retries: 30
   wiremock:
-    image: wiremock/wiremock:3.13.2
+    image: docker.io/wiremock/wiremock:3.13.2
     ports: ["127.0.0.1:18081:8080"]
     volumes: ["./wiremock:/home/wiremock:ro"]
     healthcheck:
@@ -40,7 +40,7 @@ services:
       timeout: 3s
       retries: 30
   postgres:
-    image: postgres:17.6
+    image: docker.io/library/postgres:17.6
     environment:
       POSTGRES_DB: demo
       POSTGRES_USER: demo
@@ -52,7 +52,7 @@ services:
       timeout: 3s
       retries: 30
   redis:
-    image: redis:7.4.6
+    image: docker.io/library/redis:7.4.6
     ports: ["127.0.0.1:16379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -60,7 +60,7 @@ services:
       timeout: 3s
       retries: 30
   kafka:
-    image: apache/kafka:3.9.1
+    image: docker.io/apache/kafka:3.9.1
     ports: ["127.0.0.1:19092:19092"]
     environment:
       KAFKA_NODE_ID: "1"

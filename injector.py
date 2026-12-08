@@ -8,6 +8,8 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+from injector_core.container_cli import compose_environment, selected_engine
+
 ROOT = Path(__file__).resolve().parent
 DEMO = ROOT / "examples/demo"
 CONFIG = DEMO / "config/project.json"
@@ -69,10 +71,11 @@ def generate(profile, with_vault=False, vault_service=None):
 
 
 def compose(*arguments, profile=None):
-    command = ["docker", "compose", "-p", "injector-poc", "-f", str(DEMO / "docker/compose.yaml")]
+    engine = selected_engine()
+    command = [engine, "compose", "-p", "injector-poc", "-f", str(DEMO / "docker/compose.yaml")]
     if profile:
         command += ["-f", str(DEMO / ".local" / f"compose-{profile}.json")]
-    subprocess.run(command + list(arguments), cwd=DEMO, check=True)
+    subprocess.run(command + list(arguments), cwd=DEMO, env=compose_environment(engine), check=True)
 
 
 def compile_java():
@@ -103,13 +106,17 @@ def main():
     parser.add_argument("--candidate-project", type=Path, help="candidate checkout directory for a worktree check or comparison")
     parser.add_argument("--prove-fix", metavar="CHECK_ID", help="require the named check to fail only on the baseline")
     parser.add_argument("--expected-config", help="IntelliJ configuration fingerprint for a before-launch prepare")
+    parser.add_argument("--container-engine", choices=("docker", "podman"),
+                        help="engine for Compose; overrides INJECTOR_CONTAINER_ENGINE")
     parser.add_argument("--run-config-path", type=Path, help="IntelliJ XML destination, relative to the IDE project or absolute")
     parser.add_argument("--node", help="node to resolve or render")
     parser.add_argument("--infra", nargs="*", choices=INFRA, default=[])
-    parser.add_argument("--main-docker", action="store_true", help="also start the main app in Docker (up only)")
+    parser.add_argument("--main-docker", action="store_true", help="also start the main app in a container (up only)")
     parser.add_argument("--with-vault", action="store_true", help="include the local Vault API mock in demo setup")
     parser.add_argument("--vault-service", help="service name for the local Vault secret path; enables the Vault mock")
     args = parser.parse_args()
+    if args.container_engine is not None:
+        os.environ["INJECTOR_CONTAINER_ENGINE"] = args.container_engine
     if args.expected_config is not None and (args.command != "prepare" or not args.expected_config):
         parser.error("--expected-config requires prepare and a configuration fingerprint")
     if args.run_config_path is not None and (args.command not in ("check", "prepare") or args.expected_config is not None):
@@ -351,6 +358,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (subprocess.CalledProcessError, FileNotFoundError) as error:
+    except (subprocess.CalledProcessError, FileNotFoundError, ValueError) as error:
         print(f"Execution failed: {error}", file=sys.stderr)
         sys.exit(1)

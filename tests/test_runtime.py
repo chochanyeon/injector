@@ -12,7 +12,8 @@ from unittest.mock import patch
 import psutil
 
 from injector_core.registry import RegistryError, partitioned_runtime_directory, runtime_directory
-from injector_core.runtime import _directory, _docker, _lock, check_requirements, ide_tool, prepare, select_plan, stop
+from injector_core.runtime import (_directory, _docker, _lock, check_requirements, container_status,
+                                   ide_tool, prepare, running_containers, select_plan, stop)
 
 
 def free_port():
@@ -61,6 +62,90 @@ class RuntimeTests(unittest.TestCase):
     def tearDown(self):
         stop(self.root)
         self.temporary.cleanup()
+
+    def test_podman_prepare_rediscover_and_stop_use_native_engine(self):
+        main = self.data['nodes'][0]['variants']['local']
+        main.update(execution={'type': 'compose', 'file': 'compose.yaml', 'projectName': 'test', 'service': 'main'},
+                    readiness={'type': 'compose', 'timeoutSeconds': 3}, dependencies=[], endpoints={})
+        (self.root / 'compose.yaml').touch()
+        write_registry(self.root, self.data)
+        manifest = runtime_directory(self.root) / 'session.json'
+        records = {}
+        connection = {'URI': 'ssh://core@localhost:1234/run/user/1000/podman/podman.sock'}
+        events = []
+
+        def cli(argv, **kwargs):
+            engine, command, *args = argv
+            self.assertEqual(engine, 'podman')
+            stdout = ''
+            if command == 'info':
+                self.assertEqual(args, ['--format', 'json'])
+                stdout = json.dumps({'host': {'hostname': 'podman-machine', 'serviceIsRemote': True,
+                                              'security': {'rootless': True}},
+                                     'store': {'graphRoot': '/home/core/.local/share/containers/storage'}})
+            elif command == 'system':
+                stdout = json.dumps([{'Name': 'default', 'Default': True, **connection}])
+            elif command == 'compose':
+                self.assertNotIn('DOCKER_HOST', kwargs['env'])
+                self.assertEqual(kwargs['env']['DOCKER_CONTEXT'], '')
+                if 'config' in args:
+                    stdout = json.dumps({'services': {'main': {'healthcheck': {'test': ['CMD', 'true']}}}})
+                else:
+                    override = Path(args[args.index('up') - 1])
+                    labels = json.loads(override.read_bytes())['services']['main']['labels']
+                    records['main-id'] = {'Id': 'main-id', 'Name': 'test-main-1',
+                                          'State': {'Running': True, 'Status': 'running', 'Health': {'Status': 'healthy'}},
+                                          'Config': {'Labels': {**labels, 'com.docker.compose.project': 'test',
+                                                                 'com.docker.compose.service': 'main'}}}
+            elif command == 'ps':
+                filters = [args[i + 1].removeprefix('label=') for i, arg in enumerate(args) if arg == '--filter']
+                def matches(container):
+                    labels = container['Config']['Labels']
+                    return all(key in labels and (not separator or labels[key] == value)
+                               for key, separator, value in (item.partition('=') for item in filters))
+                stdout = '\n'.join(key for key, obj in records.items() if matches(obj))
+            elif command == 'inspect':
+                self.assertEqual(args[:2], ['--type', 'container'])
+                stdout = json.dumps([records[key] for key in args[2:]])
+            elif command == 'rm':
+                self.assertEqual(args, ['-f', 'main-id'])
+                del records['main-id']
+            else:
+                self.fail(f'unexpected command: {argv}')
+            return subprocess.CompletedProcess(argv, 0, stdout, '')
+
+        env = {'INJECTOR_CONTAINER_ENGINE': 'podman', 'DOCKER_HOST': 'npipe://docker', 'DOCKER_CONTEXT': 'docker',
+               'CONTAINER_CONNECTION': 'default', 'CONTAINER_HOST': 'ssh://unused'}
+        with patch.dict(os.environ, env, clear=True), patch('injector_core.runtime.subprocess.run', side_effect=cli):
+            try:
+                self.assertEqual(prepare(self.root, 'main', 'dummy')['status'], 'ready')
+                session = json.loads(manifest.read_bytes())
+                self.assertEqual(session['containerEngine'], 'podman')
+                self.assertTrue(session['containerIdentity'].startswith('podman:'))
+                self.assertNotIn('ssh://', json.dumps(session))
+                records['task-id'] = {**records['main-id'], 'Id': 'task-id', 'Name': 'test-task',
+                                      'Config': {'Labels': {'com.docker.compose.project': 'test',
+                                                           'com.docker.compose.service': 'main',
+                                                           'com.docker.compose.oneoff': 'True'}}}
+                status = container_status(self.root, 'main', 'dummy')
+                self.assertEqual(status['readyNodes'], ['main'])
+                self.assertEqual([row['id'] for row in status['containers']], ['main-id'])
+                self.assertEqual(running_containers()['containers'][0]['status'], 'ready')
+                original = connection['URI']
+                connection['URI'] = original.replace('1234', '9876')
+                with self.assertRaisesRegex(RegistryError, 'Podman engine changed'):
+                    stop(self.root)
+                with patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'}):
+                    with self.assertRaisesRegex(RegistryError, 'Podman engine changed'):
+                        stop(self.root)
+                self.assertIn('main-id', records)
+                connection['URI'] = original
+                stop(self.root, events.append)
+                self.assertEqual(events[-1]['phase'], 'stopped')
+                self.assertFalse(manifest.exists())
+                self.assertEqual(list(records), ['task-id'])
+            finally:
+                manifest.unlink(missing_ok=True)
 
     def test_compose_dependencies_and_environment_are_checked_before_start(self):
         for node in self.data['nodes']:

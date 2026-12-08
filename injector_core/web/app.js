@@ -8,7 +8,7 @@ let containerTimer, containerSelection, containerRequest = 0;
 let serverStopped = false;
 const phases = {starting:'시작 중', waiting:'준비 확인 중', ready:'준비 완료', 'debug-ready':'Debug 가능',
   stopping:'종료 중', stopped:'종료됨', failed:'실패'};
-const runners = {process:'로컬 프로세스', compose:'Docker Compose', intellij:'IntelliJ', external:'외부 서비스'};
+const runners = {process:'로컬 프로세스', compose:'Compose', intellij:'IntelliJ', external:'외부 서비스'};
 const sides = {baseline:'기준', candidate:'후보'};
 const verdicts = {PASS:'통과', FAIL:'실패', INCONCLUSIVE:'판정 보류', NOT_RUN:'미실행'};
 const changeTypes = {added:'추가', removed:'삭제', changed:'변경'};
@@ -143,7 +143,7 @@ async function monitorContainers(generation, input, readySince = new Map(), auto
   if (generation !== containerRequest || serverStopped) return;
   const current = () => generation === containerRequest && !serverStopped;
   const labels = {absent:'컨테이너 없음', created:'생성됨', waiting:'준비 중', ready:'준비 완료', unhealthy:'상태 검사 실패',
-    'no-healthcheck':'실행 중 · Docker 상태 검사 없음', 'shared-endpoint':'공유 주소 · 개별 준비 상태 확인 불가', 'invalid-endpoint':'준비 확인 주소 오류',
+    'no-healthcheck':'실행 중 · 상태 검사 없음', 'shared-endpoint':'공유 주소 · 개별 준비 상태 확인 불가', 'invalid-endpoint':'준비 확인 주소 오류',
     paused:'일시 정지', restarting:'재시작 중', removing:'삭제 중', exited:'종료됨', dead:'중단됨'};
   try {
     const {containers, readyNodes = [], runningNodes = []} = await api('/api/containers', input);
@@ -158,7 +158,7 @@ async function monitorContainers(generation, input, readySince = new Map(), auto
     readySince = new Map();
     const now = new Date();
     if (fallback) {
-      badge('docker-readiness', input.scope === 'all' ? 'Docker 전체 · 실행 중' : '실행 중인 Compose 일치 없음 · Docker 전체', '');
+      badge('docker-readiness', input.scope === 'all' ? '전체 컨테이너 · 실행 중' : '실행 중인 Compose 일치 없음 · 전체 컨테이너', '');
     } else if (input.scope !== 'all') {
       const total = new Set(containers.map(container => container.node)).size;
       const complete = total > 0 && readyNodes.length === total;

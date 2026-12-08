@@ -31,7 +31,7 @@ injector/
 
 - JDK 17 이상 (`java`, `javac`를 PATH에 등록)
 - Python 3.10 이상
-- Docker Desktop과 Compose. 실행 환경을 준비하기 전에 Docker Desktop을 켠다.
+- Docker Desktop과 Compose 또는 Podman과 Compose provider. 실행 환경을 준비하기 전에 선택한 엔진을 켠다.
 - IntelliJ IDEA. `examples/demo/pom.xml`을 Maven 프로젝트로 연다.
 
 macOS에서 저장소 루트의 가상 환경에 의존성을 설치한다.
@@ -47,6 +47,24 @@ Windows PowerShell에서는 아래 명령을 실행한다.
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+### Podman 사용하기
+
+macOS나 Windows에서 기존 Podman 머신을 시작하고 `podman compose version`을 확인한다. Docker Compose v2를 provider로 사용한다. Injector는 서비스 시작 전에 `config --format json`으로 설정을 검사한다. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html) · [Podman Desktop Compose 설정](https://podman-desktop.io/docs/compose/setting-up-compose)
+
+macOS에서 대시보드를 시작한다.
+
+```sh
+.venv/bin/python injector.py serve --open --container-engine podman
+```
+
+Windows PowerShell에서 대시보드를 시작한다.
+
+```powershell
+.\.venv\Scripts\python.exe injector.py serve --open --container-engine podman
+```
+
+`prepare`와 `stop` 같은 CLI 명령에도 같은 옵션을 쓴다. Injector나 Verifier를 띄우는 환경에 `INJECTOR_CONTAINER_ENGINE=podman`을 설정해도 된다. 이미 실행 중인 세션은 시작할 때 쓴 엔진과 연결에서 종료한다. [검증 범위](docs/work-items/T-540.ko.md)
 
 ## 클릭으로 실행 환경 준비하기
 
@@ -113,11 +131,11 @@ python injector.py serve --open
 
 열어 둔 파일을 다른 편집기에서 수정하면 저장이 거부된다. **파일 다시 읽기**로 최신 내용을 확인할 수 있다. 새 서버 API를 사용하려면 이전에 열어 둔 Injector 서버를 종료한 뒤 다시 실행한다.
 
-## Docker 준비 상태 보기
+## 컨테이너 준비 상태 보기
 
-**준비 현황 → Docker 컨테이너 상태**에서 선택한 앱의 Compose 서비스를 조회한다. 조회가 끝나면 3초 뒤 다시 확인한다. Compose 프로젝트와 서비스 라벨이 일치하면 Injector 밖에서 띄운 컨테이너도 표시한다. Registry에 지정한 HTTP·TCP·Compose 상태 검사를 사용한다. 여러 컨테이너가 공유하는 호스트 주소는 개별 컨테이너의 준비 상태를 판별할 수 없다.
+**준비 현황 → 컨테이너 상태**에서 선택한 앱의 Compose 서비스를 조회한다. 조회가 끝나면 3초 뒤 다시 확인한다. Compose 프로젝트와 서비스 라벨이 일치하면 Injector 밖에서 띄운 컨테이너도 표시한다. Registry에 지정한 HTTP·TCP·Compose 상태 검사를 사용한다. 여러 컨테이너가 공유하는 호스트 주소는 개별 컨테이너의 준비 상태를 판별할 수 없다.
 
-기본값인 **자동 · 선택한 앱 우선**은 선택한 앱과 일치하는 Compose 컨테이너가 실행 중이지 않으면 활성 Docker 컨텍스트의 실행 목록을 보여준다. **Docker 전체 · 실행 중**을 선택하면 해당 목록을 바로 볼 수 있다. 전체 목록은 Docker 헬스체크를 사용하며, 그래프의 Compose 상태는 Registry의 프로젝트·서비스 라벨로 연결한다.
+기본값인 **자동 · 선택한 앱 우선**은 선택한 앱과 일치하는 Compose 컨테이너가 실행 중이지 않으면 선택한 엔진의 실행 목록을 보여준다. **전체 컨테이너 · 실행 중**을 선택하면 해당 목록을 바로 볼 수 있다. 전체 목록은 컨테이너 헬스체크를 사용하며, 그래프의 Compose 상태는 Registry의 프로젝트·서비스 라벨로 연결한다.
 
 브라우저는 조회 범위와 체크아웃·Registry 조합별 프로필, 앱, variant, IntelliJ XML 경로를 기억한다. **최초 확인** 시각은 새로고침 후 다시 기록한다.
 
@@ -131,7 +149,7 @@ Compose 노드는 컨테이너가 실행되면 **실행 중**, Registry의 준�
 
 상단 메뉴로 실행, 의존성, 검증 사이를 이동한다. 준비 상태와 진행률, 실행 순서는 한곳에 표시된다. **진행 기록**을 펼치면 개별 이벤트를 확인할 수 있다.
 
-실행 준비가 끝나면 **준비 현황**에 완료 패널과 채워진 진행률이 표시된다. Docker 패널은 선택한 앱의 Compose 서비스 중 현재 준비된 수를 표시한다. 의존성 종료 시 정리가 끝난 자원은 **종료됨**으로 전환된다.
+실행 준비가 끝나면 **준비 현황**에 완료 패널과 채워진 진행률이 표시된다. 컨테이너 패널은 선택한 앱의 Compose 서비스 중 현재 준비된 수를 표시한다. 의존성 종료 시 정리가 끝난 자원은 **종료됨**으로 전환된다.
 
 기본 데모에서 **전체 앱**을 고르면 `platform-service`와 `support-console`이 Catalog를 공유하고 두 앱에서 Vault 대역으로도 연결되는 구조를 볼 수 있다. Redis는 `platform-service`와 Catalog에서 연결된다. `dummy`는 5개 노드이며 `real`은 Catalog 아래 PostgreSQL을 추가한 6개 노드다.
 
@@ -205,7 +223,7 @@ python injector.py up --profile mock --main-docker
 
 ## 전체 테스트 환경 실행
 
-Docker Desktop을 Linux 컨테이너 모드로 시작한다. Python 3.10 이상, JDK 17 이상, `node --test`를 지원하는 Node.js, Git이 필요하다. Windows에는 Git Bash가 포함된 Git for Windows를 사용하고, macOS에서는 `bash`를 사용할 수 있어야 한다. 저장소 루트에서 다음 명령을 실행한다.
+선택한 엔진을 Linux 컨테이너 모드로 시작한다. Podman은 검증 스크립트를 실행하기 전에 `INJECTOR_CONTAINER_ENGINE=podman`을 설정한다. Python 3.10 이상, JDK 17 이상, `node --test`를 지원하는 Node.js, Git이 필요하다. Windows에는 Git Bash가 포함된 Git for Windows를 사용하고, macOS에서는 `bash`를 사용할 수 있어야 한다. 저장소 루트에서 다음 명령을 실행한다.
 
 ```text
 python verifier/verify_environment.py
