@@ -28,7 +28,7 @@ flowchart LR
 
 ## 실행
 
-Docker Desktop, Injector Python 환경, JDK 17 이상이 필요하다. `JAVA_HOME`을 설정하고 해당 JDK의 `bin`을 `PATH`에 추가한다. Injector 저장소 루트에서 빌드한다.
+[프로젝트의 Podman 설정](../../../README.ko.md#podman-사용하기), Injector Python 환경, JDK 17 이상이 필요하다. `JAVA_HOME`을 설정하고 해당 JDK의 `bin`을 `PATH`에 추가한다. Injector 저장소 루트에서 빌드한다.
 
 ```bash
 bash verifier/gradlew -p examples/demo/monorepo installDist

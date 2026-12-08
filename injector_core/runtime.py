@@ -267,7 +267,9 @@ def _verify_daemon(session):
     if session and any(item["type"] == "compose" for item in session["resources"]):
         engine = session.get("containerEngine", "docker")
         identity = session.get("containerIdentity", session.get("dockerDaemon"))
-        if engine != _engine() or (identity and _docker_daemon() != identity):
+        if engine != _engine():
+            raise RegistryError(f"{engine.title()} engine changed; use --container-engine {engine} to stop this session")
+        if identity and _docker_daemon() != identity:
             raise RegistryError(f"{engine.title()} engine changed; select the original engine and connection before stopping this session")
 
 

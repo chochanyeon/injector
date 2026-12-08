@@ -33,7 +33,7 @@ Payments uses `GET /v1/secret/data/payments` with the same origin and token. The
 
 1. Set the service's local keys in `data.data`. [Orders data](__files/orders.json) · [Payments data](__files/payments.json)
 2. Use `/v1/<mount>/data/<service-id>` as `request.url` and use its fixture name as `bodyFileName`. The CLI forms `VAULT_PATH` from `vaultMock.mount` and the service ID. [Orders mapping](mappings/read-orders.json) · [Payments mapping](mappings/read-payments.json)
-3. Run `docker compose -p injector-poc -f examples/demo/docker/compose.yaml restart vault-mock` and repeat the request.
+3. Run `podman compose -p injector-poc -f examples/demo/docker/compose.yaml restart vault-mock` and repeat the request.
 
 Add a mapping and fixture for each service. IDs start with a lowercase letter and may contain lowercase letters, digits, and hyphens. Unknown services return 404. The old `injector-demo` path has been removed.
 

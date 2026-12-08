@@ -35,7 +35,7 @@ Payments는 같은 토큰과 주소에 `GET /v1/secret/data/payments`를 사용�
 
 1. [__files/orders.json](__files/orders.json) 또는 [__files/payments.json](__files/payments.json)의 `data.data`에 해당 서비스가 읽을 키·로컬 값을 넣는다. 서비스 간 설정값을 합치지 않는다.
 2. 매핑의 `request.url`은 `/v1/<mount>/data/<서비스 ID>`, `bodyFileName`은 해당 서비스 JSON 파일이다. [Orders 매핑](mappings/read-orders.json)과 [Payments 매핑](mappings/read-payments.json)을 참고한다. CLI는 데모 원본 설정의 vaultMock.mount와 선택한 서비스 이름으로 VAULT_PATH를 만든다.
-3. 변경 후 `docker compose -p injector-poc -f examples/demo/docker/compose.yaml restart vault-mock`를 실행하고 다시 조회한다.
+3. 변경 후 `podman compose -p injector-poc -f examples/demo/docker/compose.yaml restart vault-mock`를 실행하고 다시 조회한다.
 
 앱을 추가하려면 서비스 ID마다 매핑·응답 파일을 추가하고 재기동한 뒤 `--vault-service <ID>`로 선택한다. 서비스 ID는 소문자로 시작하며 소문자·숫자·하이픈만 사용한다. 경로·대문자·빈 이름은 거부한다. 예시는 orders와 payments를 제공하며 미등록 ID는 404다. 기존 단일 injector-demo 경로는 제거했다.
 

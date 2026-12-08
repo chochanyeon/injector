@@ -29,7 +29,7 @@ Run CLI examples from the repository root. Open the demo as a separate project i
 
 - JDK 17 or newer with `java` and `javac` on PATH
 - Python 3.10 or newer
-- Docker Desktop with Compose, or Podman with a Compose provider. Start the selected engine before preparing an environment.
+- Podman on PATH and a Docker Compose provider. Start the Podman machine before preparing an environment.
 - IntelliJ IDEA. Open `examples/demo/pom.xml` as a Maven project.
 
 On macOS, install the dependencies in a virtual environment at the repository root.
@@ -48,21 +48,21 @@ python -m venv .venv
 
 ### Use Podman
 
-Start your existing Podman machine on macOS or Windows and check that `podman compose version` works. Use Docker Compose v2 as the provider. Injector uses `config --format json` to check services before starting them. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html) · [Podman Desktop Compose setup](https://podman-desktop.io/docs/compose/setting-up-compose)
+Start your existing Podman machine on macOS or Windows and check that `podman compose version` works. Select Docker Compose as the provider. Injector uses `config --format json` to check services before starting them. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html) · [Podman Desktop Compose setup](https://podman-desktop.io/docs/compose/setting-up-compose)
 
 On macOS, start the dashboard with:
 
 ```sh
-.venv/bin/python injector.py serve --open --container-engine podman
+.venv/bin/python injector.py serve --open
 ```
 
 On Windows PowerShell, start it with:
 
 ```powershell
-.\.venv\Scripts\python.exe injector.py serve --open --container-engine podman
+.\.venv\Scripts\python.exe injector.py serve --open
 ```
 
-The same flag works with CLI commands such as `prepare` and `stop`. Set `INJECTOR_CONTAINER_ENGINE=podman` in the environment that launches Injector or Verifier to select Podman for those processes. Use the original engine and connection when stopping an existing session. [Verification scope](docs/work-items/T-540.md)
+Podman is the default for the dashboard, CLI, and Verifier. Use `--container-engine docker` to select Docker for a CLI command or dashboard launch, or set `INJECTOR_CONTAINER_ENGINE=docker` before launching Injector or Verifier. Stop existing Docker sessions with the Docker option and the original context before preparing the same project on Podman. Restart a running dashboard to apply the new default. [Verification scope](docs/work-items/T-550.md)
 
 ## Prepare an environment in the browser
 
@@ -209,7 +209,7 @@ python injector.py run --profile mock
 
 Run the matching `up` first. `run` compiles the Java source and runs the main app in the foreground. Stop it with Ctrl+C.
 
-To run the main app in Docker, stop any instance running in IntelliJ or on the CLI first.
+To run the main app in a container, stop any instance running in IntelliJ or on the CLI first.
 
 ```powershell
 python injector.py up --profile mock --main-docker
@@ -217,7 +217,7 @@ python injector.py up --profile mock --main-docker
 
 ## Run the full test environment
 
-Start the selected engine with Linux containers. For Podman, set `INJECTOR_CONTAINER_ENGINE=podman` before launching the verification script. Use Python 3.10+, JDK 17+, Node.js with `node --test`, and Git. On Windows use Git for Windows with Git Bash. On macOS make `bash` available. Run the command from the repository root.
+Start the Podman machine and check that its Docker Compose provider is available. Use Python 3.10+, JDK 17+, Node.js with `node --test`, and Git. On Windows use Git for Windows with Git Bash. On macOS make `bash` available. Run the command from the repository root.
 
 ```text
 python verifier/verify_environment.py
@@ -238,7 +238,7 @@ python injector.py down
 python -m unittest discover -s tests -v
 ```
 
-`plan` displays environment variable names. `generate` writes the IntelliJ and Docker configurations without starting containers. Git ignores generated files under `.run/Injector-*.run.xml` and `.local/` because they contain runtime settings. The committed database password is a fixed demo value. Keep real credentials out of the repository.
+`plan` displays environment variable names. `generate` writes the IntelliJ and Compose configurations without starting containers. Git ignores generated files under `.run/Injector-*.run.xml` and `.local/` because they contain runtime settings. The committed database password is a fixed demo value. Keep real credentials out of the repository.
 
 `down` removes the `injector-poc` containers and network. It preserves volumes, but the current anonymous volumes are not guaranteed to reconnect to a subsequent `up`. Data retention and initialization remain open design items.
 

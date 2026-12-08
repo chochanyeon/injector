@@ -28,7 +28,7 @@ Each Java service also sends structured events to the shared Loki node.
 
 ## Run the example
 
-Use Docker Desktop, the Injector Python environment, and JDK 17 or newer. Set `JAVA_HOME` and put that JDK's `bin` on `PATH`. Build from the Injector root.
+Use the [project's Podman setup](../../../README.md#use-podman), the Injector Python environment, and JDK 17 or newer. Set `JAVA_HOME` and put that JDK's `bin` on `PATH`. Build from the Injector root.
 
 ```bash
 bash verifier/gradlew -p examples/demo/monorepo installDist

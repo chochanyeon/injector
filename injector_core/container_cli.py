@@ -4,7 +4,7 @@ import os
 
 
 def selected_engine():
-    engine = os.environ.get("INJECTOR_CONTAINER_ENGINE", "docker").strip().lower()
+    engine = os.environ.get("INJECTOR_CONTAINER_ENGINE", "podman").strip().lower()
     if engine not in ("docker", "podman"):
         raise ValueError("INJECTOR_CONTAINER_ENGINE must be docker or podman")
     return engine

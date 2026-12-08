@@ -31,7 +31,7 @@ injector/
 
 - JDK 17 이상 (`java`, `javac`를 PATH에 등록)
 - Python 3.10 이상
-- Docker Desktop과 Compose 또는 Podman과 Compose provider. 실행 환경을 준비하기 전에 선택한 엔진을 켠다.
+- PATH에 등록된 Podman과 Docker Compose provider. 실행 환경을 준비하기 전에 Podman 머신을 시작한다.
 - IntelliJ IDEA. `examples/demo/pom.xml`을 Maven 프로젝트로 연다.
 
 macOS에서 저장소 루트의 가상 환경에 의존성을 설치한다.
@@ -50,21 +50,21 @@ python -m venv .venv
 
 ### Podman 사용하기
 
-macOS나 Windows에서 기존 Podman 머신을 시작하고 `podman compose version`을 확인한다. Docker Compose v2를 provider로 사용한다. Injector는 서비스 시작 전에 `config --format json`으로 설정을 검사한다. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html) · [Podman Desktop Compose 설정](https://podman-desktop.io/docs/compose/setting-up-compose)
+macOS나 Windows에서 기존 Podman 머신을 시작하고 `podman compose version`을 확인한다. Docker Compose를 provider로 사용한다. Injector는 서비스 시작 전에 `config --format json`으로 설정을 검사한다. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html) · [Podman Desktop Compose 설정](https://podman-desktop.io/docs/compose/setting-up-compose)
 
 macOS에서 대시보드를 시작한다.
 
 ```sh
-.venv/bin/python injector.py serve --open --container-engine podman
+.venv/bin/python injector.py serve --open
 ```
 
 Windows PowerShell에서 대시보드를 시작한다.
 
 ```powershell
-.\.venv\Scripts\python.exe injector.py serve --open --container-engine podman
+.\.venv\Scripts\python.exe injector.py serve --open
 ```
 
-`prepare`와 `stop` 같은 CLI 명령에도 같은 옵션을 쓴다. Injector나 Verifier를 띄우는 환경에 `INJECTOR_CONTAINER_ENGINE=podman`을 설정해도 된다. 이미 실행 중인 세션은 시작할 때 쓴 엔진과 연결에서 종료한다. [검증 범위](docs/work-items/T-540.ko.md)
+대시보드·CLI·Verifier의 기본 엔진은 Podman이다. Docker를 쓰려면 CLI나 대시보드 시작 명령에 `--container-engine docker`를 붙이거나 Injector·Verifier가 시작되는 환경에 `INJECTOR_CONTAINER_ENGINE=docker`를 설정한다. 기존 Docker 세션은 같은 프로젝트를 Podman에서 준비하기 전에 Docker 옵션과 원래 컨텍스트로 종료한다. 실행 중인 대시보드는 재시작하면 새 기본값을 사용한다. [검증 범위](docs/work-items/T-550.ko.md)
 
 ## 클릭으로 실행 환경 준비하기
 
@@ -215,7 +215,7 @@ python injector.py run --profile mock
 
 먼저 해당 구성의 `up`을 실행해야 한다. 이 명령은 Java 소스를 컴파일하고 메인 앱을 포그라운드에서 실행한다. 종료는 Ctrl+C다.
 
-메인 앱도 Docker에서 실행할 수 있다. IntelliJ 또는 CLI에서 실행 중인 메인 앱은 먼저 종료한다.
+메인 앱도 컨테이너에서 실행할 수 있다. IntelliJ 또는 CLI에서 실행 중인 메인 앱은 먼저 종료한다.
 
 ```powershell
 python injector.py up --profile mock --main-docker
@@ -223,7 +223,7 @@ python injector.py up --profile mock --main-docker
 
 ## 전체 테스트 환경 실행
 
-선택한 엔진을 Linux 컨테이너 모드로 시작한다. Podman은 검증 스크립트를 실행하기 전에 `INJECTOR_CONTAINER_ENGINE=podman`을 설정한다. Python 3.10 이상, JDK 17 이상, `node --test`를 지원하는 Node.js, Git이 필요하다. Windows에는 Git Bash가 포함된 Git for Windows를 사용하고, macOS에서는 `bash`를 사용할 수 있어야 한다. 저장소 루트에서 다음 명령을 실행한다.
+Podman 머신을 시작하고 Docker Compose provider를 확인한다. Python 3.10 이상, JDK 17 이상, `node --test`를 지원하는 Node.js, Git이 필요하다. Windows에는 Git Bash가 포함된 Git for Windows를 사용하고, macOS에서는 `bash`를 사용할 수 있어야 한다. 저장소 루트에서 다음 명령을 실행한다.
 
 ```text
 python verifier/verify_environment.py
@@ -244,7 +244,7 @@ python injector.py down
 python -m unittest discover -s tests -v
 ```
 
-`plan`은 값 대신 환경변수 키를 출력한다. `generate`는 컨테이너 기동 없이 IntelliJ 실행 구성과 Docker용 설정을 생성한다. 생성 파일에는 설정값이 포함되므로 데모 프로젝트의 `.run/Injector-*.run.xml`과 `.local/`은 Git에서 제외한다. 저장소에 들어 있는 DB 비밀번호는 로컬 데모용 고정값이며 실제 자격증명을 넣어 커밋하면 안 된다.
+`plan`은 값 대신 환경변수 키를 출력한다. `generate`는 컨테이너 기동 없이 IntelliJ 실행 구성과 Compose 설정을 생성한다. 생성 파일에는 설정값이 포함되므로 데모 프로젝트의 `.run/Injector-*.run.xml`과 `.local/`은 Git에서 제외한다. 저장소에 들어 있는 DB 비밀번호는 로컬 데모용 고정값이며 실제 자격증명을 넣어 커밋하면 안 된다.
 
 `down`은 `injector-poc` Compose 프로젝트의 컨테이너와 네트워크를 제거한다. 볼륨은 삭제하지 않지만 현재는 이미지의 익명 볼륨을 사용하므로, 이후 `up`에서 데이터 재연결을 보장하지 않는다. 데이터 보존·초기화 정책은 후속 설계 대상이다.
 

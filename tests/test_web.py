@@ -1,5 +1,6 @@
 import http.client
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -54,6 +55,7 @@ class WebTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn('main', json.loads(body)['profiles']['dummy']['applications'])
 
+    @patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'})
     def test_dashboard_observes_only_the_selected_compose_services(self):
         root = Path(self.temporary.name)
         path = root / 'registry.json'

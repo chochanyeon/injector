@@ -107,7 +107,7 @@ def main():
     parser.add_argument("--prove-fix", metavar="CHECK_ID", help="require the named check to fail only on the baseline")
     parser.add_argument("--expected-config", help="IntelliJ configuration fingerprint for a before-launch prepare")
     parser.add_argument("--container-engine", choices=("docker", "podman"),
-                        help="engine for Compose; overrides INJECTOR_CONTAINER_ENGINE")
+                        help="engine for Compose; overrides INJECTOR_CONTAINER_ENGINE (default: podman)")
     parser.add_argument("--run-config-path", type=Path, help="IntelliJ XML destination, relative to the IDE project or absolute")
     parser.add_argument("--node", help="node to resolve or render")
     parser.add_argument("--infra", nargs="*", choices=INFRA, default=[])

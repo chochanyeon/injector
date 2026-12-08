@@ -114,7 +114,7 @@ class RuntimeTests(unittest.TestCase):
                 self.fail(f'unexpected command: {argv}')
             return subprocess.CompletedProcess(argv, 0, stdout, '')
 
-        env = {'INJECTOR_CONTAINER_ENGINE': 'podman', 'DOCKER_HOST': 'npipe://docker', 'DOCKER_CONTEXT': 'docker',
+        env = {'DOCKER_HOST': 'npipe://docker', 'DOCKER_CONTEXT': 'docker',
                'CONTAINER_CONNECTION': 'default', 'CONTAINER_HOST': 'ssh://unused'}
         with patch.dict(os.environ, env, clear=True), patch('injector_core.runtime.subprocess.run', side_effect=cli):
             try:
@@ -147,6 +147,7 @@ class RuntimeTests(unittest.TestCase):
             finally:
                 manifest.unlink(missing_ok=True)
 
+    @patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'})
     def test_compose_dependencies_and_environment_are_checked_before_start(self):
         for node in self.data['nodes']:
             variant = node['variants']['local']
@@ -201,12 +202,18 @@ class RuntimeTests(unittest.TestCase):
                 with patch('injector_core.runtime._containers', return_value=[]):
                     stop(self.root)
 
+    @patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'})
     def test_cleanup_is_pinned_to_docker_engine_and_resumes_after_failure(self):
         directory = _directory(self.root)
         session = directory / 'session.json'
         resources = [{'node': node, 'type': 'compose'} for node in ('database', 'service')]
         session.write_text(json.dumps({'id': 'owned', 'dockerDaemon': 'original', 'resources': resources}), encoding='utf-8')
         try:
+            with patch.dict(os.environ, {}, clear=True), patch('injector_core.runtime._docker') as docker:
+                with self.assertRaisesRegex(RegistryError, 'Docker engine changed'):
+                    stop(self.root)
+                docker.assert_not_called()
+                self.assertEqual(json.loads(session.read_bytes())['resources'], resources)
             with patch('injector_core.runtime._docker_daemon', return_value='different'), \
                     patch('injector_core.runtime._containers') as containers:
                 with self.assertRaisesRegex(RegistryError, 'Docker engine changed'):
@@ -273,6 +280,7 @@ class RuntimeTests(unittest.TestCase):
         with patch('injector_core.runtime._docker', return_value=json.dumps({'services': {'dependency': service}})):
             self.assertEqual(check_requirements(self.root, 'main', 'dummy')['order'], ['dependency', 'main'])
 
+    @patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'})
     def test_docker_error_reports_stage_without_including_stderr(self):
         result = subprocess.CompletedProcess([], 1, '', 'required variable PRIVATE_VALUE is missing; secret value here')
         with patch('injector_core.runtime.subprocess.run', return_value=result):
