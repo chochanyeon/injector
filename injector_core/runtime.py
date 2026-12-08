@@ -21,7 +21,7 @@ from .hostnames import check_resolution
 from .planning import build_plan
 from .process_runner import terminate_job
 from .registry import (RegistryError, _project_path, _validate_references, load_registry,
-                       partitioned_runtime_directory, registry_path, runtime_directory)
+                       partitioned_runtime_directory, registry_path, registry_profile, runtime_directory, source_project)
 from .rendering import _artifact_path, plan_render
 from .resolution import resolve_node, selected_variant
 
@@ -57,20 +57,27 @@ def _applications(data, profile):
             if node["kind"] == "application" and node["id"] in profile["selections"]]
 
 
-def project_info(project, *, registry=None):
+def project_info(project, *, registry=None, prefer_registry=False):
+    if not project and registry is None:
+        raise RegistryError("select a project folder or registry file")
+    project = source_project(project, registry=registry, prefer_registry=prefer_registry)
     data = load_registry(project, registry=registry)
     variants = {node["id"]: list(node["variants"]) for node in data["nodes"] if len(node["variants"]) > 1}
-    return {"project": str(Path(project).resolve()), "registry": str(registry_path(project, registry)) if registry is not None else "", "profiles": {
+    result = {"project": str(project), "registry": str(registry_path(project, registry)) if registry is not None else "", "profiles": {
         name: {"targets": profile["targets"], "applications": _applications(data, profile),
                "variantChoices": {node: {"default": selected, "options": variants[node]}
                                   for node, selected in profile["selections"].items() if node in variants}}
         for name, profile in data["profiles"].items()}}
+    if "defaultProfile" in data:
+        result["defaultProfile"] = data["defaultProfile"]
+    return result
 
 
 def select_plan(project, target, profile=None, mode=None, *, variants=None, registry=None):
     """Plan one app, or all apps selected by the profile when target is None."""
     if profile and mode:
         raise RegistryError("choose either profile or mode")
+    project = source_project(project, registry=registry)
     data = load_registry(project, profile, registry=registry)
     if mode:
         aliases = {"dummy": ("dummy", "local-mock", "mock"), "real": ("real", "local-real")}
@@ -78,8 +85,7 @@ def select_plan(project, target, profile=None, mode=None, *, variants=None, regi
         if len(candidates) != 1:
             raise RegistryError("mode needs exactly one matching profile; use --profile explicitly")
         profile = candidates[0]
-    if profile not in data["profiles"]:
-        raise RegistryError("select an existing profile or mode")
+    profile = registry_profile(data, profile)
     data = deepcopy(data)
     selection = data["profiles"][profile]
     if variants is not None:
@@ -90,7 +96,7 @@ def select_plan(project, target, profile=None, mode=None, *, variants=None, regi
                 raise RegistryError(f"node {node} has no selection in profile {profile}")
             selection["selections"][node] = variant
     selection["targets"] = [target] if target is not None else _applications(data, selection)
-    _validate_references(data, Path(project).resolve(), profile)
+    _validate_references(data, project, profile)
     return data, build_plan(data, profile)
 
 
@@ -742,7 +748,7 @@ def check_requirements(project, target, profile, *, variants=None, registry=None
     result = {"order": plan["order"]}
     if execution["type"] == "intellij":
         result["intellij"] = {"module": execution["module"], "mainClass": execution["mainClass"]}
-        if run_config_path is not None:
+        if run_config_path is not None or "runConfigPath" in execution:
             result["intellij"]["runConfiguration"] = str(artifact.run_path)
             result["intellij"]["externalRunConfiguration"] = not artifact.run_in_project
     return result
@@ -930,7 +936,8 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             if prepared[-1][1]["execution"]["type"] == "intellij":
                 result["runConfiguration"] = str(artifact.run_path)
                 result["runConfigurationName"] = artifact.run_name
-                result["externalRunConfiguration"] = not artifact.run_in_project or (registry is not None and run_config_path is None)
+                result["externalRunConfiguration"] = (not artifact.run_in_project or (
+                    registry is not None and run_config_path is None and "runConfigPath" not in execution))
                 result["next"] = ("Set --run-config-path to a run configuration in the IntelliJ project."
                                   if result["externalRunConfiguration"]
                                   else f"IntelliJ: select {artifact.run_name} and press Debug")

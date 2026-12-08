@@ -11,7 +11,7 @@ import webbrowser
 from .folder_picker import choose_project_folder, choose_registry_file, choose_run_configuration_file, choose_suite_file
 from .loopback import LoopbackHTTPServer
 from .observation_contract import MAX_OBSERVATION_BYTES, decode_document
-from .registry import RegistryError, _parse_json, registry_path
+from .registry import RegistryError, _parse_json, registry_path, source_project
 from .registry_completion import complete_registry
 from .registry_editor import MAX_BYTES, RegistryConflict, open_registry, save_registry, validate_registry
 from .rendering import _artifact_path, _replace_file, intellij_project_directory, run_configuration_path
@@ -73,10 +73,11 @@ class Control:
             return json.loads(json.dumps(self.job))
 
     def load_project(self, body):
-        project = body.get("project")
-        if not isinstance(project, str) or not project.strip():
-            raise RegistryError("project path is required")
-        result = project_info(project, registry=self.registry_for(body))
+        project = body.get("project", "")
+        if not isinstance(project, str):
+            raise RegistryError("project path must be a string")
+        result = project_info(project.strip(), registry=self.registry_for(body),
+                              prefer_registry=body.get("preferRegistryProject") is True)
         with self.lock:
             self._require_running_server()
             self.selection = {key: result[key] for key in ("project", "registry")}
@@ -134,7 +135,7 @@ class Control:
             raise RegistryError("select an IntelliJ target first")
         application = intellij_project_directory(root, execution)
         initial = application / ".idea" / "runConfigurations" / f"Injector-{profile}-{target}.xml"
-        if current := _run_config_options(body).get("run_config_path"):
+        if current := _run_config_options(body).get("run_config_path", execution.get("runConfigPath")):
             try:
                 initial = run_configuration_path(application, current)
             except (RegistryError, OSError, RuntimeError):
@@ -189,10 +190,11 @@ class Control:
         return tuple(Path(body[key]).resolve() for key in keys)
 
     def start(self, action, body):
-        project = body.get("project", self.selection["project"])
-        if not isinstance(project, str) or not project:
-            raise RegistryError("project path is required")
         registry = self.registry_for(body)
+        project = body.get("project", "" if "registry" in body else self.selection["project"])
+        if not isinstance(project, str) or (not project.strip() and registry is None):
+            raise RegistryError("select a project folder or registry file")
+        project = source_project(project.strip(), registry=registry)
         if action == "prepare" and not all(isinstance(body.get(key), str) for key in ("target", "profile")):
             raise RegistryError("target and profile are required")
         run_config_options = _run_config_options(body) if action == "prepare" else {}
@@ -291,7 +293,9 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
                 if url.path == "/api/job":
                     return self.respond(200, control.snapshot())
                 if url.path == "/api/project":
-                    return self.respond(200, project_info(query.get("project", [selection["project"]])[0], registry=registry))
+                    project = query.get("project", ["" if "registry" in query else selection["project"]])[0]
+                    return self.respond(200, project_info(project.strip(), registry=registry,
+                                                          prefer_registry=query.get("preferRegistryProject") == ["true"]))
                 if url.path in ("/api/plan", "/api/graph"):
                     target = query["target"][0] if url.path == "/api/plan" else query.get("target", [None])[0]
                     variants = parse_variants(query.get("variant", []))

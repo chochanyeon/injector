@@ -45,7 +45,10 @@ def build_plan(data, profile_name):
     steps = []
     for node_id in order:
         name, variant = selected_variant(nodes, profile, node_id)
-        steps.append({"node": node_id, "variant": name, "kind": nodes[node_id]["kind"],
-                      "runner": variant["execution"]["type"],
-                      "dependencies": list(variant["dependencies"])})
+        execution = variant["execution"]
+        step = {"node": node_id, "variant": name, "kind": nodes[node_id]["kind"],
+                "runner": execution["type"], "dependencies": list(variant["dependencies"])}
+        if "runConfigPath" in execution:
+            step["runConfigPath"] = execution["runConfigPath"]
+        steps.append(step)
     return {"profile": profile_name, "targets": list(profile["targets"]), "order": order, "steps": steps}

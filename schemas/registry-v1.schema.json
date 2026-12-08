@@ -6,6 +6,13 @@
     "schemaVersion": {
       "const": "1.0"
     },
+    "projectRoot": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "defaultProfile": {
+      "$ref": "#/$defs/id"
+    },
     "defaults": {
       "$ref": "#/$defs/settings"
     },
@@ -175,6 +182,10 @@
               "const": "intellij"
             },
             "projectPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "runConfigPath": {
               "type": "string",
               "minLength": 1
             },

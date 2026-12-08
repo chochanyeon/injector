@@ -71,7 +71,11 @@ def _validate_references(data, root, profile):
             path_field = {"process": "workingDirectory", "intellij": "projectPath",
                           "compose": "file"}.get(execution["type"])
             if path_field:
-                _project_path(root, execution[path_field], f"{field}/execution/{path_field}")
+                working = _project_path(root, execution[path_field], f"{field}/execution/{path_field}")
+                if "runConfigPath" in execution:
+                    run_file = _project_path(working.resolve(), execution["runConfigPath"], f"{field}/execution/runConfigPath")
+                    if run_file.suffix.lower() != ".xml":
+                        raise RegistryError(f"{field}/execution/runConfigPath: expected an IntelliJ XML path")
             for dependency in variant["dependencies"]:
                 if dependency not in nodes:
                     raise RegistryError(f"{field}: unknown dependency {dependency}")
@@ -92,6 +96,8 @@ def _validate_references(data, root, profile):
                     raise RegistryError(f"{field}: HTTP readiness requires an HTTP endpoint")
 
     profiles = data["profiles"]
+    if "defaultProfile" in data and data["defaultProfile"] not in profiles:
+        raise RegistryError("defaultProfile: unknown profile")
     if profile is not None and profile not in profiles:
         raise RegistryError(f"unknown profile: {profile}")
     for name in ([profile] if profile is not None else profiles):
@@ -164,21 +170,54 @@ def runtime_directory(project, registry=None):
     return partitioned_runtime_directory(root, path)
 
 
-def load_registry(project, profile=None, *, registry=None):
-    """Read the registry from storage and resolve execution paths against the source."""
-    root = Path(project).resolve()
-    if registry is not None and not root.is_dir():
-        raise RegistryError("source project folder does not exist")
-    path = registry_path(root, registry)
+def _read_registry(path):
     if not path.is_file():
         raise RegistryError(f"cannot read registry file {path.name}")
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except OSError as error:
         raise RegistryError(f"cannot read registry file {path.name}") from error
     except UnicodeError as error:
         raise RegistryError("registry file must be UTF-8") from error
-    return parse_registry(text, root, path, profile)
+
+
+def source_project(project=None, *, registry=None, prefer_registry=False):
+    """Resolve the registry's source folder unless the caller explicitly overrides it."""
+    explicit = Path(project).resolve() if project else None
+    if registry is None or (explicit is not None and not prefer_registry):
+        return explicit if explicit is not None else Path.cwd()
+    path = registry_path(None, registry)
+    data = _parse_json(_read_registry(path))
+    if not isinstance(data, dict) or "projectRoot" not in data:
+        return explicit if explicit is not None else path.parent
+    value = data["projectRoot"]
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise RegistryError("projectRoot: expected a source folder path")
+    configured = Path(value.replace("\\", "/"))
+    if PureWindowsPath(value).drive and not configured.is_absolute():
+        raise RegistryError("projectRoot: use a native absolute path or a path relative to the registry")
+    root = (path.parent / configured).resolve()
+    if not root.is_dir():
+        raise RegistryError("projectRoot: source project folder does not exist; select a checkout to override it")
+    return root
+
+
+def registry_profile(data, profile=None):
+    profiles = data["profiles"]
+    if profile is None:
+        profile = data.get("defaultProfile") or (next(iter(profiles)) if len(profiles) == 1 else None)
+    if profile not in profiles:
+        raise RegistryError("select an existing profile or mode")
+    return profile
+
+
+def load_registry(project, profile=None, *, registry=None):
+    """Read the registry from storage and resolve execution paths against the source."""
+    root = source_project(project, registry=registry)
+    if registry is not None and not root.is_dir():
+        raise RegistryError("source project folder does not exist")
+    path = registry_path(root, registry)
+    return parse_registry(_read_registry(path), root, path, profile)
 
 
 def _parse_json(text):

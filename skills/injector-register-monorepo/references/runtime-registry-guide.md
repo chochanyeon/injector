@@ -12,6 +12,8 @@ The default path is Injector's Git-ignored `registries/<repo-id>/registry.json`.
 
 Keep targets and variant selections in `profiles`. Put app values in its variants and `profileOverrides.<profile>`. Existing root `profiles.<profile>.overrides.<node>` is applied last. Compare final values and JVM flag order when migrating. Resolve execution paths and Compose files against the source directory.
 
+For registry-only loading, set `projectRoot` to a confirmed checkout using a path relative to the registry file or a host-native absolute path. Set `defaultProfile` when the operator has a routine profile among several. An IntelliJ variant can declare `execution.runConfigPath` relative to its `projectPath` when the repository's IDE configuration location is known.
+
 Use schema 1.1 when you need Spring YAML fields. Preserve existing IDs, profiles, and user-confirmed values. Record the change reason and evidence in the registry folder's `onboarding/findings.md`.
 
 Set IntelliJ `projectPath` to the directory opened by the IDE. When IntelliJ opens the full monorepo, use its root and distinguish services by module. Confirm per-app project roots from the actual workflow.
@@ -60,7 +62,7 @@ This is a settings fragment. Use the runtime schema for the surrounding node.
 
 YAML rendering currently supports IntelliJ targets. Compose YAML and container path translation remain outside support. Injector rejects secret environment or JVM properties that would be persisted to XML. Record unsupported inputs as findings.
 
-`prepare <app-id> --project <repo> --registry <registry-folder> --profile <profile>` prepares dependencies and generates Debug settings. The registration workflow uses static verification. Open the UI with `Start-Injector.vbs` or `serve --open` and specify both folders.
+`prepare <app-id> --registry <registry-folder>` prepares dependencies and generates Debug settings when the registry supplies the source and profile. Pass `--project` and `--profile` to select other values. The registration workflow uses static verification. Open the UI with `Start-Injector.vbs`, `Start-Injector.command`, or `serve --open` and select the registry.
 
 Dependencies use process, Compose, or external runners. An IntelliJ dependency needs a process or Compose variant for automatic startup. Compose environment settings are merged, and JVM options are defined in its service command. Process JVM options require `java`. Use a dedicated Compose project name and check host port conflicts. `--mode dummy/real` are profile aliases.
 

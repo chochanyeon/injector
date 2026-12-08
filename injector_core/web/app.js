@@ -3,6 +3,7 @@ let token, catalog, busy = false, timer;
 let editor, completion, editorBusy = false, pickerBusy = false;
 let variants = {}, planReady = false, planRequest = 0, loadRequest = 0;
 let checking = false, suiteChecking = false, activeAction, ownJob, selectionWarning = '';
+let preferRegistryProject = false;
 let historyRequest = 0, savedSuite;
 let containerTimer, containerSelection, containerRequest = 0;
 let serverStopped = false;
@@ -212,7 +213,9 @@ async function plan() {
       item.append(number,name,phase); $('plan').append(item);
     });
     $('summary').textContent = `${result.order.length}개 노드`;
-    $('ide-hint').hidden = $('run-config-field').hidden = result.steps.at(-1)?.runner !== 'intellij';
+    const targetStep = result.steps.at(-1);
+    $('ide-hint').hidden = $('run-config-field').hidden = targetStep?.runner !== 'intellij';
+    $('run-config-path').placeholder = targetStep?.runConfigPath || '.idea/runConfigurations/MyApp.xml';
     badge('badge', '실행 대기');
     if (!selectionWarning) feedback('result', '실행 환경을 준비할 수 있습니다.');
     planReady = true;
@@ -309,6 +312,7 @@ async function load(remember = false) {
   resetHistory();
   try {
     const paths = selection();
+    if (preferRegistryProject && paths.registry) paths.preferRegistryProject = true;
     let result;
     if (remember) {
       try { result = await api('/api/project', paths); }
@@ -321,6 +325,7 @@ async function load(remember = false) {
     }
     if (generation !== loadRequest) return;
     catalog = result;
+    preferRegistryProject = false;
     if (previous && (previous.project !== result.project || previous.registry !== result.registry)) {
       $('run-config-path').value = '';
     }
@@ -328,7 +333,7 @@ async function load(remember = false) {
     $('registry').title = $('registry').value = catalog.registry;
     const saved = savedExecution(catalog);
     $('profile').replaceChildren(...Object.keys(catalog.profiles).map(name => new Option(name,name)));
-    const preferredProfile = saved?.profile || profile;
+    const preferredProfile = saved?.profile || catalog.defaultProfile || profile;
     if (Object.hasOwn(catalog.profiles, preferredProfile)) $('profile').value = preferredProfile;
     badge('project-state', '불러옴', 'succeeded');
     if (result.remembered === false) selectionWarning = '경로를 불러왔습니다. 이 선택이 저장됐는지는 확인할 수 없습니다.';
@@ -381,6 +386,7 @@ async function pickPath(kind, inEditor = false, field = kind, buttonId = inEdito
     return feedback('check-result', '');
   }
   if (field.startsWith('suite-')) return suiteChanged();
+  if (field === 'project' || field === 'registry') preferRegistryProject = field === 'registry';
   await load(true);
 }
 async function poll(restore = false) {
@@ -1022,7 +1028,7 @@ $('target').onchange=() => {
   $('run-config-path').value = '';
   return refreshPlan();
 };
-$('project').oninput=$('registry').oninput=() => {
+function sourceChanged() {
   $('run-config-path').value = '';
   catalog=null; planReady=false; planRequest++; loadRequest++;
   feedback('check-result', ''); feedback('result', '바뀐 경로를 불러오세요.');
@@ -1034,7 +1040,9 @@ $('project').oninput=$('registry').oninput=() => {
   $('suite-baseline').textContent = '기준 워크트리는 위에서 선택한 프로젝트입니다.';
   clearPlan('실행 대상을 선택하세요.'); dependencyGraph.reset(); suiteChanged();
   resetHistory();
-};
+}
+$('project').oninput = () => { preferRegistryProject = false; sourceChanged(); };
+$('registry').oninput = () => { preferRegistryProject = true; sourceChanged(); };
 $('check').onclick=checkRequirements;
 $('prepare').onclick=() => run('prepare');
 $('stop').onclick=() => run('stop');

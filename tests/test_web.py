@@ -312,6 +312,30 @@ class WebTests(unittest.TestCase):
         self.assertEqual(info['registry'], '')
         self.assertEqual(self.request('/api/project')[0], 200)
 
+    def test_registry_binding_replaces_remembered_source_only_when_requested(self):
+        root = Path(self.temporary.name).resolve()
+        source = root / 'source checkout'
+        source.mkdir()
+        registry = root / 'registry.json'
+        data = json.loads(registry.read_bytes())
+        data.update(projectRoot='source checkout', defaultProfile='dummy')
+        selected = registry.rename(root / 'central.json')
+        selected.write_text(json.dumps(data), encoding='utf-8')
+        headers = {'X-Injector-Token': json.loads(self.request('/api/info')[1])['token']}
+        value = {'registry': str(selected)}
+        for request in (value, {**value, 'project': str(root), 'preferRegistryProject': True}):
+            status, response = self.request('/api/project', request, headers)
+            self.assertEqual(status, 200)
+            catalog = json.loads(response)
+            self.assertEqual(catalog['project'], str(source))
+            self.assertEqual(catalog['defaultProfile'], 'dummy')
+        status, response = self.request('/api/project', {**value, 'project': str(root)}, headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(response)['project'], str(root))
+        status, response = self.request('/api/project?' + urlencode(value))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(response)['project'], str(source))
+
     def registry_request(self, action, **payload):
         token = json.loads(self.request('/api/info')[1])['token']
         body = {'project': self.temporary.name, **payload}

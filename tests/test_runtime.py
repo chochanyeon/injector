@@ -608,6 +608,61 @@ class RuntimeTests(unittest.TestCase):
         prepare(self.root, 'main', mode='dummy')
         self.assertTrue(all(not psutil.pid_exists(r['pid']) for r in old['resources']))
 
+    def test_registry_only_cli_prepares_config_and_honors_worktree_override(self):
+        storage = self.root / 'registry storage'
+        storage.mkdir()
+        source = self.root / 'main checkout'
+        worktree = self.root / 'another checkout'
+        for checkout in (source, worktree):
+            (checkout / 'module').mkdir(parents=True)
+        main = self.data['nodes'][0]
+        variant = main['variants']['local']
+        relative = '.run/App.run.xml'
+        variant.update(execution={'type': 'intellij', 'projectPath': 'module', 'module': 'probe',
+                                  'mainClass': 'example.Main', 'runConfigPath': relative}, dependencies=[])
+        selected = {'targets': ['main'], 'selections': {'main': 'local'}}
+        (storage / 'main.json').write_text(json.dumps(main), encoding='utf-8')
+        registry = storage / 'settings.json'
+        data = {'schemaVersion': '1.0', 'projectRoot': '../main checkout', 'defaultProfile': 'daily',
+                'profiles': {'other': selected, 'daily': selected}, 'nodeFiles': ['main.json']}
+        registry.write_text(json.dumps(data), encoding='utf-8')
+        cli = [sys.executable, str(Path(__file__).resolve().parents[1] / 'injector.py')]
+
+        def run(command, *args, check=True):
+            return subprocess.run([*cli, command, *args, '--registry', str(registry)], capture_output=True,
+                                  text=True, check=check, cwd=storage)
+
+        output = source / 'module' / relative
+        alternate = worktree / 'module' / relative
+        try:
+            plan = json.loads(run('plan', 'main').stdout)
+            self.assertEqual(plan['profile'], 'daily')
+            self.assertEqual(plan['steps'][0]['runConfigPath'], relative)
+            report = json.loads(run('check', 'main').stdout)
+            self.assertEqual(Path(report['intellij']['runConfiguration']), output)
+            self.assertFalse(output.exists())
+            run('prepare', 'main')
+            self.assertIn('example.Main', output.read_text(encoding='utf-8'))
+            self.assertFalse(alternate.exists())
+            run('prepare', 'main', '--project', str(worktree))
+            self.assertIn('example.Main', alternate.read_text(encoding='utf-8'))
+            self.assertTrue(output.exists())
+            arguments = shlex.split(json.loads(run('ide-tool', 'main').stdout)['arguments'])
+            fingerprint = arguments[arguments.index('--expected-config') + 1]
+            variant['execution']['runConfigPath'] = '.run/Relocated.run.xml'
+            (storage / 'main.json').write_text(json.dumps(main), encoding='utf-8')
+            stale = run('prepare', 'main', '--expected-config', fingerprint, check=False)
+            self.assertEqual(stale.returncode, 1)
+            self.assertIn('regenerate the IDE task', stale.stderr)
+            variant['execution']['runConfigPath'] = '../escape.xml'
+            (storage / 'main.json').write_text(json.dumps(main), encoding='utf-8')
+            invalid = run('check', 'main', check=False)
+            self.assertEqual(invalid.returncode, 1)
+            self.assertIn('runConfigPath: path escapes', invalid.stderr)
+        finally:
+            run('stop', check=False)
+            run('stop', '--project', str(worktree), check=False)
+
     def test_reprepare_with_foreign_port_preserves_session_and_ide_settings(self):
         main = self.data['nodes'][0]['variants']['local']
         main['execution'] = {'type': 'intellij', 'projectPath': '.', 'module': 'probe', 'mainClass': 'example.Main'}

@@ -73,7 +73,7 @@ Both use `http://127.0.0.1:18770` and reuse a running Injector server. Keep the 
 
 Click **Server shutdown** (**서버 종료**) at the top of the dashboard to exit the local web server. Managed containers and local processes keep running. To stop those resources as well, click **Stop dependencies** (**의존성 종료**) first and wait for it to finish.
 
-1. Under **Project folder** (**프로젝트 폴더**), choose the source checkout or worktree. Under **Registry file** (**Registry 파일**), use **Choose file** (**파일 선택**) to select any valid Injector registry JSON. The filename and extension are unrestricted. Click **Load** (**불러오기**) after typing either path by hand. A directory path uses the `registry.json` inside it. Leave the field empty to load `registry.json` from the source folder.
+1. Use **Registry file → Choose file** (**Registry 파일 → 파일 선택**) to load a registry with `projectRoot`. Use **Project folder** (**프로젝트 폴더**) to override the checkout or supply the source path for a central registry without `projectRoot`. Filenames and extensions are unrestricted. A directory path uses the `registry.json` inside it. Leave **Registry file** empty to load `registry.json` from the source folder.
 2. Select `dummy` or `real` and choose `platform-service`.
 3. Review the execution order and click **Prepare environment** (**실행 환경 준비**). Redis starts before Catalog. With `real`, PostgreSQL also starts before Catalog.
 4. After preparation, open `examples/demo/pom.xml` and Debug **`Injector-dummy-platform-service`** or **`Injector-real-platform-service`**. Check the response at `http://127.0.0.1:19080/demo`.
@@ -95,7 +95,7 @@ When a Compose file is nested, Injector uses the source-root `.env` as a fallbac
 
 You can also select `support-console`. It uses the same Java main class. Debug `Injector-<profile>-support-console` and check `http://127.0.0.1:19084/demo`. Both demo apps call Catalog. Redis, PostgreSQL, and the Vault mock exercise environment preparation and the dependency graph.
 
-Use the Python executable from your environment. Without activation, substitute `.venv/bin/python` on macOS or `.\.venv\Scripts\python.exe` on Windows. When `--project` is omitted, registry-based prepare looks in the current directory.
+Use the Python executable from your environment. Without activation, substitute `.venv/bin/python` on macOS or `.\.venv\Scripts\python.exe` on Windows. With neither `--project` nor `--registry`, `prepare` reads `registry.json` from the current directory.
 
 ```powershell
 python injector.py prepare platform-service --project examples/demo --mode dummy
@@ -284,19 +284,19 @@ The services share an address and port and use names in their paths, such as `/v
 
 ## Validate an application registry
 
-Keep work registry files in Injector's `registries/<repo-id>/registry.json` and place node files in `nodes/` under that directory. Git ignores `registries/`. To reuse the same registry with another worktree, change only the source path.
+Keep work registry files in Injector's `registries/<repo-id>/registry.json` and place node files in `nodes/` under that directory. Git ignores `registries/`. Set `projectRoot` to the default checkout using an absolute path or a path relative to the registry file, such as `../../../my-monorepo`. When given a registry file alone without `projectRoot`, Injector uses its containing folder. Set `defaultProfile` to a declared profile for routine launches. A single declared profile serves as the default by itself.
 
 ```text
-python injector.py validate --project "<worktree path>" --registry registries/my-monorepo
-python injector.py plan platform-service --project "<worktree path>" --registry registries/my-monorepo --profile local
-python injector.py check platform-service --project "<worktree path>" --registry registries/my-monorepo --profile local
-python injector.py prepare platform-service --project "<worktree path>" --registry registries/my-monorepo --profile local
-python injector.py stop --project "<worktree path>" --registry registries/my-monorepo
+python injector.py validate --registry registries/my-monorepo
+python injector.py plan platform-service --registry registries/my-monorepo
+python injector.py check platform-service --registry registries/my-monorepo
+python injector.py prepare platform-service --registry registries/my-monorepo
+python injector.py stop --registry registries/my-monorepo
 ```
 
-The CLI also accepts an explicit file such as `--registry registries/my-monorepo/local-dev.json`. By default, with an external registry, Injector saves generated Spring YAML, IntelliJ XML, Compose overrides, and session files in a directory under `.local/injector/` scoped to the registry file and worktree.
+The CLI also accepts an explicit file such as `--registry registries/my-monorepo/local-dev.json`. Pass `--project` to use a different worktree and `--profile` to select another profile. With an external registry, Injector stores generated Spring YAML, default IntelliJ XML, Compose overrides, and session files under `.local/injector/` scoped to the registry file and worktree.
 
-For an IntelliJ target, enter the file that IntelliJ reads under **IntelliJ 실행 구성 경로** before preparing. The path can be absolute or relative to the registered IntelliJ `projectPath`, for example `.idea/runConfigurations/MyApp.xml`. An existing destination must be a standalone IntelliJ run configuration. Injector replaces its XML after the dependencies are ready and keeps its existing configuration name. The completion message shows the name to select in IntelliJ and the file that was written. [IntelliJ Application run configurations](https://www.jetbrains.com/help/idea/run-debug-configuration-java-application.html)
+For an IntelliJ variant, set `execution.runConfigPath` to an XML path inside the registered IntelliJ `projectPath`, such as `.run/MyApp.run.xml`. Injector applies it during preparation. Pass `--run-config-path` or enter **IntelliJ 실행 구성 경로** to override that path for the current action. Injector preserves the name in an existing standalone IntelliJ run configuration. The completion message shows the configuration name and the file written. [IntelliJ Application run configurations](https://www.jetbrains.com/help/idea/run-debug-configuration-java-application.html)
 
 Use **파일 선택** beside the field to choose an existing XML or name a new file in the desktop dialog on Windows or macOS. It opens in the IntelliJ configuration directory when it exists and uses the field's current path if one is entered. **실행 환경 준비** writes the chosen XML.
 
@@ -342,7 +342,7 @@ python injector.py plan --project examples/registry --profile local-real
 python injector.py plan --project examples/registry --profile local-mock
 ```
 
-`plan` shows transitive dependencies in DFS postorder, lists each shared dependency once, and reports a cycle with its path. Planning requires no secret values. The legacy summary remains available with `plan` without `--project`.
+`plan` shows transitive dependencies in DFS postorder, lists each shared dependency once, and reports a cycle with its path. Planning requires no secret values. For the legacy demo summary, run `plan` with neither `--project` nor `--registry`.
 
 The [registry example](examples/registry/README.md) illustrates the model. Use `examples/demo/` for runnable examples. [Schema](docs/work-items/T-010.md) · [Loading and validation](docs/work-items/T-020.md) · [DFS planning](docs/work-items/T-040.md)
 

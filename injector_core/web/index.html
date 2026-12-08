@@ -24,7 +24,7 @@
       <div class="field">
         <label for="project">프로젝트 폴더</label>
         <div class="path-row">
-          <input id="project" placeholder="소스 또는 워크트리 폴더" spellcheck="false" autocomplete="off">
+          <input id="project" placeholder="Registry의 소스 폴더 또는 별도 워크트리" spellcheck="false" autocomplete="off">
           <button id="pick-project" class="secondary" type="button" disabled>폴더 선택</button>
         </div>
       </div>
@@ -59,7 +59,7 @@
                  aria-describedby="run-config-hint" disabled>
           <button id="pick-run-config" class="secondary" type="button" aria-label="IntelliJ 실행 구성 파일 선택" disabled>파일 선택</button>
         </div>
-        <p id="run-config-hint" class="hint">IntelliJ 프로젝트의 실행 구성 파일 경로를 입력하세요. 상대 경로는 IntelliJ 프로젝트 폴더 기준이며, 준비 시 기존 XML을 덮어씁니다.</p>
+        <p id="run-config-hint" class="hint">비우면 Registry에 등록된 경로 또는 기본 생성 위치를 사용합니다. 상대 경로는 IntelliJ 프로젝트 폴더 기준입니다.</p>
       </div>
       <div class="execution-actions">
         <button id="prepare" class="primary" disabled>실행 환경 준비</button>

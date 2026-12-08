@@ -75,7 +75,7 @@ Windows PowerShell에서 대시보드를 시작한다.
 
 대시보드 상단의 **서버 종료**를 누르면 로컬 웹 서버가 종료된다. Injector가 실행한 컨테이너와 로컬 프로세스는 계속 실행된다. 이 자원도 정리하려면 먼저 **의존성 종료**를 누르고 완료될 때까지 기다린다.
 
-1. **프로젝트 폴더**에서 소스 또는 워크트리를 선택한다. **Registry 파일** 옆의 **파일 선택**에서는 Injector 스키마에 맞는 JSON 파일을 고른다. 파일명과 확장자는 자유다. 경로를 직접 입력했다면 **불러오기**를 누른다. 폴더 경로를 지정하면 그 안의 `registry.json`을 읽는다. 입력란을 비우면 소스 폴더의 `registry.json`을 읽는다.
+1. `projectRoot`를 등록한 파일은 **Registry 파일 → 파일 선택**으로 불러온다. 다른 워크트리를 쓰거나 중앙 registry에 `projectRoot`가 없으면 **프로젝트 폴더**를 직접 선택한다. 파일명과 확장자는 자유다. 폴더 경로를 지정하면 그 안의 `registry.json`을 읽는다. Registry 입력란을 비우면 소스 폴더의 `registry.json`을 읽는다.
 2. 프로필(`dummy` 또는 `real`)과 `platform-service`를 선택한다.
 3. 실행 순서를 확인하고 **실행 환경 준비**를 누른다. Catalog보다 Redis가 먼저 준비되고, `real`에서는 PostgreSQL도 Catalog 전에 준비된다.
 4. 준비 완료 후 IntelliJ에서 `examples/demo/pom.xml`을 열고 **`Injector-dummy-platform-service`** 또는 **`Injector-real-platform-service`**를 Debug로 실행한다. 앱 응답은 `http://127.0.0.1:19080/demo`에서 확인한다.
@@ -97,7 +97,7 @@ Compose 파일이 하위 폴더에 있으면, 그 폴더에 `.env`가 없고 환
 
 `support-console`도 선택할 수 있다. 같은 Java 메인 클래스를 쓰며 `Injector-<프로필>-support-console`을 Debug로 실행하면 `http://127.0.0.1:19084/demo`에서 응답한다. 두 데모 앱은 Catalog를 실제 호출한다. Redis, PostgreSQL, Vault 대역은 환경 준비와 의존성 그래프를 확인하기 위해 함께 등록했다.
 
-같은 작업을 CLI로도 실행한다. 아래 명령의 `python`은 설치한 환경의 Python을 뜻한다. 가상 환경을 활성화하지 않았다면 macOS는 `.venv/bin/python`, Windows는 `.\.venv\Scripts\python.exe`를 사용한다. `--project`를 생략하면 현재 폴더에서 registry.json을 찾는다.
+같은 작업을 CLI로도 실행한다. 아래 명령의 `python`은 설치한 환경의 Python을 뜻한다. 가상 환경을 활성화하지 않았다면 macOS는 `.venv/bin/python`, Windows는 `.\.venv\Scripts\python.exe`를 사용한다. `--project`와 `--registry`를 둘 다 생략하면 `prepare`는 현재 폴더의 `registry.json`을 읽는다.
 
 ```powershell
 python injector.py prepare platform-service --project examples/demo --mode dummy
@@ -293,19 +293,19 @@ python injector.py vault-demo --vault-service payments
 
 ## 실행용 앱 등록 검증
 
-실제 프로젝트 설정은 Injector의 `registries/<레포-ID>/registry.json`에 모아 관리한다. 앱별 설정은 같은 폴더의 `nodes/`에 둔다. `registries/`는 Git에서 제외된다. 같은 레포의 다른 워크트리로 바꿀 때는 프로젝트 폴더만 바꾼다.
+실제 프로젝트 설정은 Injector의 `registries/<레포-ID>/registry.json`에 모아 관리한다. 앱별 설정은 같은 폴더의 `nodes/`에 둔다. `registries/`는 Git에서 제외된다. 루트 `projectRoot`에 기본 체크아웃의 절대 경로 또는 registry 파일 기준 상대 경로를 넣는다. 예를 들어 Injector 옆의 `my-monorepo`는 `../../../my-monorepo`로 지정한다. registry 파일만 지정하고 `projectRoot`를 생략하면 파일이 있는 폴더를 사용한다. 루트 `defaultProfile`은 등록된 프로필 하나를 가리킨다. 프로필이 하나면 자동으로 사용한다.
 
 ```text
-python injector.py validate --project "<워크트리 경로>" --registry registries/my-monorepo
-python injector.py plan platform-service --project "<워크트리 경로>" --registry registries/my-monorepo --profile local
-python injector.py check platform-service --project "<워크트리 경로>" --registry registries/my-monorepo --profile local
-python injector.py prepare platform-service --project "<워크트리 경로>" --registry registries/my-monorepo --profile local
-python injector.py stop --project "<워크트리 경로>" --registry registries/my-monorepo
+python injector.py validate --registry registries/my-monorepo
+python injector.py plan platform-service --registry registries/my-monorepo
+python injector.py check platform-service --registry registries/my-monorepo
+python injector.py prepare platform-service --registry registries/my-monorepo
+python injector.py stop --registry registries/my-monorepo
 ```
 
-CLI에서도 `--registry registries/my-monorepo/local-dev.json`처럼 파일을 직접 지정할 수 있다. 외부 Registry를 쓰면 Spring YAML, IntelliJ 실행 XML, Compose override와 세션 파일은 기본적으로 Registry 폴더의 `.local/injector/` 아래에서 Registry 파일과 워크트리 조합별로 저장된다.
+CLI에서는 `--registry registries/my-monorepo/local-dev.json`처럼 파일을 직접 지정할 수 있다. 다른 워크트리는 `--project`로, 다른 프로필은 `--profile`로 선택한다. 외부 Registry를 쓰면 Spring YAML, 기본 IntelliJ 실행 XML, Compose override와 세션 파일은 Registry 폴더의 `.local/injector/` 아래에서 Registry 파일과 워크트리 조합별로 저장된다.
 
-IntelliJ 대상은 준비 전에 **IntelliJ 실행 구성 경로**에 IDE가 읽을 파일을 입력할 수 있다. 절대 경로나 `.idea/runConfigurations/MyApp.xml`처럼 등록된 IntelliJ `projectPath` 기준 상대 경로를 사용한다. 이미 파일이 있으면 단독 IntelliJ 실행 구성 XML이어야 한다. 의존성 준비가 끝나면 기존 구성 이름을 유지하고 XML을 교체한다. 완료 메시지는 IntelliJ에서 선택할 이름과 저장한 경로를 표시한다. [IntelliJ Application 실행 구성](https://www.jetbrains.com/help/idea/run-debug-configuration-java-application.html)
+IntelliJ variant의 `execution.runConfigPath`에 `.run/MyApp.run.xml`처럼 등록된 `projectPath` 내부의 XML 상대 경로를 적으면 준비할 때 자동으로 쓴다. 이번 작업에만 경로를 바꾸려면 `--run-config-path`나 **IntelliJ 실행 구성 경로**를 사용한다. 기존 파일이 단독 IntelliJ 실행 구성이라면 이름을 유지한다. 완료 메시지는 IntelliJ에서 선택할 이름과 저장 경로를 표시한다. [IntelliJ Application 실행 구성](https://www.jetbrains.com/help/idea/run-debug-configuration-java-application.html)
 
 옆의 **파일 선택**을 누르면 Windows 또는 macOS 기본 창에서 기존 XML이나 새 파일 이름을 고를 수 있다. IntelliJ 실행 구성 폴더가 있으면 그곳에서 열리고, 경로가 이미 입력돼 있으면 그 경로를 기준으로 연다. 선택한 XML에는 **실행 환경 준비**를 눌렀을 때 쓴다.
 

@@ -116,6 +116,9 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
 
     root = Path(project).resolve()
     application = intellij_project_directory(root, execution)
+    if run_config_path is None and "runConfigPath" in execution:
+        run_config_path = _project_path(application, execution["runConfigPath"], "IntelliJ runConfigPath")
+        _artifact_path(application, run_config_path)
     path = registry_path(root, registry)
     directory = partitioned_runtime_directory(root, path) if registry is not None else runtime_directory(root)
     storage = path.parent
@@ -179,6 +182,9 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
         except OSError as error:
             raise RegistryError("cannot write the generated IntelliJ XML or Spring YAML") from error
 
-    fingerprint = sha256(xml + b"\0" + content).hexdigest()
+    payload = xml + b"\0" + content
+    if "runConfigPath" in execution:
+        payload += b"\0" + str(run_path).encode("utf-8")
+    fingerprint = sha256(payload).hexdigest()
     return RenderedConfig(yaml_path, run_path, run_name, run_path.is_relative_to(application), settings, fingerprint,
                           sha256(content).hexdigest() if yaml_path else None), write

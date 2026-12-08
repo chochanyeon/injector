@@ -144,14 +144,14 @@ test('IntelliJ results identify the module and main class for IDE confirmation',
   assert.match(page.element('check-result').textContent, /^IDE 확인 필요 .*missing-module.*example\.Absent/);
 });
 
-test('registry selection loads the exact path returned by the picker', async () => {
+test('registry selection requests the bound project for the exact path returned by the picker', async () => {
   const registry = 'C:\\registries\\app\\local settings.json';
   const page = browser(async url => {
     assert.equal(url, '/api/project/pick');
     return {ok: true, json: async () => ({project: registry})};
   });
-  const selection = await page.run('let loaded; load = remember => { loaded = [selection().registry, remember]; }; pickPath("registry").then(() => loaded)');
-  assert.deepEqual(Array.from(selection), [registry, true]);
+  const selection = await page.run('let loaded; load = remember => { loaded = [selection().registry, remember, preferRegistryProject]; }; pickPath("registry").then(() => loaded)');
+  assert.deepEqual(Array.from(selection), [registry, true, true]);
 });
 
 test('the IntelliJ path picker preserves cancellation and sends the selected path to prepare', async () => {

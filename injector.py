@@ -131,6 +131,16 @@ def main():
         parser.error("--candidate-project requires compare-worktrees, check-suite or verify-suite")
     if args.prove_fix is not None and (not args.prove_fix or args.command not in ("compare-http", "compare-worktrees")):
         parser.error("--prove-fix requires compare-http or compare-worktrees and a check ID")
+    if args.registry is not None:
+        if args.command not in ("validate", "resolve", "render", "plan", "check", "prepare", "stop", "serve", "hosts",
+                                "ide-tool", "observe-http", "compare-worktrees", "check-suite", "verify-suite"):
+            parser.error("--registry requires a registry command")
+        from injector_core.registry import RegistryError, source_project
+        try:
+            args.project = source_project(args.project, registry=args.registry)
+        except (RegistryError, OSError) as error:
+            parser.exit(1, f"Injector failed: {error}\n" if isinstance(error, RegistryError)
+                        else "Injector failed: cannot resolve the source project\n")
     if args.command in ("observe-http", "compare-http", "compare-worktrees", "check-suite", "verify-suite"):
         from injector_core.registry import RegistryError
         try:
@@ -198,15 +208,12 @@ def main():
         except (OSError, UnicodeError, RecursionError):
             parser.exit(1, "Injector failed: cannot read the draft or write the candidate registry\n")
         return
-    if args.registry is not None and (args.project is None or args.command not in
-            ("validate", "resolve", "render", "plan", "check", "prepare", "stop", "serve", "hosts", "ide-tool")):
-        parser.error("--registry requires --project and a registry command")
     if args.variant and (args.command not in ("check", "prepare", "plan", "ide-tool") or not args.target):
         parser.error("--variant requires check, prepare, plan or ide-tool with an application ID")
     if args.command == "ide-tool":
-        if not (args.target and args.project and args.profile) or args.mode or args.node or args.open or args.infra \
+        if not (args.target and args.project) or args.mode or args.node or args.open or args.infra \
                 or args.main_docker or args.with_vault or args.vault_service:
-            parser.error("ide-tool requires an application ID, --project and --profile")
+            parser.error("ide-tool requires an application ID and --project or --registry")
         from injector_core.runtime import ide_tool, parse_variants
         from injector_core.registry import RegistryError
         try:
@@ -242,8 +249,8 @@ def main():
         from injector_core.registry import RegistryError
         try:
             if args.command == "check":
-                if not (args.target and args.profile) or args.open:
-                    parser.error("check requires an application ID and --profile")
+                if not args.target or args.open:
+                    parser.error("check requires an application ID")
                 from injector_core.runtime import check_requirements, parse_variants
                 result = check_requirements(args.project or Path.cwd(), args.target, args.profile,
                                             variants=parse_variants(args.variant), registry=args.registry,
@@ -272,14 +279,12 @@ def main():
         return
     if args.command in ("validate", "resolve", "render") or (args.command == "plan" and args.project is not None):
         if args.project is None or args.infra or args.main_docker or args.with_vault or args.vault_service is not None:
-            parser.error("registry commands require --project and do not accept demo execution options")
-        if args.command in ("resolve", "render") and (not args.node or not args.profile):
-            parser.error("resolve and render require --node and --profile")
-        if args.command == "plan" and not args.profile:
-            parser.error("registry plan requires --profile")
+            parser.error("registry commands require --project or --registry and do not accept demo execution options")
+        if args.command in ("resolve", "render") and not args.node:
+            parser.error("resolve and render require --node")
         if args.command not in ("resolve", "render") and args.node:
             parser.error("--node is supported only with resolve or render")
-        from injector_core.registry import RegistryError, load_registry
+        from injector_core.registry import RegistryError, load_registry, registry_profile
         try:
             if args.command == "plan" and args.target:
                 from injector_core.runtime import parse_variants, select_plan
@@ -288,6 +293,8 @@ def main():
                 print(json.dumps(plan, indent=2))
                 return
             data = load_registry(args.project, args.profile, registry=args.registry)
+            if args.command in ("render", "plan", "resolve"):
+                args.profile = registry_profile(data, args.profile)
             if args.command == "render":
                 from injector_core.rendering import render_node
                 print(json.dumps(render_node(data, args.project, args.profile, args.node, registry=args.registry).describe(), indent=2))
