@@ -47,8 +47,8 @@ def expand_registry(data, profile, *, extra_nodes=()):
                 imported = load_import(owner, name, definition)
                 imported_profile = registry_profile(imported.data, definition.get("profile"))
                 target = imported.nodes.get(definition["target"])
-                if target is None or target["kind"] != "application":
-                    raise RegistryError("import target must name an application in the referenced registry")
+                if target is None:
+                    raise RegistryError("import target must name a node in the referenced registry")
             except (RegistryError, OSError) as error:
                 raise RegistryError(f"import {reference}: {error}") from error
             return visit(imported, imported_profile, definition["target"], reference + ".", reference)
@@ -77,6 +77,8 @@ def expand_registry(data, profile, *, extra_nodes=()):
         for injection in variant.get("injections", []):
             source = injection["source"]
             source["node"] = dependencies[source["node"]]
+        for discovery in variant.get("discoveryDependencies", []):
+            discovery["node"] = dependencies[discovery["node"]]
 
         node = owner.nodes[name]
         nodes[node_id] = {"id": node_id, "kind": node["kind"], "variants": {variant_name: variant}}

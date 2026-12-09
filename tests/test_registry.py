@@ -208,13 +208,20 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue())["status"], "valid")
 
     def test_cli_rejects_execution_options_and_legacy_project_switch(self):
-        for arguments in (["validate", "--project", str(self.project), "--main-docker"],
+        for arguments in (["validate", "--project", str(self.project), "--main-container"],
                           ["validate", "--project", str(self.project), "--with-vault"],
                           ["validate"], ["up", "--project", str(self.project)]):
             with self.subTest(arguments=arguments), patch("sys.argv", ["injector.py", *arguments]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as result:
                 injector.main()
             self.assertEqual(result.exception.code, 2)
+
+    def test_registry_can_pin_podman_and_rejects_an_unsupported_engine(self):
+        self.data['containerEngine'] = 'podman'
+        self.assertEqual(self.load()['containerEngine'], 'podman')
+        self.data['containerEngine'] = 'docker'
+        with self.assertRaisesRegex(RegistryError, 'containerEngine.*const'):
+            self.load()
 
 
 if __name__ == "__main__":

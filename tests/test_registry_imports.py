@@ -12,7 +12,7 @@ from test_runtime import free_port, process_variant
 
 def write_registry(path, project, target, nodes, imports=None, *, profile_name="daily"):
     path.parent.mkdir(parents=True, exist_ok=True)
-    profile = {"targets": [target], "selections": {node["id"]: "local" for node in nodes}}
+    profile = {"targets": [target] if target else [], "selections": {node["id"]: "local" for node in nodes}}
     path.write_text(json.dumps({"schemaVersion": "1.0", "projectRoot": str(project), "nodes": nodes,
                                 "profiles": {profile_name: profile}, "imports": imports or {}}), encoding="utf-8")
 
@@ -89,3 +89,19 @@ class RegistryImportsTest(unittest.TestCase):
         with self.assertRaisesRegex(RegistryError, "dependency cycle: platform -> catalog -> platform"):
             prepare(self.platform, "platform", registry=self.root_file)
         self.assertFalse((self.root_file.parent / ".local").exists())
+
+    def test_discovery_can_import_infrastructure_without_an_application_target(self):
+        cache = {**node("cache", process_variant(self.cache_port)), "kind": "infrastructure"}
+        write_registry(self.catalog_file, self.catalog, None, [cache])
+        platform = process_variant(self.platform_port)
+        platform["discoveryDependencies"] = [{"node": "cache-link", "endpoint": "http", "mechanism": "SDK discovery"}]
+        aliases = {"cache-link": {"registry": "../catalog/settings.json", "target": "cache"}}
+        write_registry(self.root_file, self.platform, "platform", [node("platform", platform)], aliases)
+
+        _, plan = select_plan(self.platform, "platform", registry=self.root_file)
+        self.assertEqual(plan["order"], ["cache-link", "platform"])
+        self.assertEqual(plan["steps"][-1]["discoveryDependencies"], platform["discoveryDependencies"])
+        platform["discoveryDependencies"][0]["endpoint"] = "missing"
+        write_registry(self.root_file, self.platform, "platform", [node("platform", platform)], aliases)
+        with self.assertRaisesRegex(RegistryError, "unknown discovery endpoint on cache-link"):
+            select_plan(self.platform, "platform", registry=self.root_file)

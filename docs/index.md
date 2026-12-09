@@ -70,6 +70,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-550](work-items/T-550.md) | Podman default engine | Complete | Complete | Windows Podman build and demo; macOS pending |
 | [T-560](work-items/T-560.md) | Registry-based project setup | Complete | Complete | CLI, web, and Windows Podman demo |
 | [T-570](work-items/T-570.md) | Cross-registry dependencies and Podman pods | Complete | Complete | Windows cross-registry launch and Kubernetes YAML smoke |
+| [T-580](work-items/T-580.md) | Podman-only runtime and registry dogfood fixes | Complete | Complete | Windows Podman, registry planning, and session recovery |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -95,7 +96,7 @@ Continue the non-interactive workflow for a registered target. Suite preflight n
 5. Write decisions, implementation, evidence, and next steps in the work item. Update this index and the project status.
 6. Commit, push, and verify the remote. Record the resume point before pausing.
 
-Recheck live containers, IntelliJ, and the locally installed skill. Unit tests run without Docker or IntelliJ.
+Recheck live containers, IntelliJ, and the locally installed skill. Unit tests run without Podman or IntelliJ.
 
 ## 4. Shared references
 

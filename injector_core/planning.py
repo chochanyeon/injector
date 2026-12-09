@@ -53,6 +53,8 @@ def build_plan(data, profile_name):
                 "runner": execution["type"], "dependencies": list(variant["dependencies"])}
         if "runConfigPath" in execution:
             step["runConfigPath"] = execution["runConfigPath"]
+        if discovery := variant.get("discoveryDependencies"):
+            step["discoveryDependencies"] = discovery
         if context := data.get("_nodeContexts", {}).get(node_id):
             step["sourceProject"] = context["project"]
         steps.append(step)

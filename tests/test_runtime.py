@@ -12,8 +12,8 @@ from unittest.mock import patch
 import psutil
 
 from injector_core.registry import RegistryError, partitioned_runtime_directory, runtime_directory
-from injector_core.runtime import (_directory, _docker, _lock, check_requirements, container_status,
-                                   ide_tool, prepare, running_containers, select_plan, stop)
+from injector_core.runtime import (_directory, _podman, _lock, check_requirements, container_status,
+                                   ide_tool, prepare, recover, running_containers, select_plan, stop)
 
 
 def free_port():
@@ -88,6 +88,8 @@ class RuntimeTests(unittest.TestCase):
             elif command == 'compose':
                 self.assertNotIn('DOCKER_HOST', kwargs['env'])
                 self.assertEqual(kwargs['env']['DOCKER_CONTEXT'], '')
+                self.assertIn(Path(kwargs['env']['PODMAN_COMPOSE_PROVIDER']).name,
+                              ('podman-compose', 'podman-compose.exe'))
                 if 'config' in args:
                     stdout = json.dumps({'services': {'main': {'healthcheck': {'test': ['CMD', 'true']}}}})
                 else:
@@ -114,7 +116,7 @@ class RuntimeTests(unittest.TestCase):
                 self.fail(f'unexpected command: {argv}')
             return subprocess.CompletedProcess(argv, 0, stdout, '')
 
-        env = {'DOCKER_HOST': 'npipe://docker', 'DOCKER_CONTEXT': 'docker',
+        env = {'DOCKER_HOST': 'npipe://docker', 'DOCKER_CONTEXT': 'docker', 'PODMAN_COMPOSE_PROVIDER': 'docker-compose',
                'CONTAINER_CONNECTION': 'default', 'CONTAINER_HOST': 'ssh://unused'}
         with patch.dict(os.environ, env, clear=True), patch('injector_core.runtime.subprocess.run', side_effect=cli):
             try:
@@ -133,11 +135,8 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(running_containers()['containers'][0]['status'], 'ready')
                 original = connection['URI']
                 connection['URI'] = original.replace('1234', '9876')
-                with self.assertRaisesRegex(RegistryError, 'Podman engine changed'):
+                with self.assertRaisesRegex(RegistryError, 'Podman connection changed'):
                     stop(self.root)
-                with patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'}):
-                    with self.assertRaisesRegex(RegistryError, 'Podman engine changed'):
-                        stop(self.root)
                 self.assertIn('main-id', records)
                 connection['URI'] = original
                 stop(self.root, events.append)
@@ -147,7 +146,6 @@ class RuntimeTests(unittest.TestCase):
             finally:
                 manifest.unlink(missing_ok=True)
 
-    @patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'})
     def test_compose_dependencies_and_environment_are_checked_before_start(self):
         for node in self.data['nodes']:
             variant = node['variants']['local']
@@ -165,7 +163,7 @@ class RuntimeTests(unittest.TestCase):
         for node in self.data['nodes']:
             port = node['variants']['local']['endpoints']['http']['addresses']['host']['port']
             services[node['id']]['ports'] = [{'published': str(port), 'target': 8080}]
-        with patch('injector_core.runtime._docker', return_value=json.dumps({'services': services})) as docker:
+        with patch('injector_core.runtime._podman', return_value=json.dumps({'services': services})) as docker:
             with self.assertRaisesRegex(RegistryError, 'main: required Compose service database'):
                 check_requirements(self.root, 'main', 'dummy')
             with self.assertRaisesRegex(RegistryError, 'main: required Compose service database'):
@@ -174,15 +172,15 @@ class RuntimeTests(unittest.TestCase):
             self.assertFalse((runtime_directory(self.root) / 'session.json').exists())
 
         services['main']['depends_on'] = {'dependency': {'required': True}, 'database': {'required': False}}
-        with patch('injector_core.runtime._docker', return_value=json.dumps({'services': services})), \
-                patch('injector_core.runtime._docker_daemon', side_effect=['engine-one', 'engine-two']) as daemon:
-            with self.assertRaisesRegex(RegistryError, 'registry settings select another Docker engine'):
+        with patch('injector_core.runtime._podman', return_value=json.dumps({'services': services})), \
+                patch('injector_core.runtime._podman_identity', side_effect=['engine-one', 'engine-two']) as daemon:
+            with self.assertRaisesRegex(RegistryError, 'registry settings select another Podman connection'):
                 prepare(self.root, 'main', 'dummy')
             self.assertEqual(daemon.call_args.args[1], self.root.resolve())
             self.assertFalse((runtime_directory(self.root) / 'session.json').exists())
 
-        with patch('injector_core.runtime._docker', return_value=json.dumps({'services': services})) as docker, \
-                patch('injector_core.runtime._docker_daemon', return_value='engine-one'), \
+        with patch('injector_core.runtime._podman', return_value=json.dumps({'services': services})) as docker, \
+                patch('injector_core.runtime._podman_identity', return_value='engine-one'), \
                 patch('injector_core.runtime._containers', side_effect=[[], [], [], ['dep-id'], [], ['main-id']]), \
                 patch('injector_core.runtime._occupied', return_value=None), patch('injector_core.runtime._wait'):
             try:
@@ -202,26 +200,21 @@ class RuntimeTests(unittest.TestCase):
                 with patch('injector_core.runtime._containers', return_value=[]):
                     stop(self.root)
 
-    @patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'})
-    def test_cleanup_is_pinned_to_docker_engine_and_resumes_after_failure(self):
+    def test_cleanup_is_pinned_to_podman_connection_and_resumes_after_failure(self):
         directory = _directory(self.root)
         session = directory / 'session.json'
         resources = [{'node': node, 'type': 'compose'} for node in ('database', 'service')]
-        session.write_text(json.dumps({'id': 'owned', 'dockerDaemon': 'original', 'resources': resources}), encoding='utf-8')
+        session.write_text(json.dumps({'id': 'owned', 'containerEngine': 'podman',
+                                       'containerIdentity': 'original', 'resources': resources}), encoding='utf-8')
         try:
-            with patch.dict(os.environ, {}, clear=True), patch('injector_core.runtime._docker') as docker:
-                with self.assertRaisesRegex(RegistryError, 'Docker engine changed'):
-                    stop(self.root)
-                docker.assert_not_called()
-                self.assertEqual(json.loads(session.read_bytes())['resources'], resources)
-            with patch('injector_core.runtime._docker_daemon', return_value='different'), \
+            with patch('injector_core.runtime._podman_identity', return_value='different'), \
                     patch('injector_core.runtime._containers') as containers:
-                with self.assertRaisesRegex(RegistryError, 'Docker engine changed'):
+                with self.assertRaisesRegex(RegistryError, 'Podman connection changed'):
                     stop(self.root)
                 containers.assert_not_called()
-            with patch('injector_core.runtime._docker_daemon', return_value='original'), \
+            with patch('injector_core.runtime._podman_identity', return_value='original'), \
                     patch('injector_core.runtime._containers', side_effect=[['service-id'], ['db-id'], ['db-id']]), \
-                    patch('injector_core.runtime._docker', side_effect=['', RegistryError('remove failed'), '']) as docker:
+                    patch('injector_core.runtime._podman', side_effect=['', RegistryError('remove failed'), '']) as docker:
                 events = []
                 with self.assertRaisesRegex(RegistryError, 'remove failed'):
                     stop(self.root, events.append)
@@ -234,6 +227,41 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual([call.args[0][-1] for call in docker.call_args_list], ['service-id', 'db-id', 'db-id'])
         finally:
             session.unlink(missing_ok=True)
+
+    def test_recover_archives_legacy_session_without_calling_an_engine(self):
+        session_path = _directory(self.root) / 'session.json'
+        session = {'id': 'owned', 'dockerDaemon': 'original', 'resources': [{'type': 'compose', 'node': 'db'}]}
+        session_path.write_text(json.dumps(session), encoding='utf-8')
+        try:
+            with patch('injector_core.runtime._podman') as podman:
+                with self.assertRaisesRegex(RegistryError, 'run injector.py recover'):
+                    stop(self.root)
+                result = recover(self.root)
+                podman.assert_not_called()
+            self.assertEqual(result['status'], 'recovered')
+            self.assertEqual(json.loads(Path(result['archives'][0]).read_bytes()), session)
+            self.assertFalse(session_path.exists())
+            self.assertEqual(recover(self.root)['status'], 'no-session')
+        finally:
+            session_path.unlink(missing_ok=True)
+
+    def test_recover_refuses_resources_that_still_exist(self):
+        session_path = _directory(self.root) / 'session.json'
+        process = psutil.Process()
+        session = {'id': 'owned', 'containerEngine': 'podman', 'resources': [
+            {'type': 'process', 'node': 'app', 'pid': process.pid, 'created': process.create_time()}]}
+        try:
+            session_path.write_text(json.dumps(session), encoding='utf-8')
+            with self.assertRaisesRegex(RegistryError, 'owned process is still running'):
+                recover(self.root)
+            session['resources'] = [{'type': 'compose', 'node': 'db'}]
+            session_path.write_text(json.dumps(session), encoding='utf-8')
+            with patch('injector_core.runtime._containers', return_value=['live-id']):
+                with self.assertRaisesRegex(RegistryError, 'owned Podman containers still exist'):
+                    recover(self.root)
+            self.assertTrue(session_path.is_file())
+        finally:
+            session_path.unlink(missing_ok=True)
 
     def test_nested_compose_falls_back_to_source_dotenv(self):
         directory = self.root / 'docker'
@@ -250,7 +278,7 @@ class RuntimeTests(unittest.TestCase):
         config = json.dumps({'services': {'dependency': {'healthcheck': {'test': ['CMD', 'true']},
                                                         'ports': [{'published': str(port), 'target': 8080}]}}})
         with patch.dict(os.environ, {'COMPOSE_ENV_FILES': '', 'COMPOSE_DISABLE_ENV_FILE': ''}), \
-                patch('injector_core.runtime._docker', return_value=config) as docker:
+                patch('injector_core.runtime._podman', return_value=config) as docker:
             check_requirements(self.root, 'main', 'dummy')
             self.assertIn(str(source_env.resolve()), docker.call_args.args[0])
             (directory / '.env').touch()
@@ -269,7 +297,7 @@ class RuntimeTests(unittest.TestCase):
         for binding in ({'published': '80', 'target': 8080},
                         {'published': str(port), 'target': 8080, 'protocol': 'udp'}):
             service['ports'] = [binding]
-            with patch('injector_core.runtime._docker',
+            with patch('injector_core.runtime._podman',
                        return_value=json.dumps({'services': {'dependency': service}})) as docker:
                 for check in (check_requirements, prepare):
                     with self.assertRaisesRegex(RegistryError, f'dependency: .* does not publish registry host port {port}/tcp'):
@@ -277,15 +305,19 @@ class RuntimeTests(unittest.TestCase):
                 self.assertTrue(all('up' not in call.args[0] for call in docker.call_args_list))
         service.pop('ports')
         service['network_mode'] = 'host'
-        with patch('injector_core.runtime._docker', return_value=json.dumps({'services': {'dependency': service}})):
+        with patch('injector_core.runtime._podman', return_value=json.dumps({'services': {'dependency': service}})):
             self.assertEqual(check_requirements(self.root, 'main', 'dummy')['order'], ['dependency', 'main'])
 
-    @patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'})
-    def test_docker_error_reports_stage_without_including_stderr(self):
+        yaml_config = (f'services:\n  dependency:\n    ports: ["127.0.0.1:{port}:8080/tcp"]\n'
+                       '    healthcheck: {test: [CMD, "true"]}\n')
+        with patch('injector_core.runtime._podman', return_value=yaml_config):
+            self.assertEqual(check_requirements(self.root, 'main', 'dummy')['order'], ['dependency', 'main'])
+
+    def test_podman_error_reports_stage_without_including_stderr(self):
         result = subprocess.CompletedProcess([], 1, '', 'required variable PRIVATE_VALUE is missing; secret value here')
         with patch('injector_core.runtime.subprocess.run', return_value=result):
-            with self.assertRaisesRegex(RegistryError, 'Docker compose config: configuration rejected') as raised:
-                _docker(['compose', 'config'])
+            with self.assertRaisesRegex(RegistryError, 'Podman compose config: configuration rejected') as raised:
+                _podman(['compose', 'config'])
         self.assertNotIn('PRIVATE_VALUE', str(raised.exception))
         self.assertNotIn('secret value', str(raised.exception))
 
@@ -614,12 +646,13 @@ class RuntimeTests(unittest.TestCase):
         source = self.root / 'main checkout'
         worktree = self.root / 'another checkout'
         for checkout in (source, worktree):
-            (checkout / 'module').mkdir(parents=True)
+            (checkout / 'module/config').mkdir(parents=True)
         main = self.data['nodes'][0]
         variant = main['variants']['local']
         relative = '.run/App.run.xml'
         variant.update(execution={'type': 'intellij', 'projectPath': 'module', 'module': 'probe',
-                                  'mainClass': 'example.Main', 'runConfigPath': relative}, dependencies=[])
+                                  'mainClass': 'example.Main', 'runConfigPath': relative,
+                                  'workingDirectory': 'module/config'}, dependencies=[])
         selected = {'targets': ['main'], 'selections': {'main': 'local'}}
         (storage / 'main.json').write_text(json.dumps(main), encoding='utf-8')
         registry = storage / 'settings.json'
@@ -643,6 +676,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertFalse(output.exists())
             run('prepare', 'main')
             self.assertIn('example.Main', output.read_text(encoding='utf-8'))
+            self.assertIn('name="WORKING_DIRECTORY" value="$PROJECT_DIR$/config"', output.read_text(encoding='utf-8'))
             self.assertFalse(alternate.exists())
             run('prepare', 'main', '--project', str(worktree))
             self.assertIn('example.Main', alternate.read_text(encoding='utf-8'))

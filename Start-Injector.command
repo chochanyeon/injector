@@ -2,7 +2,7 @@
 set -eu
 
 cd -P -- "$(dirname "$0")"
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.docker/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 if [ -x .venv/bin/python ]; then
     python=.venv/bin/python

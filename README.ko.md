@@ -31,7 +31,7 @@ injector/
 
 - JDK 17 이상 (`java`, `javac`를 PATH에 등록)
 - Python 3.10 이상
-- PATH에 등록된 Podman과 Docker Compose provider. 실행 환경을 준비하기 전에 Podman 머신을 시작한다.
+- PATH에 등록된 Podman. 실행 환경을 준비하기 전에 Podman 머신을 시작한다.
 - IntelliJ IDEA. `examples/demo/pom.xml`을 Maven 프로젝트로 연다.
 
 macOS에서 저장소 루트의 가상 환경에 의존성을 설치한다.
@@ -50,7 +50,7 @@ python -m venv .venv
 
 ### Podman 사용하기
 
-macOS나 Windows에서 기존 Podman 머신을 시작하고 `podman compose version`을 확인한다. Docker Compose를 provider로 사용한다. Injector는 서비스 시작 전에 `config --format json`으로 설정을 검사한다. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html) · [Podman Desktop Compose 설정](https://podman-desktop.io/docs/compose/setting-up-compose)
+macOS나 Windows에서 `podman machine start`로 Podman 머신을 시작한다. 위 Python 의존성을 설치하면 Injector와 Verifier가 Compose provider로 사용하는 `podman-compose`도 설치된다. 가상 환경의 Python으로 실행하면 provider 경로를 자동으로 찾는다. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html)
 
 macOS에서 대시보드를 시작한다.
 
@@ -64,7 +64,9 @@ Windows PowerShell에서 대시보드를 시작한다.
 .\.venv\Scripts\python.exe injector.py serve --open
 ```
 
-대시보드·CLI·Verifier의 기본 엔진은 Podman이다. Docker를 쓰려면 CLI나 대시보드 시작 명령에 `--container-engine docker`를 붙이거나 Injector·Verifier가 시작되는 환경에 `INJECTOR_CONTAINER_ENGINE=docker`를 설정한다. 기존 Docker 세션은 같은 프로젝트를 Podman에서 준비하기 전에 Docker 옵션과 원래 컨텍스트로 종료한다. 실행 중인 대시보드는 재시작하면 새 기본값을 사용한다. [검증 범위](docs/work-items/T-550.ko.md)
+대시보드·CLI·Verifier는 Podman으로 실행한다. Registry 최상위에 `"containerEngine": "podman"`을 명시할 수 있다. 이 필드가 없는 기존 registry에도 Podman을 사용한다.
+
+이전 컨테이너 세션이 준비를 막으면 원래 엔진이나 연결에서 실행 중인 자원을 먼저 종료한다. 같은 registry와 워크트리에 `python injector.py recover --registry registries/my-monorepo`를 실행하면 세션 기록이 보관된다. 실행 중인 자원은 그대로 유지된다. [복구와 검증](docs/work-items/T-580.ko.md)
 
 ## 클릭으로 실행 환경 준비하기
 
@@ -218,12 +220,12 @@ python injector.py run --profile mock
 메인 앱도 컨테이너에서 실행할 수 있다. IntelliJ 또는 CLI에서 실행 중인 메인 앱은 먼저 종료한다.
 
 ```powershell
-python injector.py up --profile mock --main-docker
+python injector.py up --profile mock --main-container
 ```
 
 ## 전체 테스트 환경 실행
 
-Podman 머신을 시작하고 Docker Compose provider를 확인한다. Python 3.10 이상, JDK 17 이상, `node --test`를 지원하는 Node.js, Git이 필요하다. Windows에는 Git Bash가 포함된 Git for Windows를 사용하고, macOS에서는 `bash`를 사용할 수 있어야 한다. 저장소 루트에서 다음 명령을 실행한다.
+Podman 머신을 시작하고 위 Python 의존성을 설치한다. Python 3.10 이상, JDK 17 이상, `node --test`를 지원하는 Node.js, Git이 필요하다. Windows에는 Git Bash가 포함된 Git for Windows를 사용하고, macOS에서는 `bash`를 사용할 수 있어야 한다. 저장소 루트에서 가상 환경의 Python으로 실행한다.
 
 ```text
 python verifier/verify_environment.py
@@ -333,7 +335,7 @@ python injector.py ide-tool platform-service --project examples/demo --profile d
 
 앱별로 분리하려면 루트의 `nodeFiles`에 `["registry/nodes/platform-service.json", "registry/nodes/catalog.json"]`처럼 파일 경로를 넣는다. 각 파일은 `id`, `kind`, `variants`를 가진 노드 한 개다. 환경 변수, VM 옵션, Spring 설정, 의존 서비스 주입 규칙은 해당 앱의 variant에 둔다. 특정 프로필에서만 필요한 앱 설정은 노드의 `profileOverrides.<프로필>`에 넣는다. 루트는 공통 기본값과 프로필의 실행 대상·variant 선택을 관리한다. 기존 `nodes`와 `profiles.<프로필>.overrides`도 계속 사용할 수 있다.
 
-`nodeFiles`는 선택한 Registry 파일의 상위 폴더 기준이고, `projectPath`, `workingDirectory`, Compose 경로는 소스 폴더 기준이다. [데모 registry](examples/demo/registry.json)와 [platform-service 설정](examples/demo/registry/nodes/platform-service.json)을 참고한다.
+`nodeFiles`는 선택한 registry 파일의 상위 폴더 기준이고, `projectPath`, `execution.workingDirectory`, Compose 경로는 소스 체크아웃 기준이다. IntelliJ의 기본 작업 폴더는 해당 IntelliJ 프로젝트 디렉터리다. IntelliJ variant에 `execution.workingDirectory`를 지정하면 체크아웃 안의 다른 폴더를 쓸 수 있다. [데모 registry](examples/demo/registry.json) · [platform-service 설정](examples/demo/registry/nodes/platform-service.json)
 
 ### 다른 체크아웃의 등록된 앱 실행
 
@@ -352,6 +354,10 @@ python injector.py ide-tool platform-service --project examples/demo --profile d
 ```
 
 소비 앱 variant의 `dependencies`와 주입의 `source.node`에 `catalog-real`을 사용한다. 접속점은 참조한 앱에서 읽는다. 대역 variant는 로컬 WireMock 노드를 연결할 수 있다. 자동으로 띄울 앱에는 process 또는 Compose variant를 사용한다. `plan`은 각 소스 경로와 `catalog-real.redis` 같은 참조 의존성 이름을 보여준다. `stop`은 원래 세션이 시작한 자원을 종료한다. [소유권과 Podman 조사](docs/work-items/T-570.ko.md)
+
+Import 대상은 인프라 노드도 될 수 있다. 대역이나 외부 서비스도 인프라 노드로 등록해 가져올 수 있다. 의존성으로만 공유하는 registry는 프로필에 `"targets": []`를 둘 수 있다.
+
+SDK가 내부에서 찾는 의존성은 variant의 `discoveryDependencies`에 등록한다. 예를 들어 `"discoveryDependencies": [{"node": "catalog-real", "mechanism": "사내 SDK 서비스 탐색", "endpoint": "http"}]`를 추가하면 준비 순서에 포함되고 실행 계획과 그래프에 탐색 방식이 표시된다. `endpoint`는 선택 사항이다. 설정, 소스, 런타임 관측에서 확인한 연결을 등록한다.
 
 ```powershell
 python injector.py validate --project examples/registry

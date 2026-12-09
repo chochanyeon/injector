@@ -20,7 +20,7 @@
 | IntelliJ XML 경로 선택 창 | 구현 | 대시보드에서 OS 파일 선택 창을 열어 기존 XML이나 새 경로를 선택한다. | T-490 |
 | 모의 API·실제 API 전환 | 부분 구현 | mock/real 두 프로필로 WireMock 또는 Catalog 선택. 일반적인 의존성별 선택 아님 | 데모 `config/project.json` |
 | DB·Kafka·Redis 기동 | 부분 구현 | Compose의 고정 서비스 선택 및 healthcheck 대기. 데모 앱의 실제 인프라 사용은 없음 | 데모 `docker/compose.yaml` |
-| 메인 앱 실행 | 부분 구현 | CLI Java 실행과 Docker 실행. IntelliJ Debug는 개발자가 직접 시작 | `injector.py:main` |
+| 메인 앱 실행 | 부분 구현 | CLI Java 실행과 Podman 실행. IntelliJ Debug는 개발자가 직접 시작 | `injector.py:main` |
 | `plan` | 완료(계획) | --project 사용 시 DFS 순서·모드·의존성 메타데이터 출력. 실제 기동 없음. 기존 데모 요약도 유지 | T-040 |
 | `down` | 부분 구현 | 고정 Compose 프로젝트의 컨테이너·네트워크 제거. 세션 소유권·복구 관리 아님 | `injector.py:compose` |
 | Vault API 대역 | 완료(데모) | 별도 WireMock KV v2 조회·서비스 ID별 값 분리. 고정 토큰만 사용, 회사 Vault/SDK 미연동 | T-130, T-131 |
@@ -44,9 +44,9 @@
 | Verifier | 통합 | 기존 Gradle 업그레이드 검증은 `verifier/`에서 실행한다. | T-250 |
 | Java 의존성 업그레이드 | 설계 완료 | 실제 해석된 의존성, 소비 앱 호환성, 런타임 동작, 업스트림 릴리스 근거를 비교할 계획이다. | [T-510](work-items/T-510.ko.md) |
 | 읽기 전용 Gradle 업그레이드 리뷰 | 도그푸딩 완료 | 카탈로그·플러그인 선언, configuration별 잠금, 공식 안내, 기존 보고서를 소스에 연결한다. | [T-530](work-items/T-530.ko.md) |
-| 컨테이너 엔진 | Podman 기본값 | CLI·웹·IntelliJ 준비·Verifier가 공통 선택기를 쓴다. Docker는 직접 선택할 수 있고 기존 세션은 시작한 엔진에서 정리한다. | [T-550](work-items/T-550.ko.md) |
-| Registry 기반 프로젝트 설정 | Windows 검증 | 중앙 registry에서 소스 폴더, 기본 프로필, IntelliJ XML 위치를 지정할 수 있다. 웹과 CLI에서 워크트리를 별도로 선택할 수 있다. | [T-560](work-items/T-560.ko.md) |
-| Registry 간 의존성 | Windows 검증 | 다른 registry의 앱·프로필을 하나의 DFS 계획에 포함하고 루트 세션에서 원래 체크아웃 기준으로 실행한다. | [T-570](work-items/T-570.ko.md) |
+| 컨테이너 엔진 | Podman 전용 | CLI·웹·IntelliJ 준비·Verifier는 Podman과 `podman-compose`를 쓴다. Registry에서 엔진을 명시할 수 있다. | [T-580](work-items/T-580.ko.md) |
+| Registry 기반 프로젝트 설정 | Windows 검증 | 중앙 registry에서 소스 폴더, 기본 프로필, IntelliJ XML 위치와 앱 작업 폴더를 지정할 수 있다. 웹과 CLI에서 워크트리를 별도로 선택할 수 있다. | [T-560](work-items/T-560.ko.md), [T-580](work-items/T-580.ko.md) |
+| Registry 간 의존성 | Windows 검증 | 다른 registry의 앱과 기타 노드를 하나의 DFS 계획에 포함하고 루트 세션에서 원래 체크아웃 기준으로 실행한다. 등록한 SDK discovery 연결은 실행 계획과 그래프에 포함된다. | [T-570](work-items/T-570.ko.md), [T-580](work-items/T-580.ko.md) |
 | HTTP 관측 | 로컬 연결 하나 범위 구현 | CLI 기록, 두 워크트리 순차 실행, Verifier 비교, 의존성 그래프의 기준선·현재 결과 표시를 지원한다. | T-260, T-310 |
 | 요청 단위 흐름 비교 | 로컬 Loki 범위 구현 | 두 워크트리의 HTTP·Kafka 이벤트를 비교하고 필수 이벤트 누락을 표시한다. | T-330 |
 | 로컬 버그 수정 검증 | 버전 2 시나리오 범위 구현 | 초기·최종 상태와 지정한 실패의 수정 여부를 검사하고, 노드별 기동 증거를 저장한다. | T-350 |
@@ -57,8 +57,8 @@
 | 웹 대시보드 | Windows Chrome 검증 | 프로젝트, 실행 현황, 의존성 그래프, 워크트리 검증을 웹에서 확인할 수 있다. | T-400 |
 | 저장된 검증 기록 | 구현 | 프로젝트별 웹 실행 기록을 다시 열어 시나리오별 판정, 차이, 관측 기록을 확인한다. | T-410 |
 | 웹 서버 종료 | 구현 | 대시보드에서 확인 후 로컬 서버를 종료한다. 진행 중인 작업이 있을 때는 종료를 차단한다. | T-430 |
-| Docker 준비 상태 | 구현 | 앱의 Compose 의존성은 Registry 준비 조건으로, 실행 중인 전체 컨테이너는 Docker 헬스체크로 관측한다. | T-450 |
-| Docker 재검색 | 재시작 검증 | 실행 중인 Compose 일치 항목이 없으면 전체 실행 목록을 표시하고 브라우저의 선택을 복원한다. | T-500 |
+| 컨테이너 준비 상태 | 구현 | 앱의 Compose 의존성은 Registry 준비 조건으로, 실행 중인 전체 컨테이너는 Podman 헬스체크로 관측한다. | T-450, T-580 |
+| 컨테이너 재검색 | 재시작 검증 | 실행 중인 Compose 일치 항목이 없으면 전체 실행 목록을 표시하고 브라우저의 선택을 복원한다. | T-500, T-580 |
 | 그래프 실행 상태 | 구현 | 의존성 그래프에서 선택한 앱 또는 전체 앱 범위에 실행 중인 Compose 노드를 표시한다. | T-460 |
 | 준비 및 종료 완료 | 구현 | 그래프의 현재 Compose 준비 상태, 채워진 준비 진행률, 자원별 종료 결과를 표시한다. | T-470 |
 | 쇼핑몰 모노레포 데모 | 구현 | Gradle JVM 서비스 여섯 개가 인프라를 공유하고 가격 서비스를 대체할 수 있다. | T-270 |
@@ -67,7 +67,7 @@
 | 사용자 정의 이름 해석 | 구현·부분 검증 | macOS·Windows hosts 미리보기·적용·복원과 이름 해석 확인. 관리자 시스템 파일 적용 검증 남음 | T-070, T-160 |
 | macOS·Windows 시작 | 구현·부분 검증 | macOS Finder 실행 파일, Windows VBS, 두 OS의 CI. Finder 실기기 확인 남음 | T-160 |
 | 모드별 하위 그래프 선택 | 완료 | 프로필의 노드별 variant를 실행 요청에서 바꾸고 계획·그래프·주입에 반영 | T-080 |
-| 세션·실패 복구·데이터 정책 | 소유권 범위 완료 | 포트, 외부 Compose 서비스, Docker 엔진을 확인한다. 소유 자원을 역순으로 종료하며 정리 진행을 저장한다. | T-050, T-090 |
+| 세션·실패 복구·데이터 정책 | 소유권 범위 완료 | 포트, 외부 Compose 서비스, Podman 연결을 확인한다. 소유 자원을 역순으로 종료하고 복구 시 오래된 세션 기록을 보관한다. | T-050, T-090, T-580 |
 
 스킬의 `registration-draft.json`은 검토용 산출물이다. 검토한 단일 프로필을 `draft-convert`로 새 실행 후보에 옮길 수 있다. IntelliJ Application은 `ide-tool`이 출력하는 External Tool로 실행 전 의존성을 준비할 수 있다. [T-100](work-items/T-100.ko.md) · [T-120](work-items/T-120.ko.md)
 

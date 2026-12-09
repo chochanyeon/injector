@@ -78,6 +78,8 @@ def _validate_references(data, root, profile):
                           "compose": "file"}.get(execution["type"])
             if path_field:
                 working = _project_path(project, execution[path_field], f"{field}/execution/{path_field}")
+                if execution["type"] == "intellij" and "workingDirectory" in execution:
+                    _project_path(project, execution["workingDirectory"], f"{field}/execution/workingDirectory")
                 if "runConfigPath" in execution:
                     run_file = _project_path(working.resolve(), execution["runConfigPath"], f"{field}/execution/runConfigPath")
                     if run_file.suffix.lower() != ".xml":
@@ -139,6 +141,13 @@ def _validate_references(data, root, profile):
                 except RegistryError as error:
                     raise RegistryError(f"profiles/{name}: {error}") from error
             pending.extend(variant["dependencies"])
+            for discovery in variant.get("discoveryDependencies", []):
+                target = discovery["node"]
+                if target in imports or "endpoint" not in discovery:
+                    continue
+                target_variant = nodes[target]["variants"].get(selections.get(target))
+                if target_variant is None or discovery["endpoint"] not in target_variant["endpoints"]:
+                    raise RegistryError(f"profiles/{name}/{node_id}: unknown discovery endpoint on {target}")
             for rule in variant.get("injections", []):
                 source = rule["source"]
                 target = source["node"]
@@ -302,6 +311,11 @@ def parse_registry(text, root, registry, profile=None, *, node_draft=None):
                 raise
             raise RegistryError(f"{filename}: {error}") from error
         nodes.append(node)
+    for node in nodes:
+        for variant in node["variants"].values():
+            if discovery := variant.get("discoveryDependencies"):
+                variant["dependencies"] = list(dict.fromkeys([*variant["dependencies"],
+                                                              *(entry["node"] for entry in discovery)]))
     if data.get("nameMappings"):
         from .hostnames import name_mappings
         name_mappings(data)

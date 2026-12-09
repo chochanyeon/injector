@@ -6,6 +6,9 @@
     "schemaVersion": {
       "const": "1.0"
     },
+    "containerEngine": {
+      "const": "podman"
+    },
     "projectRoot": {
       "type": "string",
       "pattern": "\\S"
@@ -202,6 +205,10 @@
               "minLength": 1
             },
             "runConfigPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "workingDirectory": {
               "type": "string",
               "minLength": 1
             },
@@ -493,6 +500,20 @@
           },
           "uniqueItems": true
         },
+        "discoveryDependencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "node": { "$ref": "#/$defs/id" },
+              "endpoint": { "$ref": "#/$defs/id" },
+              "mechanism": { "type": "string", "pattern": "\\S" }
+            },
+            "required": ["node", "mechanism"],
+            "additionalProperties": false
+          },
+          "uniqueItems": true
+        },
         "readiness": {
           "$ref": "#/$defs/readiness"
         },
@@ -582,7 +603,6 @@
           "items": {
             "$ref": "#/$defs/id"
           },
-          "minItems": 1,
           "uniqueItems": true
         },
         "selections": {

@@ -20,7 +20,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | IntelliJ XML destination picker | Implemented | The dashboard opens a desktop dialog to select an existing or new XML path. | T-490 |
 | Legacy real or mocked API | Partial | The mock or real profile chooses WireMock or Catalog. | Demo `config/project.json` |
 | DB, Kafka, and Redis startup | Partial | Fixed Compose services with healthchecks. The demo app does not use those services directly. | Demo `docker/compose.yaml` |
-| Main app | Partial | CLI Java and Docker paths. Developers start IntelliJ Debug. | `injector.py:main` |
+| Main app | Partial | CLI Java and Podman paths. Developers start IntelliJ Debug. | `injector.py:main` |
 | `plan` | Complete for planning | `--project` prints DFS order and dependency metadata. The legacy summary remains available. | T-040 |
 | `down` | Partial | Removes containers and networks for the fixed Compose project. Session ownership and recovery are tracked separately. | `injector.py:compose` |
 | Vault mock | Complete for demo | WireMock KV v2 read paths with per-service values and a fixed local token. Company Vault and SDK integrations remain unverified. | T-130, T-131 |
@@ -44,9 +44,9 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Verifier | Integrated | The original Gradle upgrade verifier runs from `verifier/`. | T-250 |
 | Java dependency upgrades | Design complete | Planned comparison of resolved dependencies, consumer compatibility, runtime behavior, and upstream release evidence. | [T-510](work-items/T-510.md) |
 | Read-only Gradle upgrade review | Dogfooded | The skill traces catalog and plugin declarations, scoped lock entries, publisher guidance and existing reports to source. | [T-530](work-items/T-530.md) |
-| Container engine | Podman is the default | CLI, web, IntelliJ preparation and Verifier use the shared selector. Docker is an explicit choice and existing sessions retain their engine. | [T-550](work-items/T-550.md) |
-| Registry-based project setup | Verified on Windows | A central registry can select the source folder, default profile, and IntelliJ XML path. The dashboard and CLI allow worktree overrides. | [T-560](work-items/T-560.md) |
-| Cross-registry dependencies | Verified on Windows | Import an application profile into one DFS plan and start it in its own checkout under the root session. | [T-570](work-items/T-570.md) |
+| Container engine | Podman only | CLI, web, IntelliJ preparation, and Verifier use Podman and `podman-compose`. A registry can declare the engine. | [T-580](work-items/T-580.md) |
+| Registry-based project setup | Verified on Windows | A central registry can select the source folder, default profile, IntelliJ XML path, and app working directory. The dashboard and CLI allow worktree overrides. | [T-560](work-items/T-560.md), [T-580](work-items/T-580.md) |
+| Cross-registry dependencies | Verified on Windows | Import application or other nodes into one DFS plan and start them in their own checkout under the root session. Declared SDK discovery contributes to planning and the graph. | [T-570](work-items/T-570.md), [T-580](work-items/T-580.md) |
 | HTTP observation | Implemented for one local edge | CLI recording, paired worktree execution, and Verifier comparison with side-by-side results on the dependency graph. | T-260, T-310 |
 | Correlated request trace | Implemented for local Loki | Compares HTTP and Kafka events across worktrees and identifies missing required events. | T-330 |
 | Local fix verification | Implemented for version 2 scenarios | Checks initial and final state, verifies a named failure and its fix, and saves node startup evidence. | T-350 |
@@ -56,8 +56,8 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |
-| Docker readiness monitor | Implemented | Watches Compose dependencies by registry readiness and running containers by Docker health. | T-450 |
-| Docker rediscovery | Verified on restart | Automatically lists running containers if the active plan has no live Compose matches, and restores browser selections. | T-500 |
+| Container readiness monitor | Implemented | Watches Compose dependencies by registry readiness and running containers by Podman health. | T-450, T-580 |
+| Container rediscovery | Verified on restart | Automatically lists running containers if the active plan has no live Compose matches, and restores browser selections. | T-500, T-580 |
 | Graph running badges | Implemented | Marks running Compose nodes in the graph's selected app or all-apps view. | T-460 |
 | Readiness and shutdown completion | Implemented | Shows live Compose readiness in the graph, retains completed progress, and reports each managed resource after shutdown. | T-470 |
 | Saved verification evidence | Implemented | Reopens project-scoped web runs from disk and shows case verdicts, differences, and recordings. | T-410 |
@@ -67,7 +67,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Custom hostnames | Partially verified | Preview, apply, remove, and resolution checks on Windows and macOS. Elevated system application remains. | T-070, T-160 |
 | macOS and Windows launchers | Partially verified | Finder and VBS launchers with CI on both systems. Direct Finder verification remains. | T-160 |
 | Variant overrides | Complete | Request-specific choices apply to the plan, graph, and injection. | T-080 |
-| Sessions and recovery | Complete for documented ownership | Checks ports, foreign Compose services, and Docker engine identity. Stops owned resources in reverse order and records cleanup progress. | T-050, T-090 |
+| Sessions and recovery | Complete for documented ownership | Checks ports, foreign Compose services, and Podman connection identity. Stops owned resources in reverse order. Recovery archives stale ownership records. | T-050, T-090, T-580 |
 
 `registration-draft.json` is a review artifact. Convert a reviewed profile into a new runtime candidate with `draft-convert`. [T-100](work-items/T-100.md)
 

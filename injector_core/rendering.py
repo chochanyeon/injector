@@ -116,6 +116,13 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
 
     root = Path(project).resolve()
     application = intellij_project_directory(root, execution)
+    working_directory = "$PROJECT_DIR$"
+    if "workingDirectory" in execution:
+        working = _project_path(root, execution["workingDirectory"], "IntelliJ workingDirectory").resolve()
+        if not working.is_dir():
+            raise RegistryError("IntelliJ workingDirectory must be an existing directory inside the checkout")
+        if working != application:
+            working_directory += "/" + Path(os.path.relpath(working, application)).as_posix()
     if run_config_path is None and "runConfigPath" in execution:
         run_config_path = _project_path(application, execution["runConfigPath"], "IntelliJ runConfigPath")
         _artifact_path(application, run_config_path)
@@ -149,7 +156,7 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
     arguments = " ".join('"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
                          for value in settings.jvm_arguments())
     ET.SubElement(run, "option", name="VM_PARAMETERS", value=arguments)
-    ET.SubElement(run, "option", name="WORKING_DIRECTORY", value="$PROJECT_DIR$")
+    ET.SubElement(run, "option", name="WORKING_DIRECTORY", value=working_directory)
     envs = ET.SubElement(run, "envs")
     for key, value in settings.env.items():
         ET.SubElement(envs, "env", name=key, value=value)

@@ -1,6 +1,5 @@
 import http.client
 import json
-import os
 from pathlib import Path
 import tempfile
 import threading
@@ -55,7 +54,6 @@ class WebTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn('main', json.loads(body)['profiles']['dummy']['applications'])
 
-    @patch.dict(os.environ, {'INJECTOR_CONTAINER_ENGINE': 'docker'})
     def test_dashboard_observes_only_the_selected_compose_services(self):
         root = Path(self.temporary.name)
         path = root / 'registry.json'
@@ -68,16 +66,21 @@ class WebTests(unittest.TestCase):
         endpoint = '/api/containers'
         headers = {'X-Injector-Token': json.loads(self.request('/api/info')[1])['token']}
         self.assertEqual(self.request(endpoint, body)[0], 403)
-        listing = '\n'.join(map(json.dumps, [
-            ['one', 'test', 'db', 'False'],
-            ['other', 'foreign', 'db', 'False'],
-            ['task', 'test', 'db', 'True'],
-        ]))
+        def row(identifier, name='db', state='running', health='none', project='test', oneoff='False'):
+            return {'Id': identifier, 'Name': name, 'State': {'Status': state, 'Health': {'Status': health}},
+                    'Config': {'Labels': {'com.docker.compose.project': project, 'com.docker.compose.service': 'db',
+                                          'com.docker.compose.oneoff': oneoff}}}
+
+        listing = json.dumps([row('one'), row('other', project='foreign'), row('task', oneoff='True')])
+
+        def selected(health, state='running'):
+            return ['one other task', listing, json.dumps([row('one', state=state, health=health)])]
+
         def inspect(health, payload):
-            with patch('injector_core.runtime._docker', side_effect=[listing, 'one /db running ' + health]) as docker:
+            with patch('injector_core.runtime._podman', side_effect=selected(health)) as podman:
                 status, response = self.request(endpoint, payload, headers)
                 self.assertEqual(status, 200)
-                args = docker.call_args_list[-1].args[0]
+                args = podman.call_args_list[-1].args[0]
                 self.assertEqual(args[0], 'inspect')
                 self.assertEqual(args[-1:], ['one'])
                 self.assertNotIn('other', args)
@@ -88,9 +91,10 @@ class WebTests(unittest.TestCase):
             self.assertEqual(inspect(health, health_plan), expected)
         with patch('injector_core.runtime._ready', return_value=False):
             self.assertEqual(inspect('healthy', body), 'waiting')
-        with patch('injector_core.runtime._docker', return_value=''):
+        with patch('injector_core.runtime._podman', return_value=''):
             self.assertEqual(json.loads(self.request(endpoint, body, headers)[1])['containers'][0]['status'], 'absent')
-        with patch('injector_core.runtime._docker', side_effect=['plain other', 'plain /manual running none\nother /healthy running healthy']):
+        with patch('injector_core.runtime._podman', side_effect=['plain other', json.dumps([
+                row('plain', name='manual'), row('other', name='healthy', health='healthy')])]):
             status, response = self.request(endpoint, {'scope': 'all'}, headers)
             self.assertEqual(status, 200)
             self.assertEqual([r['status'] for r in json.loads(response)['containers']], ['no-healthcheck', 'ready'])
@@ -99,7 +103,7 @@ class WebTests(unittest.TestCase):
                                                ('running', 'healthy', ['dependency'], ['dependency']),
                                                ('running', 'unhealthy', ['dependency'], []),
                                                ('paused', 'healthy', [], []), ('exited', 'healthy', [], [])]:
-            with patch('injector_core.runtime._docker', side_effect=[listing, f'one /db {state} {health}']):
+            with patch('injector_core.runtime._podman', side_effect=selected(health, state)):
                 status, response = self.request(endpoint, graph, headers)
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(response)['runningNodes'], running)
@@ -225,12 +229,12 @@ class WebTests(unittest.TestCase):
 
         port = dependency['compose']['endpoints']['http']['addresses']['host']['port']
         config = json.dumps({'services': {'dependency': {'ports': [{'published': str(port), 'target': 8080}]}}})
-        with patch('injector_core.runtime._docker', return_value=config) as docker:
+        with patch('injector_core.runtime._podman', return_value=config) as docker:
             status, response = self.request(endpoint, {**body, 'variants': {'dependency': 'compose'}}, headers)
             self.assertEqual(status, 400)
             self.assertIn('dependency: compose readiness requires a healthcheck', json.loads(response)['error'])
             self.assertEqual(docker.call_args.args, (['compose', '-p', 'test', '-f',
-                str(root.resolve() / 'compose.yaml'), 'config', '--format', 'json'],))
+                str(root.resolve() / 'compose.yaml'), 'config'],))
             self.assertIn('env', docker.call_args.kwargs)
 
         data['nodes'][0]['variants']['local']['execution'] = {

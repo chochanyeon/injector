@@ -70,6 +70,7 @@
 | [T-550](work-items/T-550.ko.md) | Podman 기본 엔진 전환 | 완료 | 완료 | Windows Podman 빌드·데모, macOS 미검증 |
 | [T-560](work-items/T-560.ko.md) | Registry 기반 프로젝트 설정 | 완료 | 완료 | CLI·웹·Windows Podman 데모 |
 | [T-570](work-items/T-570.ko.md) | Registry 간 의존성과 Podman Pod | 완료 | 완료 | Windows 교차 registry 실행과 Kubernetes YAML 검증 |
+| [T-580](work-items/T-580.ko.md) | Podman 단일 엔진과 Registry 도그푸딩 개선 | 완료 | 완료 | Windows Podman, Registry 계획, 세션 복구 검증 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 
@@ -95,7 +96,7 @@
 5. 같은 작업 문서에 설계 결정·개발 결과·검증 증거·다음 조치를 기록하고 이 인덱스의 단계별 상태 및 전체 현황을 갱신한다.
 6. 커밋·푸시 후 원격 동기화를 확인한다. 중단한다면 작업 문서의 재개 지점을 먼저 남긴다.
 
-실행 중인 컨테이너·IntelliJ·로컬 스킬 사본 상태는 재개 시 다시 확인한다. 단위 테스트에는 Docker·IntelliJ가 필요하지 않다.
+실행 중인 컨테이너·IntelliJ·로컬 스킬 사본 상태는 재개 시 다시 확인한다. 단위 테스트에는 Podman·IntelliJ가 필요하지 않다.
 
 ## 4. 공통 참고 자료
 

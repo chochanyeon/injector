@@ -8,7 +8,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from injector_core.container_cli import compose_environment, selected_engine
+from injector_core.container_cli import compose_environment
 
 ROOT = Path(__file__).resolve().parent
 DEMO = ROOT / "examples/demo"
@@ -53,7 +53,7 @@ def generate(profile, with_vault=False, vault_service=None):
     destination.parent.mkdir(exist_ok=True)
     ET.ElementTree(component).write(destination, encoding="utf-8", xml_declaration=True)
 
-    # Docker and IntelliJ use the same resolved config; only network addresses differ.
+    # The container and IntelliJ use the same resolved config with different network addresses.
     container_env = {**env, "APP_BIND": "0.0.0.0",
                      "CATALOG_URL": "http://wiremock:8080" if dependency == "wiremock"
                      else "http://catalog:18082",
@@ -71,11 +71,10 @@ def generate(profile, with_vault=False, vault_service=None):
 
 
 def compose(*arguments, profile=None):
-    engine = selected_engine()
-    command = [engine, "compose", "-p", "injector-poc", "-f", str(DEMO / "docker/compose.yaml")]
+    command = ["podman", "compose", "-p", "injector-poc", "-f", str(DEMO / "docker/compose.yaml")]
     if profile:
         command += ["-f", str(DEMO / ".local" / f"compose-{profile}.json")]
-    subprocess.run(command + list(arguments), cwd=DEMO, env=compose_environment(engine), check=True)
+    subprocess.run(command + list(arguments), cwd=DEMO, env=compose_environment(), check=True)
 
 
 def compile_java():
@@ -90,7 +89,7 @@ def compile_java():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("plan", "generate", "up", "down", "run", "validate", "resolve", "render",
-                                            "vault-demo", "check", "prepare", "stop", "serve", "hosts", "draft-check", "draft-convert",
+                                            "vault-demo", "check", "prepare", "stop", "recover", "serve", "hosts", "draft-check", "draft-convert",
                                             "ide-tool", "observe-http", "compare-http", "compare-worktrees", "check-suite", "verify-suite"))
     parser.add_argument("target", nargs="?", help="application ID, draft or suite path, or hosts action")
     parser.add_argument("--variant", action="append", default=[], metavar="NODE=VARIANT")
@@ -106,17 +105,14 @@ def main():
     parser.add_argument("--candidate-project", type=Path, help="candidate checkout directory for a worktree check or comparison")
     parser.add_argument("--prove-fix", metavar="CHECK_ID", help="require the named check to fail only on the baseline")
     parser.add_argument("--expected-config", help="IntelliJ configuration fingerprint for a before-launch prepare")
-    parser.add_argument("--container-engine", choices=("docker", "podman"),
-                        help="engine for Compose; overrides INJECTOR_CONTAINER_ENGINE (default: podman)")
+    parser.add_argument("--container-engine", choices=("podman",), help=argparse.SUPPRESS)
     parser.add_argument("--run-config-path", type=Path, help="IntelliJ XML destination, relative to the IDE project or absolute")
     parser.add_argument("--node", help="node to resolve or render")
     parser.add_argument("--infra", nargs="*", choices=INFRA, default=[])
-    parser.add_argument("--main-docker", action="store_true", help="also start the main app in a container (up only)")
+    parser.add_argument("--main-container", action="store_true", help="also start the main app in a container (up only)")
     parser.add_argument("--with-vault", action="store_true", help="include the local Vault API mock in demo setup")
     parser.add_argument("--vault-service", help="service name for the local Vault secret path; enables the Vault mock")
     args = parser.parse_args()
-    if args.container_engine is not None:
-        os.environ["INJECTOR_CONTAINER_ENGINE"] = args.container_engine
     if args.expected_config is not None and (args.command != "prepare" or not args.expected_config):
         parser.error("--expected-config requires prepare and a configuration fingerprint")
     if args.run_config_path is not None and (args.command not in ("check", "prepare") or args.expected_config is not None):
@@ -132,7 +128,7 @@ def main():
     if args.prove_fix is not None and (not args.prove_fix or args.command not in ("compare-http", "compare-worktrees")):
         parser.error("--prove-fix requires compare-http or compare-worktrees and a check ID")
     if args.registry is not None:
-        if args.command not in ("validate", "resolve", "render", "plan", "check", "prepare", "stop", "serve", "hosts",
+        if args.command not in ("validate", "resolve", "render", "plan", "check", "prepare", "stop", "recover", "serve", "hosts",
                                 "ide-tool", "observe-http", "compare-worktrees", "check-suite", "verify-suite"):
             parser.error("--registry requires a registry command")
         from injector_core.registry import RegistryError, source_project
@@ -163,7 +159,7 @@ def main():
                 if args.command == "verify-suite" and args.output is None:
                     parser.error("verify-suite requires --output")
                 if (args.profile or args.variant or args.mode or args.node or args.open or args.infra
-                        or args.main_docker or args.with_vault or args.vault_service):
+                        or args.main_container or args.with_vault or args.vault_service):
                     parser.error(f"{args.command} uses the target and profile from the suite file")
                 from verifier.worktree_suite import SuitePreflightError, check_suite, verify_suite
                 if args.command == "check-suite":
@@ -178,7 +174,7 @@ def main():
             else:
                 if not (args.target and args.project and args.candidate_project and args.profile and args.scenario and args.output):
                     parser.error("compare-worktrees requires an app ID, --project, --candidate-project, --profile, --scenario and --output")
-                if args.variant or args.mode or args.node or args.open or args.infra or args.main_docker or args.with_vault or args.vault_service:
+                if args.variant or args.mode or args.node or args.open or args.infra or args.main_container or args.with_vault or args.vault_service:
                     parser.error("compare-worktrees uses the selections from the specified profile")
                 from injector_core.observation import compare_worktrees
                 result = compare_worktrees(args.project, args.candidate_project, args.target, args.profile,
@@ -212,7 +208,7 @@ def main():
         parser.error("--variant requires check, prepare, plan or ide-tool with an application ID")
     if args.command == "ide-tool":
         if not (args.target and args.project) or args.mode or args.node or args.open or args.infra \
-                or args.main_docker or args.with_vault or args.vault_service:
+                or args.main_container or args.with_vault or args.vault_service:
             parser.error("ide-tool requires an application ID and --project or --registry")
         from injector_core.runtime import ide_tool, parse_variants
         from injector_core.registry import RegistryError
@@ -226,7 +222,7 @@ def main():
     if args.command == "hosts":
         if args.target not in ("preview", "apply", "remove"):
             parser.error("hosts requires preview, apply, or remove")
-        if args.mode or args.profile or args.infra or args.main_docker or args.with_vault or args.vault_service or args.node or args.open:
+        if args.mode or args.profile or args.infra or args.main_container or args.with_vault or args.vault_service or args.node or args.open:
             parser.error("hosts accepts --project and --registry")
         from injector_core.hostnames import manage_hosts, name_mappings
         from injector_core.registry import RegistryError, load_registry
@@ -243,9 +239,9 @@ def main():
         parser.error("target requires check, prepare or plan with --project")
     if args.mode and args.command != "prepare":
         parser.error("--mode is supported only with prepare")
-    if args.command in ("check", "prepare", "stop", "serve"):
-        if args.infra or args.main_docker or args.with_vault or args.vault_service or args.node:
-            parser.error("check, prepare, stop and serve do not accept legacy demo options")
+    if args.command in ("check", "prepare", "stop", "recover", "serve"):
+        if args.infra or args.main_container or args.with_vault or args.vault_service or args.node:
+            parser.error("check, prepare, stop, recover and serve do not accept legacy demo options")
         from injector_core.registry import RegistryError
         try:
             if args.command == "check":
@@ -263,6 +259,9 @@ def main():
             elif args.command == "stop":
                 from injector_core.runtime import stop
                 print(json.dumps(stop(args.project or Path.cwd(), registry=args.registry), indent=2))
+            elif args.command == "recover":
+                from injector_core.runtime import recover
+                print(json.dumps(recover(args.project or Path.cwd(), registry=args.registry), indent=2))
             else:
                 if not args.target:
                     parser.error("prepare requires an application ID")
@@ -278,7 +277,7 @@ def main():
             parser.exit(130, "Injector operation interrupted\n")
         return
     if args.command in ("validate", "resolve", "render") or (args.command == "plan" and args.project is not None):
-        if args.project is None or args.infra or args.main_docker or args.with_vault or args.vault_service is not None:
+        if args.project is None or args.infra or args.main_container or args.with_vault or args.vault_service is not None:
             parser.error("registry commands require --project or --registry and do not accept demo execution options")
         if args.command in ("resolve", "render") and not args.node:
             parser.error("resolve and render require --node")
@@ -327,8 +326,8 @@ def main():
         config, dependency, env, options = resolve(args.profile, with_vault, args.vault_service)
     except ValueError as error:
         parser.error(str(error))
-    if args.main_docker and args.command != "up":
-        parser.error("--main-docker is supported only with up")
+    if args.main_container and args.command != "up":
+        parser.error("--main-container is supported only with up")
     if args.infra and args.command not in ("plan", "up"):
         parser.error("--infra is supported only with plan and up")
     if args.command == "plan":
@@ -343,11 +342,11 @@ def main():
         services = [dependency, *args.infra]
         if with_vault:
             services.append(config["vaultMock"]["service"])
-        if args.main_docker:
+        if args.main_container:
             services.append("main")
         compose("up", "-d", "--build", "--wait", "--wait-timeout", "180", *services,
                 profile=args.profile)
-        if args.main_docker:
+        if args.main_container:
             print("Main app ready: http://localhost:18080/demo")
         else:
             print(f"Dependencies ready. Start Injector-{args.profile} with Debug in IntelliJ.")

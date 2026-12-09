@@ -29,7 +29,7 @@ Run CLI examples from the repository root. Open the demo as a separate project i
 
 - JDK 17 or newer with `java` and `javac` on PATH
 - Python 3.10 or newer
-- Podman on PATH and a Docker Compose provider. Start the Podman machine before preparing an environment.
+- Podman on PATH. Start the Podman machine before preparing an environment.
 - IntelliJ IDEA. Open `examples/demo/pom.xml` as a Maven project.
 
 On macOS, install the dependencies in a virtual environment at the repository root.
@@ -48,7 +48,7 @@ python -m venv .venv
 
 ### Use Podman
 
-Start your existing Podman machine on macOS or Windows and check that `podman compose version` works. Select Docker Compose as the provider. Injector uses `config --format json` to check services before starting them. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html) · [Podman Desktop Compose setup](https://podman-desktop.io/docs/compose/setting-up-compose)
+Start your Podman machine on macOS or Windows with `podman machine start`. The Python requirements install `podman-compose`, which Injector and Verifier use as the Compose provider. Run them with the virtual environment's Python so they can find the provider. [Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html)
 
 On macOS, start the dashboard with:
 
@@ -62,7 +62,9 @@ On Windows PowerShell, start it with:
 .\.venv\Scripts\python.exe injector.py serve --open
 ```
 
-Podman is the default for the dashboard, CLI, and Verifier. Use `--container-engine docker` to select Docker for a CLI command or dashboard launch, or set `INJECTOR_CONTAINER_ENGINE=docker` before launching Injector or Verifier. Stop existing Docker sessions with the Docker option and the original context before preparing the same project on Podman. Restart a running dashboard to apply the new default. [Verification scope](docs/work-items/T-550.md)
+Podman is the container engine for the dashboard, CLI, and Verifier. Add `"containerEngine": "podman"` at the registry root to declare it explicitly. Existing registries without the field also use Podman.
+
+If an old container session blocks preparation, stop its workloads in the original engine or connection first. Run `python injector.py recover --registry registries/my-monorepo` with the same registry and checkout. Recovery archives the session record and leaves running workloads untouched. [Recovery and verification](docs/work-items/T-580.md)
 
 ## Prepare an environment in the browser
 
@@ -212,12 +214,12 @@ Run the matching `up` first. `run` compiles the Java source and runs the main ap
 To run the main app in a container, stop any instance running in IntelliJ or on the CLI first.
 
 ```powershell
-python injector.py up --profile mock --main-docker
+python injector.py up --profile mock --main-container
 ```
 
 ## Run the full test environment
 
-Start the Podman machine and check that its Docker Compose provider is available. Use Python 3.10+, JDK 17+, Node.js with `node --test`, and Git. On Windows use Git for Windows with Git Bash. On macOS make `bash` available. Run the command from the repository root.
+Start the Podman machine and install the Python requirements above. Use Python 3.10+, JDK 17+, Node.js with `node --test`, and Git. On Windows use Git for Windows with Git Bash. On macOS make `bash` available. Run the command from the repository root with the virtual environment's Python.
 
 ```text
 python verifier/verify_environment.py
@@ -322,7 +324,7 @@ The tool waits for preparation and returns a failure exit code if the app should
 
 Injector also supports a source-root `registry.json`. Use registry schema 1.1 for Spring YAML settings. For multiple node files, list paths such as `["registry/nodes/platform-service.json", "registry/nodes/catalog.json"]` in `nodeFiles`. Each file contains one node with `id`, `kind`, and `variants`. A variant contains the environment, JVM settings, Spring settings, and injection rules. Put app-specific profile settings in `profileOverrides.<profile>`. The root contains shared defaults and the profile targets and variant selections. Inline `nodes` and root-level `profiles.<profile>.overrides` remain supported.
 
-Resolve `nodeFiles` relative to the selected registry file's directory, and resolve `projectPath`, `workingDirectory`, and Compose paths relative to the source directory. [Demo registry](examples/demo/registry.json) · [Platform service settings](examples/demo/registry/nodes/platform-service.json)
+Resolve `nodeFiles` relative to the selected registry file's directory, and resolve `projectPath`, `execution.workingDirectory`, and Compose paths relative to the source checkout. IntelliJ execution defaults to its project directory. Set `execution.workingDirectory` on an IntelliJ variant to use another directory in the checkout. [Demo registry](examples/demo/registry.json) · [Platform service settings](examples/demo/registry/nodes/platform-service.json)
 
 ### Start an application registered in another checkout
 
@@ -341,6 +343,10 @@ Add an `imports` alias to the consuming registry. The path is relative to the re
 ```
 
 Use `catalog-real` in the consuming variant's `dependencies` and as `source.node` for an injection. The imported target supplies the endpoint. A mock variant can depend on a local WireMock node instead. Use a process or Compose variant for an automatically started application. `plan` shows the imported source paths and uses names such as `catalog-real.redis` for imported dependencies. `stop` operates on resources started by the original session. [Ownership and Podman research](docs/work-items/T-570.md)
+
+An import target can also be an infrastructure node, including a mock or an external service. A registry shared solely as a dependency can use `"targets": []` in its profiles.
+
+Use `discoveryDependencies` on a variant when an SDK locates a dependency internally. For example, `"discoveryDependencies": [{"node": "catalog-real", "mechanism": "Company SDK service discovery", "endpoint": "http"}]` adds a startup dependency and labels it in the plan and graph. The endpoint is optional. Declare the edge from configuration, source evidence, or runtime observations.
 
 ```powershell
 python injector.py validate --project examples/registry

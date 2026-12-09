@@ -16,7 +16,7 @@ import yaml
 
 from injector_core.observation import compare_worktrees, observe_http
 from injector_core.registry import runtime_directory
-from injector_core.runtime import _docker, prepare, select_plan, stop
+from injector_core.runtime import _podman, prepare, select_plan, stop
 from test_runtime import free_port
 from verifier.compare_observations import compare_files
 
@@ -113,10 +113,10 @@ class ShopIntegrationTests(unittest.TestCase):
                 stop(candidate)
                 stop(baseline)
                 label = f"label=com.docker.compose.project={name}"
-                networks = _docker(["network", "ls", "-q", "--filter", label]).split()
+                networks = _podman(["network", "ls", "-q", "--filter", label]).split()
                 if networks:
-                    _docker(["network", "rm", *networks])
-                self.assertFalse(_docker(["ps", "-aq", "--filter", label]))
+                    _podman(["network", "rm", *networks])
+                self.assertFalse(_podman(["ps", "-aq", "--filter", label]))
 
     def test_checkout_trace_detects_changed_topic_and_missing_consumer(self):
         name = "injector-shop-trace-" + uuid4().hex[:10]
@@ -168,10 +168,10 @@ class ShopIntegrationTests(unittest.TestCase):
                 stop(candidate)
                 stop(baseline)
                 label = f"label=com.docker.compose.project={name}"
-                networks = _docker(["network", "ls", "-q", "--filter", label]).split()
+                networks = _podman(["network", "ls", "-q", "--filter", label]).split()
                 if networks:
-                    _docker(["network", "rm", *networks])
-                self.assertFalse(_docker(["ps", "-aq", "--filter", label]))
+                    _podman(["network", "rm", *networks])
+                self.assertFalse(_podman(["ps", "-aq", "--filter", label]))
 
     def test_checkout_profiles_and_http_observation(self):
         self.assertTrue((DEMO / "services" / "storefront" / "build" / "install" / "storefront" / "lib").is_dir(),
@@ -243,11 +243,11 @@ class ShopIntegrationTests(unittest.TestCase):
                                     raise
                                 time.sleep(0.25)
                         self.assertEqual((delivery["status"], delivery["order"]), ("delivered", order))
-                        redis = _docker(["ps", "-q", "--filter", f"label=com.docker.compose.project={name}",
+                        redis = _podman(["ps", "-q", "--filter", f"label=com.docker.compose.project={name}",
                                          "--filter", "label=com.docker.compose.service=redis"])
-                        self.assertEqual(_docker(["exec", redis, "redis-cli", "GET", counter_key]), "2")
+                        self.assertEqual(_podman(["exec", redis, "redis-cli", "GET", counter_key]), "2")
                         for key, ttl in (("shop:catalog:sample", 75), ("shop:delivery:demo-order", 300)):
-                            remaining = int(_docker(["exec", redis, "redis-cli", "TTL", key]))
+                            remaining = int(_podman(["exec", redis, "redis-cli", "TTL", key]))
                             self.assertGreater(remaining, ttl - 40)
                             self.assertLessEqual(remaining, ttl)
 
@@ -275,7 +275,7 @@ class ShopIntegrationTests(unittest.TestCase):
             finally:
                 stop(project)
                 label = f"label=com.docker.compose.project={name}"
-                networks = _docker(["network", "ls", "-q", "--filter", label]).split()
+                networks = _podman(["network", "ls", "-q", "--filter", label]).split()
                 if networks:
-                    _docker(["network", "rm", *networks])
-                self.assertFalse(_docker(["ps", "-aq", "--filter", label]))
+                    _podman(["network", "rm", *networks])
+                self.assertFalse(_podman(["ps", "-aq", "--filter", label]))

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 
-from injector_core.container_cli import compose_environment, selected_engine
+from injector_core.container_cli import compose_environment
 
 VERIFIER = ROOT / "verifier"
 SPRING_JAR = ROOT / "examples/spring-config/target/spring-config-probe-0.1.0.jar"
@@ -89,11 +89,7 @@ class Verification:
         if sys.version_info < (3, 10):
             raise RuntimeError("Use Python 3.10 or newer.")
         self.node = _tool("node")
-        try:
-            self.engine = selected_engine()
-        except ValueError as error:
-            raise RuntimeError(str(error)) from error
-        self.container_cli = _tool(self.engine)
+        self.container_cli = _tool("podman")
         git = _tool("git")
         if os.name == "nt":
             git_root = Path(_capture([git, "--exec-path"])).parents[2]
@@ -120,13 +116,12 @@ class Verification:
         if not match or int(match[1]) < 17:
             raise RuntimeError("Use JDK 17 or newer.")
         self.env.update(JAVA_HOME=str(java_bin.parent), PATH=str(java_bin) + os.pathsep + self.env.get("PATH", ""))
-        compose_env = compose_environment(self.engine, self.env)
+        compose_env = compose_environment(self.env)
         for details in (version, _capture([self.node, "--version"]),
                         _capture([self.container_cli, "compose", "version"], compose_env)):
             print(details, file=log)
-        os_format = "{{.Host.OS}}" if self.engine == "podman" else "{{.OSType}}"
-        if _capture([self.container_cli, "info", "--format", os_format], self.env) != "linux":
-            raise RuntimeError(f"Start {self.engine.title()} with a Linux container engine.")
+        if _capture([self.container_cli, "info", "--format", "{{.Host.OS}}"], self.env) != "linux":
+            raise RuntimeError("Start Podman with a Linux machine.")
 
     def maven(self, log):
         self.mvn = shutil.which("mvn")
@@ -153,7 +148,7 @@ class Verification:
     def python_tests(self, python):
         project = f"injector-test-{uuid4().hex[:12]}"
         compose = [self.container_cli, "compose", "-p", project, "-f", "examples/demo/docker/prepare-compose.yaml"]
-        compose_env = compose_environment(self.engine, self.env)
+        compose_env = compose_environment(self.env)
 
         def start_vault(log):
             subprocess.run([*compose, "run", "-d", "--rm", "--no-deps", "--name", project,

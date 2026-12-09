@@ -148,7 +148,9 @@ class DependencyGraph {
         this.nodes.set(step.node, {element: node, rank, variant: step.variant});
         column.append(node);
         const item = document.createElement('li');
-        item.textContent = `${step.node} → ${step.dependencies.join(', ') || '없음'}`;
+        const discovery = (step.discoveryDependencies ?? []).map(({node, mechanism}) => `${node} (${mechanism})`);
+        const detail = discovery.length ? ` · Discovery ${discovery.join(', ')}` : '';
+        item.textContent = `${step.node} → ${step.dependencies.join(', ') || '없음'}${detail}`;
         this.direct.append(item);
       }
       this.columns.append(column);
