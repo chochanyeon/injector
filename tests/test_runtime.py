@@ -118,7 +118,7 @@ class RuntimeTests(unittest.TestCase):
 
         env = {'DOCKER_HOST': 'npipe://docker', 'DOCKER_CONTEXT': 'docker', 'PODMAN_COMPOSE_PROVIDER': 'docker-compose',
                'CONTAINER_CONNECTION': 'default', 'CONTAINER_HOST': 'ssh://unused'}
-        with patch.dict(os.environ, env, clear=True), patch('injector_core.runtime.subprocess.run', side_effect=cli):
+        with patch.object(os, 'environ', env), patch('injector_core.runtime.subprocess.run', side_effect=cli):
             try:
                 self.assertEqual(prepare(self.root, 'main', 'dummy')['status'], 'ready')
                 session = json.loads(manifest.read_bytes())
@@ -157,7 +157,8 @@ class RuntimeTests(unittest.TestCase):
         write_registry(self.root, self.data)
         healthcheck = {'test': ['CMD', 'redis-cli', 'ping']}
         services = {
-            'main': {'healthcheck': healthcheck, 'depends_on': {'database': {'required': True}}},
+            'main': {'healthcheck': healthcheck, 'depends_on': {'database': {'required': True}},
+                     'environment': {'IMAGE': None, 'PROBE_VALUE': 10, 'KEEP_SETTING': 'keep'}},
             'dependency': {'healthcheck': healthcheck},
         }
         for node in self.data['nodes']:
@@ -193,6 +194,11 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(config_calls[-1].kwargs['cwd'], self.root.resolve())
                 self.assertEqual(config_calls[-1].kwargs['cwd'], up_calls[-1].kwargs['cwd'])
                 self.assertEqual(up_calls[-1].kwargs['env']['IMAGE'], 'redis:7')
+                reset = runtime_directory(self.root) / 'compose-main-reset.yaml'
+                self.assertIn(str(reset), up_calls[-1].args[0])
+                self.assertEqual(reset.read_text(encoding='utf-8'),
+                                 'services:\n  "main":\n    environment:\n'
+                                 '      "IMAGE": !reset null\n      "PROBE_VALUE": !reset null\n')
                 override = json.loads((runtime_directory(self.root) / 'compose-main.json').read_bytes())
                 self.assertEqual(override['services']['main']['environment'],
                                  {'IMAGE': '${IMAGE?}', 'PROBE_VALUE': '${PROBE_VALUE?}'})
@@ -277,13 +283,29 @@ class RuntimeTests(unittest.TestCase):
         port = node['endpoints']['http']['addresses']['host']['port']
         config = json.dumps({'services': {'dependency': {'healthcheck': {'test': ['CMD', 'true']},
                                                         'ports': [{'published': str(port), 'target': 8080}]}}})
-        with patch.dict(os.environ, {'COMPOSE_ENV_FILES': '', 'COMPOSE_DISABLE_ENV_FILE': ''}), \
+        env = {**os.environ, 'COMPOSE_ENV_FILES': '', 'COMPOSE_DISABLE_ENV_FILE': ''}
+        with patch.object(os, 'environ', env), \
                 patch('injector_core.runtime._podman', return_value=config) as docker:
             check_requirements(self.root, 'main', 'dummy')
             self.assertIn(str(source_env.resolve()), docker.call_args.args[0])
-            (directory / '.env').touch()
+            compose_env = directory / '.env'
+            compose_env.touch()
             check_requirements(self.root, 'main', 'dummy')
-            self.assertNotIn('--env-file', docker.call_args.args[0])
+            self.assertIn(str(compose_env.resolve()), docker.call_args.args[0])
+            self.assertNotIn(str(source_env.resolve()), docker.call_args.args[0])
+            env['COMPOSE_DISABLE_ENV_FILE'] = '1'
+            check_requirements(self.root, 'main', 'dummy')
+            self.assertIn('--env-file=', docker.call_args.args[0])
+            env['COMPOSE_ENV_FILES'] = 'selected.env'
+            with self.assertRaisesRegex(RegistryError, 'selected by COMPOSE_ENV_FILES does not exist'):
+                check_requirements(self.root, 'main', 'dummy')
+            explicit_env = self.root / 'selected.env'
+            explicit_env.touch()
+            check_requirements(self.root, 'main', 'dummy')
+            self.assertIn(str(explicit_env.resolve()), docker.call_args.args[0])
+            env['COMPOSE_ENV_FILES'] = 'selected.env,extra.env'
+            with self.assertRaisesRegex(RegistryError, 'supports one interpolation file'):
+                check_requirements(self.root, 'main', 'dummy')
 
     def test_compose_rejects_unpublished_registry_host_port_before_start(self):
         node = self.data['nodes'][1]['variants']['local']
@@ -308,10 +330,20 @@ class RuntimeTests(unittest.TestCase):
         with patch('injector_core.runtime._podman', return_value=json.dumps({'services': {'dependency': service}})):
             self.assertEqual(check_requirements(self.root, 'main', 'dummy')['order'], ['dependency', 'main'])
 
-        yaml_config = (f'services:\n  dependency:\n    ports: ["127.0.0.1:{port}:8080/tcp"]\n'
-                       '    healthcheck: {test: [CMD, "true"]}\n')
-        with patch('injector_core.runtime._podman', return_value=yaml_config):
-            self.assertEqual(check_requirements(self.root, 'main', 'dummy')['order'], ['dependency', 'main'])
+        for binding, valid in ((f'{port}:8080/tcp', True),
+                               (f'{port - 1}-{port}:8079-8080', True),
+                               (f'{port + 1}-{port + 2}:8080-8081', False),
+                               (f'{port - 1}-{port}:8080', False),
+                               (f'{port - 1}-{port}:8079-8080/udp', False)):
+            with self.subTest(binding=binding):
+                config = (f'services:\n  dependency:\n    ports: ["127.0.0.1:{binding}"]\n'
+                          '    healthcheck: {test: [CMD, "true"]}\n')
+                with patch('injector_core.runtime._podman', return_value=config):
+                    if valid:
+                        self.assertEqual(check_requirements(self.root, 'main', 'dummy')['order'], ['dependency', 'main'])
+                    else:
+                        with self.assertRaisesRegex(RegistryError, f'does not publish registry host port {port}/tcp'):
+                            check_requirements(self.root, 'main', 'dummy')
 
     def test_podman_error_reports_stage_without_including_stderr(self):
         result = subprocess.CompletedProcess([], 1, '', 'required variable PRIVATE_VALUE is missing; secret value here')
@@ -320,6 +352,10 @@ class RuntimeTests(unittest.TestCase):
                 _podman(['compose', 'config'])
         self.assertNotIn('PRIVATE_VALUE', str(raised.exception))
         self.assertNotIn('secret value', str(raised.exception))
+        result = subprocess.CompletedProcess([], 125, '', 'Error: unknown mount option "uid=10001": invalid mount option')
+        with patch('injector_core.runtime.subprocess.run', return_value=result):
+            with self.assertRaisesRegex(RegistryError, 'Podman compose up: mount option rejected'):
+                _podman(['compose', 'up'])
 
     def test_cli_check_reports_intellij_target_and_rejects_broken_variant_without_writes(self):
         main = self.data['nodes'][0]['variants']['local']

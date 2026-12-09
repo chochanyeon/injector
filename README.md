@@ -93,7 +93,9 @@ Register each required Compose `depends_on` service in the calling node's depend
 
 Selecting the source folder's own `registry.json` explicitly uses the same execution session as leaving the Registry field empty. When a managed process exits before readiness, the error identifies the node and the path to its local diagnostic file when available. The file retains the last 64 KiB of process output and can contain application data. The browser and CLI show its path.
 
-When a Compose file is nested, Injector uses the source-root `.env` as a fallback if the Compose directory has no `.env` and the environment does not override or disable the default. [Docker Compose interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)
+When a Compose file is nested, Injector uses the source-root `.env` as a fallback if the Compose directory has no `.env`. Set `COMPOSE_ENV_FILES` to one file to override this choice, or set `COMPOSE_DISABLE_ENV_FILE=1` to disable automatic `.env` loading.
+
+On Windows, use a `Containerfile` at the build context root with the bundled `podman-compose`. For a custom build file, build with `podman build -f` and point the Compose service at the resulting image. [Podman build options](https://docs.podman.io/en/stable/markdown/podman-build.1.html)
 
 You can also select `support-console`. It uses the same Java main class. Debug `Injector-<profile>-support-console` and check `http://127.0.0.1:19084/demo`. Both demo apps call Catalog. Redis, PostgreSQL, and the Vault mock exercise environment preparation and the dependency graph.
 

@@ -17,9 +17,7 @@ services:
       timeout: 2s
       retries: 30
   catalog-real:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
+    build: ..
     command: ["poc.Catalog"]
     ports: ["127.0.0.1:19082:18082"]
     healthcheck:

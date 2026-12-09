@@ -35,7 +35,7 @@ class VaultClientTest(unittest.TestCase):
 
     def test_missing_environment_is_reported_without_traceback(self):
         output = io.StringIO()
-        with patch.dict("os.environ", {}, clear=True), contextlib.redirect_stderr(output):
+        with patch("os.environ", {}), contextlib.redirect_stderr(output):
             self.assertEqual(CLIENT.main(), 1)
         self.assertNotIn("Traceback", output.getvalue())
 
@@ -44,7 +44,7 @@ class VaultClientTest(unittest.TestCase):
         for error in (HTTPError("http://localhost", 403, "hidden-token", {}, None), URLError("hidden-token")):
             with self.subTest(error=type(error).__name__):
                 output = io.StringIO()
-                with patch.dict("os.environ", environment), patch.object(CLIENT, "load_config", side_effect=error), \
+                with patch("os.environ", environment), patch.object(CLIENT, "load_config", side_effect=error), \
                         contextlib.redirect_stderr(output):
                     self.assertEqual(CLIENT.main(), 1)
                 self.assertNotIn("hidden-token", output.getvalue())

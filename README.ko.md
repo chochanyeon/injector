@@ -95,7 +95,9 @@ Compose의 필수 `depends_on` 서비스는 이를 사용하는 노드의 Regist
 
 소스 폴더의 기본 `registry.json`을 직접 선택하거나 Registry 입력란을 비워도 같은 실행 세션을 사용한다. 관리 프로세스가 준비 전에 종료되면 오류에 해당 노드와 로컬 진단 파일의 경로가 표시된다. 진단 파일은 프로세스 출력의 마지막 64 KiB를 보관하며 애플리케이션 데이터를 포함할 수 있다. 브라우저와 CLI는 진단 파일의 경로를 표시한다.
 
-Compose 파일이 하위 폴더에 있으면, 그 폴더에 `.env`가 없고 환경에서 기본 파일을 재지정하거나 비활성화하지 않았을 때 소스 루트의 `.env`를 사용한다. [Docker Compose 변수 치환](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)
+Compose 파일이 하위 폴더에 있고 그 폴더에 `.env`가 없으면, 소스 루트의 `.env`를 사용한다. `COMPOSE_ENV_FILES`에 파일 하나를 지정해 이 선택을 바꾸거나 `COMPOSE_DISABLE_ENV_FILE=1`로 기본 `.env` 로딩을 끌 수 있다.
+
+Windows에서 기본 제공하는 `podman-compose`를 쓸 때는 빌드 컨텍스트의 루트에 `Containerfile`을 둔다. 별도 빌드 파일을 쓰려면 `podman build -f`로 빌드하고 Compose 서비스에 생성된 이미지를 지정한다. [Podman 빌드 옵션](https://docs.podman.io/en/stable/markdown/podman-build.1.html)
 
 `support-console`도 선택할 수 있다. 같은 Java 메인 클래스를 쓰며 `Injector-<프로필>-support-console`을 Debug로 실행하면 `http://127.0.0.1:19084/demo`에서 응답한다. 두 데모 앱은 Catalog를 실제 호출한다. Redis, PostgreSQL, Vault 대역은 환경 준비와 의존성 그래프를 확인하기 위해 함께 등록했다.
 

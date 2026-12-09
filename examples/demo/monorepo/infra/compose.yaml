@@ -60,9 +60,9 @@ services:
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_HEAP_OPTS: "-Xms128m -Xmx512m"
     tmpfs:
-      - "/var/lib/kafka/data:uid=1000,gid=1000,mode=0750"
-      - "/mnt/shared/config:uid=1000,gid=1000,mode=0750"
-      - "/etc/kafka/secrets:uid=1000,gid=1000,mode=0750"
+      - "/var/lib/kafka/data:U,mode=0750"
+      - "/mnt/shared/config:U,mode=0750"
+      - "/etc/kafka/secrets:U,mode=0750"
     healthcheck:
       test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
       interval: 4s
@@ -101,4 +101,4 @@ services:
     command: ["-config.file=/etc/loki/config.yaml"]
     ports: ["127.0.0.1:19764:3100"]
     volumes: ["./loki.yaml:/etc/loki/config.yaml:ro"]
-    tmpfs: ["/loki:uid=10001,gid=10001,mode=0750"]
+    tmpfs: ["/loki:U,mode=0750"]

@@ -179,7 +179,7 @@ class SpringRenderingTest(unittest.TestCase):
         output = io.StringIO()
         with patch("sys.argv", ["injector.py", "render", "--project", str(self.root),
                                 "--profile", "local", "--node", "spring-probe"]), \
-                patch.dict("os.environ", {"PROBE_SECRET": "no-secret-on-console"}), \
+                patch("os.environ", {"PROBE_SECRET": "no-secret-on-console"}), \
                 patch("subprocess.run") as launch, contextlib.redirect_stdout(output):
             injector.main()
         launch.assert_not_called()

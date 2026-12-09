@@ -71,6 +71,7 @@
 | [T-560](work-items/T-560.ko.md) | Registry 기반 프로젝트 설정 | 완료 | 완료 | CLI·웹·Windows Podman 데모 |
 | [T-570](work-items/T-570.ko.md) | Registry 간 의존성과 Podman Pod | 완료 | 완료 | Windows 교차 registry 실행과 Kubernetes YAML 검증 |
 | [T-580](work-items/T-580.ko.md) | Podman 단일 엔진과 Registry 도그푸딩 개선 | 완료 | 완료 | Windows Podman, Registry 계획, 세션 복구 검증 |
+| [T-590](work-items/T-590.ko.md) | Podman에서 Injector와 Verifier 자체 점검 | 완료 | 완료 | Windows Podman 통합·회귀 검증 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

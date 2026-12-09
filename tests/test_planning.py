@@ -89,7 +89,7 @@ class PlanningTest(unittest.TestCase):
             original = path.read_bytes()
             output = io.StringIO()
             with patch("sys.argv", ["injector.py", "plan", "--project", directory, "--profile", "local-real"]), \
-                    patch.dict("os.environ", {}, clear=True), patch("subprocess.run") as execute, \
+                    patch("os.environ", {}), patch("subprocess.run") as execute, \
                     patch.object(injector, "generate") as generate, contextlib.redirect_stdout(output):
                 injector.main()
             execute.assert_not_called()

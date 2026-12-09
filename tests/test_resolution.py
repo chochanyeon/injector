@@ -126,7 +126,7 @@ class ResolutionTest(unittest.TestCase):
             output = io.StringIO()
             with patch("sys.argv", ["injector.py", "resolve", "--project", directory,
                                     "--profile", "local-real", "--node", "orders"]), \
-                    patch.dict("os.environ", self.environment), patch("subprocess.run") as execute, \
+                    patch("os.environ", self.environment), patch("subprocess.run") as execute, \
                     contextlib.redirect_stdout(output):
                 injector.main()
             execute.assert_not_called()

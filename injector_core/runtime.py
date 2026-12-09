@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -185,6 +186,8 @@ def _podman(arguments, *, env=None, cwd=None, timeout=180):
             reason = "Podman engine unreachable; check the running machine and selected connection"
         elif "port is already allocated" in detail or "address already in use" in detail:
             reason = "published port is already in use"
+        elif "invalid mount option" in detail:
+            reason = "mount option rejected; check the service's volumes and tmpfs settings"
         elif "pull access denied" in detail or "manifest unknown" in detail:
             reason = "image unavailable; check image name or registry credentials"
         elif "failed to solve" in detail:
@@ -632,16 +635,28 @@ def _wait(variant, alive, healthy):
     raise RegistryError("readiness timed out")
 
 
-def _published_ports(service):
+def _publishes_host_port(service, expected, protocol):
     for port in service.get("ports", []):
         if isinstance(port, dict):
-            if "published" in port:
-                yield str(port["published"]), port.get("protocol", "tcp")
-        elif isinstance(port, (str, int)):
-            mapping, _, protocol = str(port).partition("/")
-            pieces = mapping.rsplit(":", 2)
-            if len(pieces) >= 2:
-                yield pieces[-2], protocol or "tcp"
+            if str(port.get("published")) == str(expected) and port.get("protocol", "tcp") == protocol:
+                return True
+            continue
+        mapping, _, transport = str(port).partition("/")
+        pieces = mapping.rsplit(":", 2)
+        if len(pieces) < 2 or (transport or "tcp") != protocol:
+            continue
+        published, target = pieces[-2:]
+        if published == str(expected):
+            return True
+        # Equal-sized short-syntax ranges map each host port to a container port.
+        host_range = re.fullmatch(r"([0-9]{1,5})-([0-9]{1,5})", published)
+        container_range = re.fullmatch(r"([0-9]{1,5})-([0-9]{1,5})", target)
+        if host_range and container_range:
+            first, last = map(int, host_range.groups())
+            target_first, target_last = map(int, container_range.groups())
+            if first <= expected <= last and last - first == target_last - target_first:
+                return True
+    return False
 
 
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
@@ -667,6 +682,7 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
     prepared = []
     compose_keys = set()
     compose_dependencies = {}
+    compose_environment_resets = {}
     artifact = write_config = None
     for node, variant in selected:
         try:
@@ -704,11 +720,23 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     if not compose_file.is_file():
                         raise RegistryError("Compose file does not exist in the project")
                     command = ["compose", "-p", execution["projectName"]]
-                    root_env = project / ".env"
-                    if (root_env.is_file() and not (compose_file.parent / ".env").is_file()
-                            and not environment.get("COMPOSE_ENV_FILES")
-                            and environment.get("COMPOSE_DISABLE_ENV_FILE", "").lower() not in ("1", "true")):
-                        command.extend(["--env-file", str(root_env)])
+                    env_file_setting = environment.get("COMPOSE_ENV_FILES", "")
+                    env_files = [file.strip() for file in env_file_setting.split(",") if file.strip()]
+                    if len(env_files) > 1:
+                        raise RegistryError("podman-compose supports one interpolation file; set COMPOSE_ENV_FILES to one file")
+                    if env_files:
+                        env_file = project / env_files[0]
+                        if not env_file.is_file():
+                            raise RegistryError("the Compose interpolation file selected by COMPOSE_ENV_FILES does not exist")
+                        command.extend(["--env-file", str(env_file)])
+                    elif environment.get("COMPOSE_DISABLE_ENV_FILE", "").lower() in ("1", "true"):
+                        command.append("--env-file=")
+                    else:
+                        env_file = compose_file.parent / ".env"
+                        if not env_file.is_file():
+                            env_file = project / ".env"
+                        if env_file.is_file():
+                            command.extend(["--env-file", str(env_file)])
                     command.extend(["-f", str(compose_file)])
                     config_text = _podman([*command, "config"], env=environment, cwd=working)
                     if compose_fingerprints is not None:
@@ -723,7 +751,11 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     service = services.get(execution["service"])
                     if service is None:
                         raise RegistryError("selected Compose service does not exist")
-                    published = set(_published_ports(service))
+                    base_environment = service.get("environment") or {}
+                    compose_environment_resets[node] = [
+                        key for key in settings.env
+                        if key in base_environment and not isinstance(base_environment[key], str)
+                    ]
                     for name, endpoint in variant["endpoints"].items():
                         address = endpoint["addresses"].get("host")
                         if not address:
@@ -733,7 +765,7 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                         if service.get("network_mode") == "host":
                             if port != endpoint["bind"]["port"]:
                                 raise RegistryError(f"{name}: registry host port {port} differs from bind port in host networking")
-                        elif (str(port), transport) not in published:
+                        elif not _publishes_host_port(service, port, transport):
                             raise RegistryError(f"{name}: Compose service {execution['service']} does not publish "
                                                 f"registry host port {port}/{transport}")
                     dependencies_on = service.get("depends_on") or {}
@@ -754,7 +786,7 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
             raise ExecutionRequirementError(node, str(error)) from error
         compose_dependencies[node] = dependencies
         prepared.append((node, variant, settings, command, working, environment))
-    return prepared, artifact, write_config
+    return prepared, artifact, write_config, compose_environment_resets
 
 
 def check_requirements(project, target, profile, *, variants=None, registry=None, run_config_path=None):
@@ -763,7 +795,7 @@ def check_requirements(project, target, profile, *, variants=None, registry=None
         raise RegistryError("select an application target")
     root = Path(project).resolve()
     data, plan = select_plan(root, target, profile, variants=variants, registry=registry)
-    prepared, artifact, _ = _preflight(data, plan, root, target, registry, run_config_path=run_config_path)
+    prepared, artifact, _, _ = _preflight(data, plan, root, target, registry, run_config_path=run_config_path)
     execution = prepared[-1][1]["execution"]
     result = {"order": plan["order"]}
     if execution["type"] == "intellij":
@@ -794,7 +826,7 @@ def _check_host_ports(prepared, previous):
 def check_recording_requirements(project, target, data, plan, *, registry=None):
     """Check the launch conditions used by a recording without creating a session."""
     root = Path(project).resolve()
-    prepared, _, _ = _preflight(data, plan, root, target, registry, check_hosts=True)
+    prepared, _, _, _ = _preflight(data, plan, root, target, registry, check_hosts=True)
     _compose_conflicts(prepared, None, root)
     _check_host_ports(prepared, None)
 
@@ -863,9 +895,9 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             injection_urls = stack.enter_context(observation.proxy(data, plan))
         _verify_session_engine(previous)
         compose_fingerprints = {} if before_launch is not None else None
-        prepared, artifact, write_config = _preflight(data, plan, root, target, registry, check_hosts=True,
-                                                     compose_fingerprints=compose_fingerprints,
-                                                     injection_urls=injection_urls, run_config_path=run_config_path)
+        prepared, artifact, write_config, compose_environment_resets = _preflight(
+            data, plan, root, target, registry, check_hosts=True, compose_fingerprints=compose_fingerprints,
+            injection_urls=injection_urls, run_config_path=run_config_path)
         daemon = _compose_conflicts(prepared, previous, root)
         ide_key = None
         if before_launch is not None:
@@ -923,10 +955,21 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     override.write_text(json.dumps({"services": {service: {
                         "environment": {key: "${" + key + "?}" for key in settings.env},
                         "labels": {"io.injector.session": session["id"], "io.injector.node": node}}}}), encoding="utf-8")
+                    files = []
+                    if reset_keys := compose_environment_resets[node]:
+                        # Podman Compose rejects overrides when a base value has a different YAML type.
+                        reset = directory / f"compose-{node}-reset.yaml"
+                        _artifact_path(directory, reset)
+                        entries = "".join(f"      {json.dumps(key)}: !reset null\n" for key in reset_keys)
+                        reset.write_text(f"services:\n  {json.dumps(service)}:\n    environment:\n{entries}", encoding="utf-8")
+                        files.extend(["-f", str(reset)])
                     session["resources"].append({"node": node, "type": kind})
                     _save(directory, session)
-                    _podman([*command, "-f", str(override), "up", "-d", "--build", "--no-deps", service],
-                            env=environment, cwd=working)
+                    try:
+                        _podman([*command, *files, "-f", str(override), "up", "-d", "--build", "--no-deps", service],
+                                env=environment, cwd=working)
+                    except RegistryError as error:
+                        raise RegistryError(f"{node}: {error}") from error
                     ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + node)
                     if len(ids) != 1:
                         raise RegistryError("expected one container for the selected Compose service")

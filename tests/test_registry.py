@@ -28,7 +28,7 @@ class RegistryTest(unittest.TestCase):
         return load_registry(self.project, profile)
 
     def test_loads_external_project_in_space_path_without_resolving_secrets(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.object(os, "environ", {}):
             self.assertEqual(self.load(), self.data)
 
     def test_another_project_and_profile_are_independent_of_demo(self):

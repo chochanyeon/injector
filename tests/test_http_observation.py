@@ -110,7 +110,7 @@ class HTTPObservationTests(unittest.TestCase):
                          [{"path": "/calls/0/requestQuery/warehouse/0", "kind": "changed"}])
 
     def test_observation_never_replaces_an_active_session(self):
-        with patch.dict(os.environ, {"INJECTOR_DEMO_WAREHOUSE": "seoul"}):
+        with patch.object(os, "environ", {**os.environ, "INJECTOR_DEMO_WAREHOUSE": "seoul"}):
             prepare(self.project, "orders", "local")
             session = runtime_directory(self.project) / "session.json"
             original = session.read_bytes()
@@ -178,7 +178,7 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertIn("output directory already exists", existing.stderr)
             self.assertEqual(sentinel.read_bytes(), b"existing")
 
-            with patch.dict(os.environ, {"INJECTOR_DEMO_WAREHOUSE": "seoul"}):
+            with patch.object(os, "environ", {**os.environ, "INJECTOR_DEMO_WAREHOUSE": "seoul"}):
                 prepare(candidate, "orders", "local")
             session = runtime_directory(candidate) / "session.json"
             try:
@@ -245,7 +245,8 @@ class HTTPObservationTests(unittest.TestCase):
 
     def test_suite_preflights_later_cases_and_reports_remaining_cases_after_abort(self):
         invalid = self.suite(second_case={"scenario": "second scenario.json", "proveFix": "unknown"})
-        with TemporaryDirectory() as folder, patch.dict(os.environ, {"INJECTOR_DEMO_WAREHOUSE": "seoul"}):
+        with TemporaryDirectory() as folder, \
+                patch.object(os, "environ", {**os.environ, "INJECTOR_DEMO_WAREHOUSE": "seoul"}):
             candidate = Path(folder) / "candidate"
             shutil.copytree(self.project, candidate)
             output = self.project / "suite-output"

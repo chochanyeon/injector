@@ -19,9 +19,7 @@ services:
       timeout: 3s
       retries: 30
   catalog:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
+    build: ..
     command: ["poc.Catalog"]
     ports: ["127.0.0.1:18082:18082"]
     healthcheck:
@@ -30,9 +28,7 @@ services:
       timeout: 3s
       retries: 30
   main:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
+    build: ..
     ports: ["127.0.0.1:18080:18080"]
     healthcheck:
       test: ["CMD", "bash", "-c", "echo > /dev/tcp/localhost/18080"]

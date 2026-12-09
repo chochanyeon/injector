@@ -44,7 +44,7 @@
 | Verifier | 통합 | 기존 Gradle 업그레이드 검증은 `verifier/`에서 실행한다. | T-250 |
 | Java 의존성 업그레이드 | 설계 완료 | 실제 해석된 의존성, 소비 앱 호환성, 런타임 동작, 업스트림 릴리스 근거를 비교할 계획이다. | [T-510](work-items/T-510.ko.md) |
 | 읽기 전용 Gradle 업그레이드 리뷰 | 도그푸딩 완료 | 카탈로그·플러그인 선언, configuration별 잠금, 공식 안내, 기존 보고서를 소스에 연결한다. | [T-530](work-items/T-530.ko.md) |
-| 컨테이너 엔진 | Podman 전용 | CLI·웹·IntelliJ 준비·Verifier는 Podman과 `podman-compose`를 쓴다. Registry에서 엔진을 명시할 수 있다. | [T-580](work-items/T-580.ko.md) |
+| 컨테이너 엔진 | Podman 전용 | CLI·웹·IntelliJ 준비·Verifier는 Podman과 `podman-compose`를 쓴다. Registry에서 엔진을 명시할 수 있다. Windows에서 포트 범위, 환경변수 주입, 로컬 이미지 빌드를 점검했다. | [T-580](work-items/T-580.ko.md), [T-590](work-items/T-590.ko.md) |
 | Registry 기반 프로젝트 설정 | Windows 검증 | 중앙 registry에서 소스 폴더, 기본 프로필, IntelliJ XML 위치와 앱 작업 폴더를 지정할 수 있다. 웹과 CLI에서 워크트리를 별도로 선택할 수 있다. | [T-560](work-items/T-560.ko.md), [T-580](work-items/T-580.ko.md) |
 | Registry 간 의존성 | Windows 검증 | 다른 registry의 앱과 기타 노드를 하나의 DFS 계획에 포함하고 루트 세션에서 원래 체크아웃 기준으로 실행한다. 등록한 SDK discovery 연결은 실행 계획과 그래프에 포함된다. | [T-570](work-items/T-570.ko.md), [T-580](work-items/T-580.ko.md) |
 | HTTP 관측 | 로컬 연결 하나 범위 구현 | CLI 기록, 두 워크트리 순차 실행, Verifier 비교, 의존성 그래프의 기준선·현재 결과 표시를 지원한다. | T-260, T-310 |
