@@ -52,9 +52,15 @@ jobs:
       - run: python -m unittest discover -s tests -p test_sandbox_integration.py -v
       - name: Verify dual-stack restart
         run: python -m unittest discover -s tests -p test_sandbox.py -k live_dual_stack -k ipv6_only -v
+      - name: Cache Spring probe dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-spring-probe-maven-${{ hashFiles('examples/spring-config/pom.xml') }}
+          restore-keys: ${{ runner.os }}-spring-probe-maven-
       - name: Verify Spring configuration by attempt
         run: |
-          mvn -B -f examples/spring-config/pom.xml package
+          mvn -B -ntp -f examples/spring-config/pom.xml package
           INJECTOR_TEST_JAVA="$JAVA_HOME/bin/java" \
             INJECTOR_TEST_SPRING_JAR="$PWD/examples/spring-config/target/spring-config-probe-0.1.0.jar" \
             python -m unittest discover -s tests -p test_spring_boot_integration.py -v
