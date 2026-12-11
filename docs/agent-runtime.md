@@ -20,9 +20,24 @@ python <injector>/injector.py sandbox reset --session <id>
 
 Read the single JSON response from stdout. Use the same profile, `--variant` selections and, if applicable, `--scenario` for `check` and `start`. A successful check returns `plan` and starts no session. An error returns a nonzero exit and `error.code`, with `error.node` and `error.port` when applicable. Common codes include `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, and `port_in_use`. Check tests registered host ports and current configuration. Builds and readiness probes happen at launch. Poll status while it is `queued`, `starting`, or `cancelling`. An overlapping launch shows `waitingForPort` with the protocol and port. Disjoint port sets can start together. A listener that still occupies a claimed port after startup admission produces `port_in_use`. For `failed` or `degraded`, inspect the affected node and its dependency logs. A `debug-ready` result links to a generated IntelliJ configuration for the operator.
 
-For a headless Verifier capture, pass `--scenario <file>` at start. When ready, call `sandbox verify --session <id>` and poll status for `verification.report`. For a version 1 HTTP capture, pass `--baseline <observation.json>` to obtain a parity verdict. A version 2 recording can check its declared expectations. Each attempt captures once and keeps its report. The scenario proxy stays available while that attempt runs.
+## Read live health and diagnose failures
 
-Stop removes owned containers and their writable layers. It keeps project-owned named volumes, managed process scratch under `INJECTOR_SANDBOX_DATA`, and evidence. Mount state that must survive a restart in a named volume. Anonymous volumes may remain for RESET and are not reused by a recreated container. RESET removes session-owned containers, disposable volumes and networks, and scratch. Logs and reports stay available, and log cursors remain valid across attempts in the same session.
+`sandbox status` rechecks the readiness selected at launch for every managed node. Use `health` and `issues` to distinguish an HTTP response code, a TCP connection failure, Compose health, and a missing workload. A failed probe returns `degraded` and can return to `ready` after recovery. When `healthProbeDeferred` is true, check again after the current probe or capture completes. This keeps status requests from adding traffic to a verification. An older running session can require a restart to record its readiness settings. `diagnostics.workerLog` points to the current attempt's worker output and tracebacks. `sandbox broker status` gives the broker log path and its startup version, revision, Python, and Podman availability. It omits the broker token and environment values.
+
+`sandbox logs` returns a bounded live cursor plus `artifacts` with local paths to masked UTF-8 output. The files retain rotated lines and lines omitted from the cursor for length. They survive stop, restart and RESET, and grow as applications log. Use `expiredNodes` to decide when to read the archive. The archives strip terminal controls and use the same masking rules as the live view.
+
+## Run Verifier repeatedly
+
+```text
+python <injector>/injector.py sandbox verify --session <id> --scenario <file>
+python <injector>/injector.py sandbox verifications --session <id>
+python <injector>/injector.py sandbox verifications --session <id> --run <run-id>
+python <injector>/injector.py sandbox restart-target --session <id> --scenario <file>
+```
+
+A verification returns a `runId`. Poll that run for its verdict and evidence. `status.verification` is the latest run in the current attempt. `verifications` includes previous attempts. Use `--request-id` for idempotent submission within an attempt. Each new run has independent trace or HTTP evidence. The worker runs captures serially and checks current readiness before capture.
+
+A version 2 trace scenario can be selected after the headless sandbox is running. For version 1, start with `--scenario` to inject the HTTP proxy edge. Later runs may change request data or capture fields on that edge. If a scenario needs a different HTTP edge, `restart-target --scenario <file>` rewires the target and keeps its ready dependencies. Use `--baseline <observation.json>` for a parity verdict against a reviewed observation.
 
 ## Restart, cancel, and diagnose
 
@@ -36,6 +51,8 @@ python <injector>/injector.py sandbox doctor --session <id>
 ```
 
 Use `restart` to recreate all workloads under the same session ID and Compose project names. Use `restart-target` to recreate only a process or Compose target when the recorded plan still matches and its dependencies are ready. Rebuild the app artifact before restarting it when needed. An older session without a recorded plan supports a full restart first.
+
+Stop removes owned containers and their writable layers. It keeps project-owned named volumes, managed process scratch under `INJECTOR_SANDBOX_DATA`, and evidence. Mount state that must survive a restart in a named volume. Anonymous volumes may remain for RESET and are not reused by a recreated container. RESET removes session-owned containers, disposable volumes and networks, and scratch. Logs and reports stay available, and log cursors remain valid across attempts in the same session.
 
 Cancel queues a cooperative rollback and status becomes `cancelling`. Wait for `cancelled`, or use `doctor` if rollback reports `cleanup_failed`. Readiness waits and port waits are interruptible. An in-flight Podman command reaches its normal timeout or completes before rollback proceeds. Cancel before the new attempt changes workloads can leave the preceding attempt's workloads intact. Use `stop` or RESET if the task also needs those workloads removed.
 
@@ -59,7 +76,7 @@ python injector.py sandbox broker start
 python injector.py sandbox mcp --registry <file> --project <checkout>
 ```
 
-Configure the last command as the client's stdio command. To enable reviewed verification, pass `--scenario <file>` and, for HTTP parity, `--baseline <observation.json>`. The connection can operate on sessions for that registry and checkout. Call `sandbox_check` before `sandbox_start`. Launch, retry, restart and inventory tools use the broker's environment. The additional tools are `sandbox_restart`, `sandbox_restart_target`, `sandbox_cancel`, `sandbox_list`, and `sandbox_doctor`. Restart an existing broker after updating Injector. RESET previews by default in MCP. Use `preview=false` to confirm the listed scope.
+Configure the last command as the client's stdio command. Repeat `--scenario <file>` to approve multiple scenario paths for the client. The first is the default at startup. `sandbox_verify` accepts an approved path and `sandbox_verifications` reads the history. For parity, configure `--baseline <observation.json>`. The connection can operate on sessions for that registry and checkout. Call `sandbox_check` before `sandbox_start`. Launch, retry, restart and inventory tools use the broker's environment. Restart an existing broker after updating Injector. RESET previews by default in MCP. Use `preview=false` to confirm the listed scope.
 
 ## Establish the run context
 

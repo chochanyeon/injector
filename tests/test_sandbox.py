@@ -1,15 +1,21 @@
 from copy import deepcopy
+from contextlib import redirect_stderr
+import errno
+from io import BytesIO, StringIO, TextIOWrapper
 import json
+import os
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from injector_core import runtime
+from injector_core import runtime, sandbox
 from injector_core.runtime import check_requirements
 from injector_core.sandbox import Session, dispatch
+from injector_core.sandbox_logs import capture, read
 from test_registry_imports import node, write_registry as write_import_registry
 from test_runtime import fixture, free_port, process_variant, write_registry
 
@@ -50,6 +56,8 @@ class SandboxTests(unittest.TestCase):
                         break
                     time.sleep(0.1)
                 self.assertEqual(page["events"][0]["text"], "startup: <redacted>")
+                archived = Path(page["artifacts"]["main"])
+                self.assertIn("startup: <redacted>", archived.read_text(encoding="utf-8"))
                 self.assertEqual(dispatch("status", session=session)["status"], "starting")
                 status = self.wait_for_start(session)
                 self.assertEqual(status["status"], "ready", status)
@@ -69,12 +77,14 @@ class SandboxTests(unittest.TestCase):
                 (scratch / "keep-on-restart").touch()
                 restarted = dispatch("restart", session=session)
                 self.assertEqual(restarted["attempt"], 2, restarted)
-                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                status = self.wait_for_start(session)
+                self.assertEqual(status["status"], "ready", status)
                 self.assertTrue((scratch / "keep-on-restart").is_file())
                 self.assertEqual(dispatch("reset", session=session)["status"], "reset")
                 self.assertEqual(dispatch("reset", session=session)["status"], "reset")
                 self.assertFalse(scratch.exists())
                 self.assertTrue(dispatch("logs", session=session, node="main")["events"])
+                self.assertTrue(archived.is_file())
                 self.assertTrue(registry.is_file())
             finally:
                 dispatch("reset", session=session)
@@ -247,6 +257,72 @@ class SandboxTests(unittest.TestCase):
                 self.assertNotEqual(original["main"]["created"], current["main"]["created"])
             finally:
                 dispatch("reset", session=session)
+
+    def test_status_probes_a_live_process_and_recovers_after_http_error(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            main = data["nodes"][0]["variants"]["local"]
+            command = main["execution"]["command"]
+            command[-1] = "from pathlib import Path; " + command[-1].replace(
+                's.send_response(200)', "s.send_response(503 if Path('unhealthy').exists() else 200)")
+            write_registry(root, data)
+            result = dispatch("start", registry=str(root / "registry.json"), target="main")
+            session = result["sessionId"]
+            try:
+                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                (root / "unhealthy").touch()
+                status = dispatch("status", session=session)
+                self.assertEqual((status["status"], status["affectedNodes"]), ("degraded", ["main"]))
+                self.assertEqual(status["health"]["main"]["httpStatus"], 503)
+                self.assertEqual(status["health"]["main"]["endpoint"], "http")
+                self.assertIn("Worker start", Path(status["diagnostics"]["workerLog"]).read_text(encoding="utf-8"))
+                (root / "unhealthy").unlink()
+                status = dispatch("status", session=session)
+                self.assertEqual((status["status"], status["health"]["main"]["httpStatus"]), ("ready", 200))
+            finally:
+                dispatch("reset", session=session)
+
+    def test_full_log_archive_keeps_masked_rotated_events_and_long_lines(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / "log.sqlite"
+            long_line = b"x" * 5000
+            capture(BytesIO(b"initial secret-value\n" + b"later\n" * 1010 + long_line + b" secret-value\n"),
+                    path, ["secret-value"])
+            rows, expired = read(path, 1, 1000)
+            self.assertTrue(expired)
+            self.assertEqual(rows[-1][-1], "[long log line in archive]")
+            archive = path.with_suffix(".txt").read_bytes()
+            self.assertTrue(archive.startswith(b"initial <redacted>\n"))
+            self.assertTrue(archive.endswith(long_line + b" <redacted>\n"))
+            self.assertNotIn(b"secret-value", archive)
+            corrupt = path.with_name("corrupt.sqlite")
+            corrupt.write_text("invalid SQLite database", encoding="utf-8")
+            with redirect_stderr(StringIO()) as diagnostics:
+                capture(BytesIO(b"saved without cursor\n"), corrupt, [])
+            self.assertIn("Live log cursor unavailable", diagnostics.getvalue())
+            self.assertEqual(corrupt.with_suffix(".txt").read_bytes(), b"saved without cursor\n")
+
+    def test_unexpected_worker_exception_is_recorded_with_traceback(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = Session(uuid4().hex)
+            session.directory.mkdir(parents=True)
+            session.state = {"status": "queued", "attempt": 1, "launchMode": "full",
+                             "input": {"target": "main", "scenario": None}}
+            session.update()
+            with patch.object(sandbox.sys, "stdin", TextIOWrapper(BytesIO(b"1"))), \
+                    patch.object(sandbox, "_launch_plan", side_effect=RuntimeError("test worker crash")), \
+                    redirect_stderr(StringIO()) as diagnostics:
+                sandbox._worker(session.id)
+            self.assertIn("Traceback", diagnostics.getvalue())
+            self.assertIn("RuntimeError: test worker crash", diagnostics.getvalue())
+            self.assertEqual(Session(session.id).state["error"]["code"], "worker_exception")
+
+    @unittest.skipUnless(os.name == "nt", "Windows can return EACCES without a Win32 sharing code")
+    def test_windows_state_read_retries_plain_permission_error(self):
+        operation = Mock(side_effect=[PermissionError(errno.EACCES, "status file is being replaced"), {"status": "ready"}])
+        self.assertEqual(runtime._state_io(operation), {"status": "ready"})
+        self.assertEqual(operation.call_count, 2)
 
     def test_nonoverlapping_start_proceeds_while_other_attempts_wait_and_cancel(self):
         with TemporaryDirectory() as folder:

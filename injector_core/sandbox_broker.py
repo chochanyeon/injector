@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 from threading import Thread
@@ -14,17 +15,38 @@ from urllib.request import ProxyHandler, Request, build_opener
 import psutil
 
 from . import runtime
-from .sandbox import ROOT, SandboxError, _read, _worker_alive, _write, dispatch
+from .sandbox import ROOT, SandboxError, _private_file, _read, _worker_alive, _write, dispatch
 
 
 DIRECTORY = ROOT / ".local" / "sandbox-broker"
 RECORD = DIRECTORY / "broker.json"
+DIAGNOSTICS = DIRECTORY / "broker.log"
 
 
 def _record():
     runtime._artifact_path(ROOT, RECORD)
     record = _read(RECORD)
     return record if record and _worker_alive({"worker": record}) else None
+
+
+def _public_status(status, record=None):
+    return {"status": status, "diagnostics": {"brokerLog": str(DIAGNOSTICS)},
+            **({"pid": record["pid"], "startedAt": record["createdAt"], "runtime": record.get("runtime")} if record else {})}
+
+
+def _runtime_metadata():
+    revision = None
+    try:
+        build = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
+                               text=True, timeout=2, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        if build.returncode == 0:
+            revision = build.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    version = _read(ROOT / "plugins" / "injector-sandbox" / "plugin.json")["version"]
+    return {"version": version, "revision": revision, "python": sys.version.split()[0], "platform": sys.platform,
+            "executable": sys.executable, "workingDirectory": os.getcwd(), "podman": shutil.which("podman"),
+            "containerConnectionConfigured": any(key in os.environ for key in ("CONTAINER_HOST", "CONTAINER_CONNECTION"))}
 
 
 def _request(operation, body=None):
@@ -90,26 +112,30 @@ def _serve():
                 self.server.shutdown()
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        metadata = _runtime_metadata()
         _write(RECORD, {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
-                        "port": server.server_port, "token": token})
+                        "port": server.server_port, "token": token, "runtime": metadata})
+        print(f"Broker start pid={os.getpid()} revision={metadata['revision']}", file=sys.stderr, flush=True)
         server.serve_forever()
 
 
 def _start():
     runtime._artifact_path(ROOT, RECORD)
+    runtime._artifact_path(ROOT, DIAGNOSTICS)
     DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
     with runtime._lock(DIRECTORY):
-        if _record() is not None:
-            return {"status": "running"}
+        if record := _record():
+            return _public_status("running", record)
         flags = subprocess.DETACHED_PROCESS if os.name == "nt" else 0
-        process = subprocess.Popen([sys.executable, str(ROOT / "injector.py"), "sandbox", "broker", "_serve"],
-                                   cwd=ROOT, creationflags=flags, start_new_session=os.name != "nt",
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(DIAGNOSTICS, "ab", opener=_private_file) as output:
+            process = subprocess.Popen([sys.executable, str(ROOT / "injector.py"), "sandbox", "broker", "_serve"],
+                                       cwd=ROOT, creationflags=flags, start_new_session=os.name != "nt",
+                                       stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
         Thread(target=process.wait, daemon=True).start()
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline and process.poll() is None:
-            if _record() is not None:
-                return {"status": "running"}
+            if record := _record():
+                return _public_status("running", record)
             time.sleep(0.1)
         raise SandboxError("broker_unavailable", "local sandbox broker did not start")
 
@@ -139,8 +165,9 @@ def main(argv):
         elif action == "stop" and DIRECTORY.is_dir():
             result = _stop()
         else:
-            result = {"status": "running" if _record() else "stopped"}
+            record = _record()
+            result = _public_status("running" if record else "stopped", record)
     except (OSError, ValueError) as error:
-        result = {"status": "error", "error": str(error)}
+        result = {**_public_status("error"), "error": str(error)}
     print(json.dumps({"schemaVersion": 1, "operation": "broker", **result}))
     return int(result["status"] == "error")

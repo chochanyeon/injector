@@ -117,7 +117,7 @@ def main():
         if sys.stdin.buffer.read(1) != b"1":
             return 1
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, bufsize=0,
+                                   stderr=subprocess.STDOUT, bufsize=-1 if live_log is not None else 0,
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     except OSError as error:
         message = str(error).encode("utf-8", errors="replace")

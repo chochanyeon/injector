@@ -1,4 +1,5 @@
 """Read recorded identities and compare them with the host without changing ownership."""
+from concurrent.futures import ThreadPoolExecutor
 import socket
 import subprocess
 import sys
@@ -43,6 +44,7 @@ def inspect(session_id, manifest, engine=None):
                 state = "missing"
             else:
                 state = "running" if found[0]["State"]["Running"] else "exited"
+                resource["composeHealth"] = runtime._container_health(found[0]["State"])
         else:
             resource["pid"] = item["pid"]
             try:
@@ -60,6 +62,44 @@ def inspect(session_id, manifest, engine=None):
         if state != "running":
             issues.append({"code": f"{kind}_{state}", "node": node})
     return resources, issues, process_ids
+
+
+def probe_health(nodes, resources):
+    actual = {resource["node"]: resource for resource in resources}
+
+    def check(item):
+        node, info = item
+        runner = info["runner"]
+        resource = actual.get(node, {})
+        ready = info.get("readiness")
+        if runner == "intellij":
+            result = {"status": "manual", "code": "intellij_manual"}
+        elif runner in ("process", "compose") and resource.get("state") != "running":
+            result = {"status": "unready", "code": "workload_unavailable"}
+        elif not ready:
+            result = {"status": "unknown", "code": "readiness_snapshot_missing"}
+        elif ready["type"] == "compose" or resource.get("composeHealth") == "unhealthy":
+            health = resource.get("composeHealth")
+            result = {"status": "ready" if health == "healthy" else "unready",
+                      "code": "compose_health", "composeHealth": health}
+        elif ready["type"] == "dependencies":
+            result = {"status": "ready", "code": "dependencies"}
+        else:
+            result = runtime._probe(ready, info["endpoints"][ready["endpoint"]])
+            result["endpoint"] = ready["endpoint"]
+        if ready:
+            result["probe"] = ready["type"]
+        return node, result
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        health = dict(pool.map(check, nodes.items()))
+    # Plans store nodes in dependency order. Group and alias readiness follows that order.
+    for node, info in nodes.items():
+        if info.get("readiness", {}).get("type") == "dependencies":
+            failed = [dependency for dependency in info["dependencies"] if health[dependency]["status"] != "ready"]
+            if failed:
+                health[node].update(status="unready", code="dependency_unready", affectedDependencies=failed)
+    return health
 
 
 def port_listeners(claims, process_ids):

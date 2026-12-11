@@ -20,9 +20,24 @@ python <injector>/injector.py sandbox reset --session <id>
 
 stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로필, `--variant` 선택, 필요한 경우 `--scenario`를 전달한다. 사전 검사는 세션을 시작하지 않고 `plan`을 반환한다. 실패 시 종료 코드와 `error.code`, 해당하는 경우 `error.node`와 `error.port`를 반환한다. 대표 코드는 `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, `port_in_use`다. 현재 설정과 등록한 호스트 포트를 검사하며 빌드와 readiness probe는 실행할 때 진행한다. `queued`, `starting`, `cancelling` 동안 상태를 조회한다. 겹치는 시작은 `waitingForPort`에 프로토콜과 포트를 표시하며, 포트가 겹치지 않는 세션은 동시에 시작할 수 있다. 시작 순서가 돌아온 뒤에도 포트에 리스너가 있으면 `port_in_use`를 반환한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
 
-IDE 없이 Verifier를 실행할 때는 start에 `--scenario <file>`을 넘긴다. 준비가 끝나면 `sandbox verify --session <id>`를 호출하고 상태에서 `verification.report`를 확인한다. 버전 1 HTTP 기록을 비교하려면 verify에 `--baseline <observation.json>`을 추가한다. 버전 2 기록은 시나리오에 선언한 기대 결과를 검사할 수 있다. 시도마다 한 번 관측하고 보고서를 보존한다. 시나리오 프록시는 해당 시도가 실행되는 동안 사용할 수 있다.
+## 실시간 health와 실패 진단
 
-Stop은 소유 컨테이너와 쓰기 레이어를 제거한다. 프로젝트 소유의 이름 있는 볼륨, `INJECTOR_SANDBOX_DATA`의 프로세스 스크래치, 증거는 보존한다. 재시작 후에도 필요한 상태는 이름 있는 볼륨에 저장한다. 익명 볼륨이 RESET까지 남을 수 있지만 새 컨테이너에서는 재사용되지 않는다. RESET은 세션 소유 컨테이너와 폐기 대상 볼륨·네트워크·스크래치를 제거한다. 로그와 보고서는 보존하고 같은 세션의 로그 커서는 재시작 후에도 사용할 수 있다.
+`sandbox status`는 각 관리 노드의 기동 시점 readiness를 다시 검사한다. `health`와 `issues`에서 HTTP 응답 코드, TCP 연결 실패, Compose health, 누락된 워크로드를 확인한다. 검사에 실패하면 `degraded`로 표시하고 회복하면 `ready`로 돌아간다. `healthProbeDeferred`가 참이면 진행 중인 검사나 관측이 끝난 뒤 다시 조회한다. 이렇게 하면 상태 조회가 검증에 트래픽을 추가하는 일을 피할 수 있다. readiness 기록이 없는 이전 세션은 다시 시작한다. `diagnostics.workerLog`에서 현재 시도의 워커 출력과 traceback을 읽을 수 있다. `sandbox broker status`는 브로커 로그 경로와 시작 시점 버전·리비전·Python·Podman 정보를 반환한다. 브로커 토큰과 환경변수 값은 응답에서 제외한다.
+
+`sandbox logs`는 크기가 제한된 실시간 커서와 마스킹된 UTF-8 전체 로그의 로컬 경로 `artifacts`를 반환한다. 전체 파일에는 회전된 줄과 길이 때문에 커서에서 생략한 줄도 남는다. `stop`, 재시작, RESET 후에도 파일을 보존하므로 앱이 로그를 남기는 만큼 용량이 늘어난다. `expiredNodes`가 표시되면 전체 파일을 확인한다. 두 출력 모두 터미널 제어 문자를 제거하고 같은 마스킹을 적용한다.
+
+## Verifier 반복 실행
+
+```text
+python <injector>/injector.py sandbox verify --session <id> --scenario <file>
+python <injector>/injector.py sandbox verifications --session <id>
+python <injector>/injector.py sandbox verifications --session <id> --run <run-id>
+python <injector>/injector.py sandbox restart-target --session <id> --scenario <file>
+```
+
+검증 요청에서 받은 `runId`로 판정과 증거를 조회한다. `status.verification`은 현재 시도의 최신 실행이고, `verifications`에는 이전 시도의 이력도 나온다. 같은 시도 안에서 요청을 멱등하게 제출하려면 `--request-id`를 사용한다. 각 실행은 독립된 trace 또는 HTTP 증거를 만든다. 워커는 관측을 순차 실행하며 시작 전에 현재 readiness를 검사한다.
+
+버전 2 trace 시나리오는 headless 샌드박스를 띄운 뒤에도 선택할 수 있다. 버전 1은 기동할 때 `--scenario`로 HTTP 프록시를 주입한다. 이후 같은 경로에서 요청 데이터나 관측 필드를 바꿀 수 있다. 다른 HTTP 의존성을 관측하려면 `restart-target --scenario <file>`로 대상에 새 프록시를 주입하고 준비된 의존성을 유지한다. 검토한 기준 기록과 비교하려면 `--baseline <observation.json>`을 전달한다.
 
 ## 재시작, 취소, 진단
 
@@ -36,6 +51,8 @@ python <injector>/injector.py sandbox doctor --session <id>
 ```
 
 `restart`는 같은 세션 ID와 Compose 프로젝트 이름으로 워크로드를 다시 만든다. 기록한 계획이 그대로이고 의존성이 준비된 경우 `restart-target`으로 process 또는 Compose 대상만 다시 만든다. 소스가 바뀌면 필요한 앱 산출물을 먼저 빌드한다. 계획 기록이 없는 이전 세션은 전체 재시작으로 시작한다.
+
+Stop은 소유 컨테이너와 쓰기 레이어를 제거한다. 프로젝트 소유의 이름 있는 볼륨, `INJECTOR_SANDBOX_DATA`의 프로세스 스크래치, 증거는 보존한다. 재시작 후에도 필요한 상태는 이름 있는 볼륨에 저장한다. 익명 볼륨이 RESET까지 남을 수 있지만 새 컨테이너에서는 재사용되지 않는다. RESET은 세션 소유 컨테이너와 폐기 대상 볼륨·네트워크·스크래치를 제거한다. 로그와 보고서는 보존하고 같은 세션의 로그 커서는 재시작 후에도 사용할 수 있다.
 
 `cancel`은 롤백을 요청하고 상태를 `cancelling`으로 표시한다. `cancelled`를 기다리고, 롤백이 `cleanup_failed`를 반환하면 `doctor`를 확인한다. readiness 대기와 포트 대기는 취소할 수 있다. 실행 중인 Podman 명령은 종료되거나 자체 제한 시간에 도달한 뒤 롤백한다. 새 시도가 워크로드를 변경하기 전에 취소하면 이전 시도의 워크로드가 남을 수 있다. 남은 워크로드도 정리하려면 `stop` 또는 RESET을 사용한다.
 
@@ -59,7 +76,7 @@ python injector.py sandbox broker start
 python injector.py sandbox mcp --registry <file> --project <checkout>
 ```
 
-마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. 검토된 검증을 연결할 때는 `--scenario <file>`을 추가하고, HTTP 기록 비교에는 `--baseline <observation.json>`을 추가한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. `sandbox_start` 전에 `sandbox_check`를 호출한다. 실행, 재시도, 재시작, 목록 조회 도구는 브로커 환경을 사용한다. 추가 도구는 `sandbox_restart`, `sandbox_restart_target`, `sandbox_cancel`, `sandbox_list`, `sandbox_doctor`다. Injector를 업데이트한 뒤 기존 브로커를 재시작한다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
+마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. `--scenario <file>`을 반복해 여러 시나리오 경로를 승인할 수 있다. 첫 번째는 시작 시 기본값이다. `sandbox_verify`는 승인 경로를 받고 `sandbox_verifications`는 이력을 조회한다. 비교용 기준에는 `--baseline <observation.json>`을 지정한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. `sandbox_start` 전에 `sandbox_check`를 호출한다. 실행, 재시도, 재시작, 목록 조회 도구는 브로커 환경을 사용한다. Injector를 업데이트한 뒤 기존 브로커를 재시작한다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
 
 ## 실행 범위 확인
 

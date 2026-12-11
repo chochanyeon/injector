@@ -290,7 +290,8 @@ def _state_io(operation):
         try:
             return operation()
         except PermissionError as error:
-            if getattr(error, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
+            sharing_error = os.name == "nt" and (getattr(error, "winerror", None) in (5, 32) or error.errno == errno.EACCES)
+            if not sharing_error or time.monotonic() >= deadline:
                 raise
             time.sleep(0.02)
 
@@ -552,7 +553,8 @@ def _start_process(directory, session, node, command, working, environment, diag
         if live_log is not None:
             launcher.extend(["--sandbox-log", str(live_log)])
         process = subprocess.Popen([*launcher, *command],
-            cwd=working, env=environment, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=working, env=environment, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=sys.stderr if live_log is not None else subprocess.DEVNULL,
             start_new_session=os.name == "posix",
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     except OSError as error:
@@ -577,26 +579,31 @@ def _start_process(directory, session, node, command, working, environment, diag
 
 def _ready(variant, healthy):
     ready = variant["readiness"]
-    address = _endpoint(variant)
     if ready["type"] == "compose":
         return healthy()
     if ready["type"] == "dependencies":
         return True
+    return _probe(ready, _endpoint(variant))["status"] == "ready"
+
+
+def _probe(ready, address):
     try:
         if ready["type"] == "tcp":
             with socket.create_connection((address["host"], address["port"]), timeout=0.4):
-                return True
+                return {"status": "ready", "code": "tcp_connected"}
         host = address["host"]
         if ":" in host:
             host = "[" + host + "]"
         url = f"{address.get('scheme', 'http')}://{host}:{address['port']}{ready['path']}"
         with build_opener(ProxyHandler({})).open(url, timeout=0.4) as response:
-            return 200 <= response.status < 300
+            return {"status": "ready" if 200 <= response.status < 300 else "unready",
+                    "code": "http_status", "httpStatus": response.status}
     except HTTPError as error:
         error.close()
-        return False
-    except (OSError, URLError, ValueError):
-        return False
+        return {"status": "unready", "code": "http_status", "httpStatus": error.code}
+    except (OSError, ValueError) as error:
+        reason = error.reason if isinstance(error, URLError) else error
+        return {"status": "unready", "code": "probe_timeout" if isinstance(reason, TimeoutError) else "probe_unreachable"}
 
 
 def _container_states(ids):

@@ -6,12 +6,14 @@ import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import patch
 
 from injector_core.observation import observe_http
 from injector_core.registry import RegistryError, runtime_directory
 from injector_core.runtime import _lock, prepare, stop
+from injector_core.sandbox import dispatch
 from test_runtime import free_port
 from verifier.compare_observations import compare_observations
 from verifier.worktree_suite import verify_suite
@@ -64,6 +66,66 @@ class HTTPObservationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((runtime_directory(self.project) / "session.json").exists())
         return path
+
+    def test_sandbox_runs_multiple_scenarios_and_preserves_previous_attempts(self):
+        registry = str(self.project / "registry.json")
+        scenario = self.project / "scenario.json"
+        alternate = self.project / "alternate.json"
+        separate = json.loads(scenario.read_bytes())
+        separate["name"] = "place-order-alternate"
+        separate["requestFields"] = ["/product"]
+        alternate.write_text(json.dumps(separate), encoding="utf-8")
+        trace = self.project / "trace.json"
+        trace.write_text(json.dumps({"schemaVersion": 2, "name": "trace-probe", "targetEndpoint": "http",
+            "request": {"method": "GET", "path": "/health"}, "trace": {"node": "catalog", "endpoint": "http",
+                "app": "orders", "timeoutSeconds": 2, "requiredEvents": [{"service": "orders", "event": "http_request"}]},
+            "stateChecks": [{"id": "initial", "when": "before", "node": "orders", "endpoint": "http",
+                "path": "/health", "expect": {"status": 404}}]}), encoding="utf-8")
+
+        def terminal(operation, **kwargs):
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                status = dispatch(operation, session=session, **kwargs)
+                if status["status"] not in ("queued", "running", "starting"):
+                    return status
+                time.sleep(0.1)
+            self.fail(status)
+
+        configuration = json.loads(Path(registry).read_bytes())
+        order_settings = configuration["nodes"][0]["variants"]["local"]["env"]
+        order_settings.update(DEMO_WAREHOUSE="seoul", DEMO_SKIP_LOOKUP="0")
+        Path(registry).write_text(json.dumps(configuration), encoding="utf-8")
+
+        session = dispatch("start", registry=registry, target="orders")["sessionId"]
+        try:
+            status = terminal("status")
+            self.assertEqual(status["status"], "ready", status)
+            rejected = dispatch("verify", session=session, scenario=scenario)
+            self.assertEqual(rejected["error"]["code"], "scenario_rewire_required", rejected)
+            queued = dispatch("verify", session=session, scenario=trace)
+            self.assertEqual(queued["status"], "queued", queued)
+            report = terminal("verifications", run=queued["runId"])
+            self.assertEqual(report["status"], "complete", report)
+            self.assertEqual(json.loads(Path(report["observation"]).read_bytes())["reason"], "initial-check-not-met")
+
+            restarted = dispatch("restart-target", session=session, scenario=scenario)
+            self.assertEqual(restarted["attempt"], 2, restarted)
+            self.assertEqual(terminal("status")["status"], "ready")
+            requests = [dispatch("verify", session=session, scenario=path, request_id=label)
+                        for label, path in [("first", scenario), ("second", alternate)]]
+            outputs = [terminal("verifications", run=entry["runId"]) for entry in requests]
+            self.assertTrue(all(entry["status"] == "complete" for entry in outputs), outputs)
+            observations = [json.loads(Path(entry["observation"]).read_bytes()) for entry in outputs]
+            self.assertEqual([entry["coverage"] for entry in observations], ["observed", "observed"])
+            self.assertEqual([entry["calls"][0]["requestFields"] for entry in observations],
+                             [{"/warehouse": "seoul"}, {"/product": "sample"}])
+            self.assertEqual(dispatch("verify", session=session, scenario=scenario, request_id="first")["runId"], outputs[0]["runId"])
+            self.assertEqual(dispatch("status", session=session)["verification"]["runId"], outputs[1]["runId"])
+            history = dispatch("verifications", session=session)
+            self.assertEqual([entry["attempt"] for entry in history["runs"]], [1, 2, 2])
+            self.assertEqual(history["latest"], outputs[1]["runId"])
+        finally:
+            dispatch("reset", session=session)
 
     def test_same_target_response_can_hide_a_changed_dependency_request(self):
         baseline = self.record("before.json")

@@ -76,6 +76,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-610](work-items/T-610.md) | Devin session and CLI integration | VM CLI, optional MCP and portable plugin | Implemented · [Devin guide](devin.md) | Windows setup checked, Devin Cloud account verification pending |
 | [T-620](work-items/T-620.md) | Sandbox runtime dogfood fixes | Workload ownership, preflight, Spring launch | Implemented · [Runtime guide](agent-runtime.md) | Local Podman and Spring Boot, company registry pending |
 | [T-630](work-items/T-630.md) | Sandbox lifecycle and ownership diagnostics | Retry, restart, cancel, inventory and scoped startup | Implemented · [Runtime guide](agent-runtime.md) | Windows Podman and MCP verified, Wing pending |
+| [T-640](work-items/T-640.md) | Sandbox health, diagnostics and verification runs | Readiness, output archives, repeatable verification | Implemented · [Runtime guide](agent-runtime.md) | Local Windows and Podman checks, Wing pending |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

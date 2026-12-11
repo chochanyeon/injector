@@ -12,6 +12,7 @@ import subprocess
 import sys
 from threading import Thread
 import time
+import traceback
 import uuid
 
 import psutil
@@ -26,7 +27,7 @@ from .sandbox_logs import container_logger, read as read_logs
 
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "restart", "restart-target", "cancel", "list", "doctor",
-              "status", "logs", "verify", "stop", "reset")
+              "status", "logs", "verify", "verifications", "stop", "reset")
 STARTING = ("queued", "starting")
 
 
@@ -81,8 +82,8 @@ class Session:
         base = ROOT / ".local" / "sandboxes"
         self.id = session_id
         self.directory = base / session_id
-        runtime._artifact_path(ROOT, self.directory / "status.json")
         self.state_path = self.directory / "status.json"
+        runtime._state_io(lambda: runtime._artifact_path(ROOT, self.state_path))
         self.state = _read(self.state_path)
         self.loggers = []
         self.injection_urls = None
@@ -100,6 +101,12 @@ class Session:
     @property
     def cancel_path(self):
         return self.attempt_directory / "cancel.json"
+
+    @property
+    def health_directory(self):
+        directory = self.attempt_directory / "health"
+        runtime._artifact_path(self.directory, directory)
+        return directory
 
     def check_cancel(self):
         if self.cancel_path.is_file():
@@ -120,6 +127,7 @@ class Session:
     def log_path(self, node):
         path = self.directory / f"log-{node}.sqlite"
         runtime._artifact_path(self.directory, path)
+        runtime._artifact_path(self.directory, path.with_suffix(".txt"))
         return path
 
     def emit(self, event):
@@ -219,7 +227,7 @@ def _worker_alive(state):
         return psutil.pid_exists(worker["pid"])
 
 
-def _status(session, inspection=None):
+def _status(session, inspection=None, *, probe=False):
     state = {key: value for key, value in session.state.items()
              if key not in ("worker", "engine", "anonymousVolumes", "projects", "planFingerprint")}
     state.setdefault("attempt", 1)
@@ -228,7 +236,7 @@ def _status(session, inspection=None):
             latest = _read(session.state_path)
             if latest and latest != session.state:
                 session.state = latest
-                return _status(session)
+                return _status(session, probe=probe)
             state.update(status="interrupted", error={"code": "worker_exited", "message": "startup worker exited"})
         elif session.cancel_path.is_file():
             state["status"] = "cancelling"
@@ -242,9 +250,18 @@ def _status(session, inspection=None):
             resources, issues, _ = inspection or sandbox_inventory.inspect(session.id, active)
             expected = {node for node, info in state["nodes"].items() if info["runner"] in ("process", "compose")}
             dead = expected - {resource["node"] for resource in resources if resource["state"] == "running"}
+            issues = list(issues)
+            if probe:
+                order = state.get("order", list(state["nodes"]))
+                state["health"] = sandbox_inventory.probe_health({node: state["nodes"][node] for node in order}, resources)
+                for node, health in state["health"].items():
+                    if health["status"] in ("unready", "unknown"):
+                        dead.add(node)
+                        issues.append({"node": node, **health})
             if dead or issues:
                 state.update(status="degraded", affectedNodes=sorted(dead), issues=issues)
-        if state["status"] == "ready" and state["input"]["scenario"] and not _worker_alive(session.state):
+        if (state["status"] == "ready" and (state.get("observationEdge") or
+                not state.get("verificationRuns") and state["input"]["scenario"]) and not _worker_alive(session.state)):
             state.update(status="degraded", issues=[{"code": "observation_worker_exited"}])
     return state
 
@@ -292,6 +309,7 @@ def _launch_plan(session, spec):
             execution["projectName"] = f"injector-sbx-{session.id}-{key}"
             projects.add(execution["projectName"])
         state[node] = {"runner": runner, "variant": step["variant"], "phase": "pending",
+                       "readiness": variant["readiness"], "dependencies": step["dependencies"],
                        "ports": _variant_ports(variant),
                        "endpoints": {key: value["addresses"]["host"] for key, value in variant["endpoints"].items()
                                      if "host" in value["addresses"]}}
@@ -324,12 +342,19 @@ def _begin(session, mode):
     attempt = session.attempt + 1 if "status" in session.state else 1
     session.state.update(status="queued", attempt=attempt, launchMode=mode)
     session.attempt_directory.mkdir(exist_ok=True)
+    session.health_directory.mkdir(exist_ok=True)
+    with runtime._lock(session.health_directory):
+        pass
+    diagnostic = session.attempt_directory / "worker.log"
+    runtime._artifact_path(session.directory, diagnostic)
+    session.state["diagnostics"] = {"workerLog": str(diagnostic)}
     flags = subprocess.DETACHED_PROCESS if os.name == "nt" else 0
     # The worker waits for admission to persist its identity before reading the request.
     try:
-        worker = subprocess.Popen([sys.executable, str(ROOT / "injector.py"), "sandbox", "_worker", session.id],
-                                  cwd=ROOT, creationflags=flags, start_new_session=os.name != "nt",
-                                  stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(diagnostic, "ab", opener=_private_file) as output:
+            worker = subprocess.Popen([sys.executable, str(ROOT / "injector.py"), "sandbox", "_worker", session.id],
+                                      cwd=ROOT, creationflags=flags, start_new_session=os.name != "nt",
+                                      stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
         Thread(target=worker.wait, daemon=True).start()
         with worker.stdin:
             session.update(worker={"pid": worker.pid, "createdAt": psutil.Process(worker.pid).create_time()})
@@ -368,7 +393,7 @@ def start(registry, target, profile=None, project=None, request_id=None, scenari
         return _begin(session, "full")
 
 
-def restart(session, *, target_only=False):
+def restart(session, *, target_only=False, scenario=None):
     if session.state["status"] in STARTING and _worker_alive(session.state):
         return _status(session)
     with runtime._lock(session.directory):
@@ -382,6 +407,8 @@ def restart(session, *, target_only=False):
                             or session.state["nodes"].get(session.state["input"]["target"], {}).get("runner")
                             not in ("process", "compose")):
             raise SandboxError("restart_target_unavailable", "start a full sandbox with a process or Compose target first")
+        if scenario is not None:
+            session.state["scenario"] = str(Path(scenario).resolve())
         return _begin(session, "target" if target_only else "full")
 
 
@@ -403,7 +430,8 @@ def _worker(session_id):
     if sys.stdin.buffer.read(1) != b"1":
         return
     session = _session(session_id)
-    spec = session.state["input"]
+    print(f"Worker start session={session.id} attempt={session.attempt}", file=sys.stderr, flush=True)
+    spec = {**session.state["input"], "scenario": session.state.get("scenario", session.state["input"]["scenario"])}
     prepared = False
     restart_node = spec["target"] if session.state["launchMode"] == "target" else None
     try:
@@ -418,7 +446,8 @@ def _worker(session_id):
                 raise SandboxError("plan_changed", "selected registry or plan changed; use a full restart")
             for node in nodes.keys() - {restart_node}:
                 nodes[node]["phase"] = session.state["nodes"][node]["phase"]
-        session.update(nodes=nodes, projects=sorted(set(session.state["projects"]) | set(projects)), order=plan["order"])
+        session.update(nodes=nodes, projects=sorted(set(session.state["projects"]) | set(projects)), order=plan["order"],
+                       observationEdge=getattr(observation, "edge", None))
         with (observation.proxy(data, plan) if observation is not None else nullcontext()) as urls:
             session.injection_urls = urls
             with _port_locks(session, restart_node):
@@ -427,9 +456,9 @@ def _worker(session_id):
                 with session.control():
                     session.check_cancel()
                     session.update(status="debug-ready" if "runConfiguration" in result else "ready", result=result,
-                                   planFingerprint=fingerprint)
-            if observation is not None:
-                _await_verification(session, observation, plan)
+                                   planFingerprint=fingerprint, verificationRuns=plan["steps"][-1]["runner"] in ("process", "compose"))
+            if plan["steps"][-1]["runner"] in ("process", "compose"):
+                _await_verifications(session, observation, data, plan)
         # Keep Podman log subprocess handles until their containers exit.
         for logger in session.loggers:
             logger.wait()
@@ -446,6 +475,10 @@ def _worker(session_id):
         if _session(session.id).attempt == session.attempt:
             session.update(status="cleanup_failed" if getattr(error, "code", None) == "rollback_failed" else "failed",
                            error=_diagnostic(error, "startup_failed"))
+    except Exception:
+        traceback.print_exc()
+        if _session(session.id).attempt == session.attempt:
+            session.update(status="failed", error={"code": "worker_exception", "message": "inspect the worker log"})
 
 
 @contextmanager
@@ -490,61 +523,141 @@ def _port_locks(session, target):
         time.sleep(0.2)
 
 
-def _await_verification(session, observation, plan):
-    from verifier.compare_observations import compare_observations
+def _run_directories(directory):
+    parent = directory / "verifications"
+    runtime._artifact_path(directory, parent)
+    for run in parent.glob("*"):
+        if re.fullmatch(r"[0-9a-f]{32}", run.name):
+            runtime._artifact_path(directory, run)
+            yield run
 
+
+def _run_record(run, pending):
+    return {"runId": run.name, "attempt": pending["attempt"], "scenario": pending["scenario"],
+            "baseline": pending["baseline"], "createdAt": pending["createdAt"],
+            **(_read(run / "result.json") or {"status": "queued"})}
+
+
+def _attempt_verifications(session, directory, attempt):
+    results = []
+    for run in _run_directories(directory):
+        if pending := _read(run / "request.json"):
+            record = _run_record(run, pending)
+            if record["status"] in ("queued", "running") and (
+                    attempt != session.attempt or not _worker_alive(session.state) or session.state["status"] != "ready"):
+                record.update(status="interrupted", error={"code": "attempt_ended", "message": "the verification attempt ended"})
+            results.append(record)
+    # Keep results written by the single-run session contract readable.
+    previous = session.state if attempt == session.attempt else _read(directory / "outcome.json") or {}
+    if legacy := previous.get("verification"):
+        results.append({"runId": f"legacy-{attempt}", "attempt": attempt, "createdAt": previous.get("createdAt", 0), **legacy})
+    return sorted(results, key=lambda item: (item["createdAt"], item["runId"]))
+
+
+def verifications(session, run=None):
+    records = []
+    for attempt in range(1, session.attempt + 1):
+        directory = session.directory if attempt == 1 else session.directory / f"attempt-{attempt}"
+        records.extend(_attempt_verifications(session, directory, attempt))
+    if run:
+        for record in records:
+            if record["runId"] == run:
+                return record
+        raise SandboxError("unknown_verification", "verification run not found in this session")
+    return {"status": "ok", "runs": records, "latest": records[-1]["runId"] if records else None}
+
+
+def _capture_run(observation, data, plan, run, pending):
+    from verifier.compare_observations import compare_observations
+    active = _plan_observation(pending["document"], data, plan)
+    if active.scenario["schemaVersion"] == 1:
+        if getattr(observation, "edge", None) != active.edge:
+            raise SandboxError("scenario_rewire_required", "restart the target with this HTTP scenario first")
+        capture = observation.recording_with(active)
+    else:
+        capture = nullcontext()
+    baseline = read_document(Path(pending["baseline"]), "observation") if pending["baseline"] else None
+    with capture:
+        recording = active.capture(plan)
+    destination = run / "observation.json"
+    _write_artifact(destination, recording, limit=MAX_OBSERVATION_BYTES)
+    if baseline is not None:
+        report = compare_observations(baseline, recording)
+    elif recording.get("checks"):
+        report = compare_observations(recording, recording)
+    else:
+        report = {"verdict": "INCONCLUSIVE", "reason": "a baseline is required for this observation"}
+    path = run / "report.json"
+    _write_artifact(path, {**report, "observation": str(destination)})
+    return {"status": "complete", "verdict": report["verdict"], "report": str(path), "observation": str(destination)}
+
+
+def _await_verifications(session, observation, data, plan):
     directory = session.attempt_directory
-    request = directory / "verify-request.json"
-    verified = False
+    completed = set()
     while (manifest := runtime._session(session.directory)) and manifest.get("attempt", 1) == session.attempt:
-        if verified or (pending := _read(request)) is None or _session(session.id).attempt != session.attempt:
+        queued = [(pending["createdAt"], run, pending) for run in _run_directories(directory)
+                  if run not in completed and (pending := _read(run / "request.json"))]
+        if not queued or _session(session.id).attempt != session.attempt:
             time.sleep(0.2)
             continue
+        _, run, pending = min(queued)
         try:
-            with _launch_lock(session.directory, timeout=5):
-                if _session(session.id).attempt != session.attempt:
+            with _launch_lock(session.directory, timeout=5), _launch_lock(session.health_directory, timeout=5):
+                current = _session(session.id)
+                if current.attempt != session.attempt or not runtime._session(session.directory):
                     continue
-                baseline = read_document(Path(pending["baseline"]), "observation") if pending["baseline"] else None
-                recording = observation.capture(plan)
-                destination = directory / "observation.json"
-                _write_artifact(destination, recording, limit=MAX_OBSERVATION_BYTES)
-                if baseline is not None:
-                    report = compare_observations(baseline, recording)
-                elif recording.get("checks"):
-                    report = compare_observations(recording, recording)
-                else:
-                    report = {"verdict": "INCONCLUSIVE", "reason": "a baseline is required for this observation"}
-                path = directory / "report.json"
-                _write_artifact(path, {**report, "observation": str(destination)})
-                session.update(verification={"status": "complete", "verdict": report["verdict"],
-                                             "report": str(path), "observation": str(destination),
-                                             "baseline": pending["baseline"]})
+                _write(run / "result.json", {"status": "running"})
+                try:
+                    if _status(current, probe=True)["status"] != "ready":
+                        raise SandboxError("verification_unavailable", "the sandbox must pass readiness before verification")
+                    outcome = _capture_run(observation, data, plan, run, pending)
+                except (OSError, ValueError) as error:
+                    outcome = {"status": "failed", "error": _diagnostic(error, "verification_failed")}
+                except Exception:
+                    traceback.print_exc()
+                    outcome = {"status": "failed", "error": {"code": "verification_exception", "message": "inspect the worker log"}}
+                _write(run / "result.json", outcome)
+                completed.add(run)
+        except SandboxError as error:
+            if error.code != "busy":
+                raise
+
+
+def verify(session, baseline=None, scenario=None, request_id=None, allowed_scenarios=None):
+    with session.control():
+        current = _session(session.id)
+        if current.attempt != session.attempt:
+            raise SandboxError("attempt_changed", "read the current sandbox attempt before verifying")
+        session = current
+        path = scenario or session.state.get("scenario", session.state["input"]["scenario"])
+        if not path:
+            raise SandboxError("scenario_required", "select a reviewed verification scenario")
+        path = Path(path).resolve()
+        if allowed_scenarios is not None and str(path) not in allowed_scenarios:
+            raise SandboxError("scenario_not_approved", "this scenario is outside the configured MCP scenario list")
+        try:
+            document = read_document(path, "scenario")
         except (OSError, ValueError) as error:
-            with _launch_lock(session.directory, timeout=5):
-                if _session(session.id).attempt == session.attempt:
-                    session.update(verification={"status": "failed", "error": str(error)})
-        verified = True
-
-
-def verify(session, baseline=None):
-    value = {"baseline": str(Path(baseline).resolve()) if baseline else None}
-    with runtime._lock(session.directory):
-        session = _session(session.id)
-        if "verification" in session.state:
-            original = _read(session.attempt_directory / "verify-request.json")
-            if original != value:
-                raise SandboxError("request_conflict", "this session has a verification for different inputs")
-            return session.state["verification"]
-        if (_status(session)["status"] != "ready" or not session.state["input"]["scenario"]
-                or not _worker_alive(session.state)):
-            raise SandboxError("verification_unavailable", "start a ready sandbox with a reviewed scenario")
-        request = session.attempt_directory / "verify-request.json"
-        existing = _read(request)
-        if existing and existing != value:
-            raise SandboxError("request_conflict", "a verification is already queued with different inputs")
-        if not existing:
-            _write(request, value)
-        return {"status": "queued"}
+            raise SandboxError("invalid_scenario", str(error)) from error
+        value = {"scenario": str(path), "baseline": str(Path(baseline).resolve()) if baseline else None, "document": document}
+        run_id = sha256(f"{session.attempt}:{request_id}".encode()).hexdigest()[:32] if request_id else uuid.uuid4().hex
+        run = session.attempt_directory / "verifications" / run_id
+        runtime._artifact_path(session.directory, run)
+        if existing := _read(run / "request.json"):
+            if any(existing[key] != value[key] for key in value):
+                raise SandboxError("request_conflict", "the verification request ID already identifies different inputs")
+            return _run_record(run, existing)
+        if not session.state.get("verificationRuns") or not _worker_alive(session.state) or _status(session)["status"] != "ready":
+            raise SandboxError("verification_unavailable", "start or restart a ready headless sandbox before verification")
+        if document["schemaVersion"] == 1:
+            edge = session.state.get("observationEdge") or {}
+            if (edge.get("dependency"), edge.get("endpoint")) != (document["dependency"], document["dependencyEndpoint"]):
+                raise SandboxError("scenario_rewire_required", "restart the target with this HTTP scenario first")
+        run.mkdir(parents=True, exist_ok=True)
+        request = {**value, "attempt": session.attempt, "createdAt": _now()}
+        _write(run / "request.json", request)
+        return _run_record(run, request)
 
 
 def logs(session, node=None, cursor=None, limit=100, wait_ms=0):
@@ -568,9 +681,13 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0):
         records, expired, missing = [], [], []
         for name in nodes:
             path = session.log_path(name)
-            if not path.is_file():
+            try:
+                rows, truncated = read_logs(path, offsets.get(name, 0), limit)
+            except sqlite3.Error:
+                rows, truncated = [], False
                 missing.append(name)
-            rows, truncated = read_logs(path, offsets.get(name, 0), limit)
+            if not path.is_file() and name not in missing:
+                missing.append(name)
             if truncated:
                 expired.append(name)
             records.extend((when, name, seq, message) for seq, when, message in rows)
@@ -585,8 +702,9 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0):
             break
         offsets[name] = seq
         events.append({"time": when, "node": name, "stream": "combined", "text": message})
+    artifacts = {name: str(path) for name in nodes if (path := session.log_path(name).with_suffix(".txt")).is_file()}
     return {"events": events, "cursor": json.dumps({"session": session.id, "offsets": offsets}, separators=(",", ":")),
-            "expiredNodes": expired, "unavailableNodes": missing}
+            "expiredNodes": expired, "unavailableNodes": missing, "artifacts": artifacts}
 
 
 def _reset_resources(session):
@@ -789,15 +907,28 @@ def dispatch(operation, *, scope=None, **options):
         else:
             session = _session(session_id, scope)
             if operation == "status":
-                result = _status(session)
+                with ExitStack() as locks:
+                    try:
+                        locks.enter_context(runtime._lock(session.health_directory, create=False))
+                    except RegistryError:
+                        result = {**_status(session), "healthProbeDeferred": True}
+                    else:
+                        result = _status(session, probe=True)
+                runs = _attempt_verifications(session, session.attempt_directory, session.attempt)
+                if runs:
+                    result["verification"] = runs[-1]
+                result["nodes"] = {node: {key: value for key, value in info.items() if key != "readiness"}
+                                   for node, info in result["nodes"].items()}
             elif operation == "logs":
                 result = logs(session, **options)
             elif operation == "verify":
                 result = verify(session, **options)
+            elif operation == "verifications":
+                result = verifications(session, **options)
             elif operation in ("stop", "reset"):
                 result = cleanup(session, reset=operation == "reset", **options)
             elif operation in ("restart", "restart-target"):
-                result = restart(session, target_only=operation == "restart-target")
+                result = restart(session, target_only=operation == "restart-target", **options)
             elif operation == "cancel":
                 result = cancel(session)
             else:
@@ -836,7 +967,7 @@ def main(argv):
         command.add_argument("--project")
         if operation == "doctor":
             command.add_argument("--session")
-    for operation in ("status", "logs", "verify", "stop", "reset", "cancel", "restart", "restart-target"):
+    for operation in ("status", "logs", "verify", "verifications", "stop", "reset", "cancel", "restart", "restart-target"):
         command = sub.add_parser(operation)
         command.add_argument("--session", required=True)
         if operation == "logs":
@@ -846,6 +977,12 @@ def main(argv):
             command.add_argument("--wait-ms", type=int, default=0)
         elif operation == "verify":
             command.add_argument("--baseline")
+            command.add_argument("--scenario")
+            command.add_argument("--request-id")
+        elif operation == "verifications":
+            command.add_argument("--run")
+        elif operation in ("restart", "restart-target"):
+            command.add_argument("--scenario")
         elif operation == "reset":
             command.add_argument("--preview", action="store_true")
     options = vars(parser.parse_args(argv))

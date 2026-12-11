@@ -118,6 +118,7 @@ class HTTPObservation:
         self.active = False
         self.failed = False
         self.pending = 0
+        self.recorder = self
 
     def _record(self, method, path, body, status, content):
         with self.lock:
@@ -159,6 +160,18 @@ class HTTPObservation:
         return _endpoint_url(provider, endpoint)
 
     @contextmanager
+    def recording_with(self, recorder):
+        if recorder.edge != self.edge:
+            raise RegistryError("HTTP scenario needs the dependency edge injected into the running app")
+        with self.lock:
+            self.recorder = recorder
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.recorder = self
+
+    @contextmanager
     def proxy(self, data, plan):
         upstream = self._route(data, plan)
         caller, dependency, endpoint = (self.edge[key] for key in ("caller", "dependency", "endpoint"))
@@ -171,9 +184,11 @@ class HTTPObservation:
             def relay(self):
                 self.connection.settimeout(8)
                 with observation.lock:
-                    recording = observation.active
+                    recorder = observation.recorder
+                with recorder.lock:
+                    recording = recorder.active
                     if recording:
-                        observation.pending += 1
+                        recorder.pending += 1
                 try:
                     path = urlsplit(self.path)
                     lengths = self.headers.get_all("Content-Length", [])
@@ -189,14 +204,17 @@ class HTTPObservation:
                     status, headers, content = _exchange(upstream, self.command, self.path,
                                                          body if lengths else None, headers)
                     if recording:
-                        observation._record(self.command, path, body, status, content)
+                        recorder._record(self.command, path, body, status, content)
                 except (OSError, HTTPException, ValueError):
-                    self.send_error(502, "HTTP observation proxy failed")
+                    if recording:
+                        with recorder.lock:
+                            recorder.failed = True
+                    super().send_error(502, "HTTP observation proxy failed")
                     return
                 finally:
                     if recording:
-                        with observation.lock:
-                            observation.pending -= 1
+                        with recorder.lock:
+                            recorder.pending -= 1
                 self.send_response_only(status)
                 for name, value in _filtered(headers, "content-length"):
                     self.send_header(name, value)
@@ -209,8 +227,10 @@ class HTTPObservation:
 
             def send_error(self, *args, **kwargs):
                 with observation.lock:
-                    if observation.active:
-                        observation.failed = True
+                    recorder = observation.recorder
+                with recorder.lock:
+                    if recorder.active:
+                        recorder.failed = True
                 super().send_error(*args, **kwargs)
 
         with LoopbackHTTPServer(("127.0.0.1", 0), Proxy) as server:
