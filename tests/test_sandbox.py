@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
@@ -69,9 +71,14 @@ class SandboxTests(unittest.TestCase):
                 after = dispatch("logs", session=session, node="main", cursor=page["cursor"])
                 self.assertNotIn("startup:", json.dumps(after["events"]))
                 self.assertNotIn("fixture-second-line", json.dumps(after["events"]))
-                preview = dispatch("reset", session=session, preview=True)
+                reset = [sys.executable, str(sandbox.ROOT / "injector.py"), "sandbox", "reset", "--session", session]
+                preview = json.loads(subprocess.check_output(reset))
+                self.assertEqual(preview["status"], "preview")
                 scratch = Path(preview["scratch"])
                 self.assertTrue((scratch / "main/test-state").is_file())
+                unconfirmed = dispatch("reset", session=session, preview=False)
+                self.assertEqual(unconfirmed["error"]["code"], "confirmation_required")
+                self.assertTrue(scratch.is_dir())
                 self.assertEqual(dispatch("stop", session=session)["status"], "stopped")
                 self.assertTrue(scratch.is_dir())
                 (scratch / "keep-on-restart").touch()
@@ -80,14 +87,14 @@ class SandboxTests(unittest.TestCase):
                 status = self.wait_for_start(session)
                 self.assertEqual(status["status"], "ready", status)
                 self.assertTrue((scratch / "keep-on-restart").is_file())
-                self.assertEqual(dispatch("reset", session=session)["status"], "reset")
-                self.assertEqual(dispatch("reset", session=session)["status"], "reset")
+                self.assertEqual(json.loads(subprocess.check_output([*reset, "--confirm"]))["status"], "reset")
+                self.assertEqual(dispatch("reset", session=session, confirm=True)["status"], "reset")
                 self.assertFalse(scratch.exists())
                 self.assertTrue(dispatch("logs", session=session, node="main")["events"])
                 self.assertTrue(archived.is_file())
                 self.assertTrue(registry.is_file())
             finally:
-                dispatch("reset", session=session)
+                dispatch("reset", session=session, confirm=True)
 
     def test_intellij_target_writes_configuration_only_to_session_storage(self):
         with TemporaryDirectory() as folder:
@@ -106,7 +113,7 @@ class SandboxTests(unittest.TestCase):
                 self.assertTrue(artifact.is_relative_to(Session(session).directory) and artifact.is_file())
                 self.assertFalse((root / ".run").exists())
             finally:
-                dispatch("reset", session=session)
+                dispatch("reset", session=session, confirm=True)
 
     def test_failed_sandbox_keeps_startup_log_after_rollback(self):
         with TemporaryDirectory() as folder:
@@ -135,7 +142,7 @@ class SandboxTests(unittest.TestCase):
                 archived = json.loads((Session(session).directory / "outcome.json").read_bytes())
                 self.assertEqual(archived["status"], "failed")
             finally:
-                dispatch("reset", session=session)
+                dispatch("reset", session=session, confirm=True)
 
     def test_clean_profile_rejects_foreign_or_writable_storage(self):
         session = Session(uuid4().hex)
@@ -175,7 +182,7 @@ class SandboxTests(unittest.TestCase):
                                  {name: "ready" for name in ("backend", "facade", "main")})
                 self.assertEqual(dispatch("reset", session=session, preview=True)["resources"], ["backend"])
             finally:
-                self.assertEqual(dispatch("reset", session=session)["status"], "reset")
+                self.assertEqual(dispatch("reset", session=session, confirm=True)["status"], "reset")
 
             facade["endpoints"]["api"]["addresses"]["host"]["port"] = free_port()
             write_registry(root, data)
@@ -200,7 +207,7 @@ class SandboxTests(unittest.TestCase):
             try:
                 self.assertEqual(self.wait_for_start(session)["error"], error)
             finally:
-                dispatch("reset", session=session)
+                dispatch("reset", session=session, confirm=True)
 
             main["execution"] = {**original, "command": ["./missing-executable"]}
             write_registry(root, data)
@@ -256,7 +263,7 @@ class SandboxTests(unittest.TestCase):
                 self.assertEqual(original["dependency"], current["dependency"])
                 self.assertNotEqual(original["main"]["created"], current["main"]["created"])
             finally:
-                dispatch("reset", session=session)
+                dispatch("reset", session=session, confirm=True)
 
     def test_status_probes_a_live_process_and_recovers_after_http_error(self):
         with TemporaryDirectory() as folder:
@@ -281,7 +288,7 @@ class SandboxTests(unittest.TestCase):
                 status = dispatch("status", session=session)
                 self.assertEqual((status["status"], status["health"]["main"]["httpStatus"]), ("ready", 200))
             finally:
-                dispatch("reset", session=session)
+                dispatch("reset", session=session, confirm=True)
 
     def test_full_log_archive_keeps_masked_rotated_events_and_long_lines(self):
         with TemporaryDirectory() as folder:
@@ -366,4 +373,4 @@ class SandboxTests(unittest.TestCase):
                     if dispatch("status", session=session)["status"] in ("starting", "queued", "cancelling"):
                         dispatch("cancel", session=session)
                         self.wait_for_start(session)
-                    dispatch("reset", session=session)
+                    dispatch("reset", session=session, confirm=True)

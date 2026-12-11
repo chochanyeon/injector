@@ -51,11 +51,40 @@ def prepare_environment(*, check, mcp):
             "mcp": mcp, "composeVersion": compose.stdout.strip()}
 
 
-def main():
+def mcp_config(args):
+    if not PYTHON.is_file():
+        raise RuntimeError("Set up Injector's virtual environment with --mcp first.")
+    command = [str(ROOT / "injector.py"), "sandbox", "mcp", "--registry", str(Path(args.registry).resolve(strict=True))]
+    for option, paths in (("--project", [args.project] if args.project else []), ("--project-root", args.project_root),
+                          ("--scenario", args.scenario), ("--baseline", args.baseline)):
+        for path in paths:
+            command.extend([option, str(Path(path).resolve(strict=True))])
+    return {"mcpServers": {"injector-sandbox": {"command": str(PYTHON), "args": command}}}
+
+
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check prerequisites without installing packages.")
     parser.add_argument("--mcp", action="store_true", help="Include the optional stdio MCP dependencies.")
+    parser.add_argument("--mcp-config", action="store_true", help="Print Devin STDIO configuration with an absolute Python path.")
+    parser.add_argument("--registry")
+    parser.add_argument("--project")
+    for option in ("--project-root", "--scenario", "--baseline"):
+        parser.add_argument(option, action="append", default=[])
+    return parser
+
+
+def main():
+    parser = argument_parser()
     args = parser.parse_args()
+    if args.mcp_config:
+        if not args.registry:
+            parser.error("--mcp-config requires --registry")
+        try:
+            print(json.dumps(mcp_config(args), indent=2))
+        except (OSError, RuntimeError) as error:
+            parser.exit(1, f"{error}\n")
+        return 0
     result = {"schemaVersion": 1, "operation": "devin-setup"}
     try:
         result.update(prepare_environment(check=args.check, mcp=args.mcp))

@@ -15,7 +15,7 @@ python <injector>/injector.py sandbox start --registry <file> --project <checkou
 python <injector>/injector.py sandbox status --session <id>
 python <injector>/injector.py sandbox logs --session <id> --node <node> --limit 50 --wait-ms 2000
 python <injector>/injector.py sandbox reset --session <id> --preview
-python <injector>/injector.py sandbox reset --session <id>
+python <injector>/injector.py sandbox reset --session <id> --confirm
 ```
 
 stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로필, `--variant` 선택, 필요한 경우 `--scenario`를 전달한다. 사전 검사는 세션을 시작하지 않고 `plan`을 반환한다. 실패 시 종료 코드와 `error.code`, 해당하는 경우 `error.node`와 `error.port`를 반환한다. 대표 코드는 `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, `port_in_use`다. 현재 설정과 등록한 호스트 포트를 검사하며 빌드와 readiness probe는 실행할 때 진행한다. `queued`, `starting`, `cancelling` 동안 상태를 조회한다. 겹치는 시작은 `waitingForPort`에 프로토콜과 포트를 표시하며, 포트가 겹치지 않는 세션은 동시에 시작할 수 있다. 시작 순서가 돌아온 뒤에도 포트에 리스너가 있으면 `port_in_use`를 반환한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
@@ -68,15 +68,14 @@ IDE 없이 Spring Boot를 실행하려면 `"command": ["java", "-jar", "build/li
 
 ## MCP 클라이언트 연결
 
-Python 3.11 이상에서 선택 의존성을 설치한다. 클라이언트를 연결하기 전에 로컬 셸에서 `sandbox broker start`를 실행한다. 이 브로커는 MCP 클라이언트의 프로세스 트리 밖에서 동작하므로 연결이 끊겨도 세션을 다시 조회할 수 있다. MCP에서 실행하는 앱은 브로커 환경의 변수를 참조한다.
+Python 3.11 이상에서 선택 의존성을 설치한다. MCP의 첫 실행 또는 사전 검사에서 필요하면 분리된 루프백 브로커가 시작된다. MCP에서 실행하는 앱은 브로커 환경의 변수를 참조한다. 환경변수를 반영할 셸에서 `sandbox broker refresh`를 실행하면 기존 워커를 유지하면서 브로커를 교체한다. `sandbox doctor`는 브로커를 기동하지 않고 상태와 시작 정보를 보여준다.
 
 ```text
 python -m pip install -r requirements-mcp.txt
-python injector.py sandbox broker start
-python injector.py sandbox mcp --registry <file> --project <checkout>
+python injector.py sandbox mcp --registry <file> --project <checkout> --project-root <worktree-directory>
 ```
 
-마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. `--scenario <file>`을 반복해 여러 시나리오 경로를 승인할 수 있다. 첫 번째는 시작 시 기본값이다. `sandbox_verify`는 승인 경로를 받고 `sandbox_verifications`는 이력을 조회한다. 비교용 기준에는 `--baseline <observation.json>`을 지정한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. `sandbox_start` 전에 `sandbox_check`를 호출한다. 실행, 재시도, 재시작, 목록 조회 도구는 브로커 환경을 사용한다. Injector를 업데이트한 뒤 기존 브로커를 재시작한다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
+[Devin 설정 생성기](devin.ko.md)로 가상 환경 Python을 지정한다. MCP 호출의 `project` 인자로 승인 루트에 속한 체크아웃을 선택한다. 세션 명령은 세션 ID에서 체크아웃을 찾아 범위를 다시 검사한다. `--scenario <file>`과 `--baseline <observation.json>`을 반복해 `sandbox_verify`에서 선택할 입력을 승인한다. Injector 업데이트 후 기존 브로커를 새로고침한다. CLI와 MCP 모두 RESET의 기본 동작은 미리보기다. 목록을 확인한 뒤 CLI `--confirm` 또는 MCP `confirm=true`로 적용한다.
 
 ## 실행 범위 확인
 

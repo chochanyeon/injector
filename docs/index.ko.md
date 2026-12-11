@@ -77,6 +77,7 @@
 | [T-620](work-items/T-620.ko.md) | 샌드박스 도그푸딩 수정 | 워크로드 소유권, 사전 검사, Spring 기동 | 구현 · [운영 가이드](agent-runtime.ko.md) | 로컬 Podman과 Spring Boot 검증, 회사 registry 확인 대기 |
 | [T-630](work-items/T-630.ko.md) | 샌드박스 생명주기와 소유권 진단 | 재시도·재시작·취소·목록과 범위별 시작 | 구현 · [운영 가이드](agent-runtime.ko.md) | Windows Podman·MCP 검증, Wing 확인 대기 |
 | [T-640](work-items/T-640.ko.md) | 샌드박스 health·진단·검증 실행 | readiness 재검사, 전체 로그, 반복 검증 | 구현 · [운영 가이드](agent-runtime.ko.md) | Windows·Podman 검증, Wing 확인 대기 |
+| [T-650](work-items/T-650.ko.md) | Devin 설정·워크트리 범위·RESET 계약 | MCP 설정 생성, 브로커 생명주기, 명시적 확인 | 구현 · [Devin 가이드](devin.ko.md) | CLI·STDIO 검증, Wing 확인 대기 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

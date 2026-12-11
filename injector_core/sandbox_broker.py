@@ -9,13 +9,12 @@ import subprocess
 import sys
 from threading import Thread
 import time
-from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 import psutil
 
 from . import runtime
-from .sandbox import ROOT, SandboxError, _private_file, _read, _worker_alive, _write, dispatch
+from .sandbox import ROOT, SandboxError, _diagnostic, _launch_lock, _private_file, _read, _worker_alive, _write, dispatch
 
 
 DIRECTORY = ROOT / ".local" / "sandbox-broker"
@@ -49,30 +48,52 @@ def _runtime_metadata():
             "containerConnectionConfigured": any(key in os.environ for key in ("CONTAINER_HOST", "CONTAINER_CONNECTION"))}
 
 
-def _request(operation, body=None):
-    record = _record()
+def _request(operation, body=None, *, record=None):
+    record = record or _record()
     if record is None:
         raise SandboxError("broker_unavailable", "start injector.py sandbox broker start outside the MCP client")
     url = f"http://127.0.0.1:{record['port']}/{operation}"
     request = Request(url, json.dumps(body or {}).encode("utf-8"),
                       headers={"Authorization": "Bearer " + record["token"], "Content-Type": "application/json"})
     try:
-        with build_opener(ProxyHandler({})).open(request, timeout=300 if operation in ("check", "list", "doctor") else 6) as response:
+        timeout = 300 if operation in ("check", "list", "doctor") else 2 if operation == "health" else 6
+        with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             return json.load(response)
-    except (URLError, TimeoutError) as error:
+    except (OSError, ValueError) as error:
         raise SandboxError("broker_unavailable", "could not reach the local sandbox broker") from error
+
+
+def broker_health():
+    record = None
+    try:
+        record = _record()
+        if record is None:
+            return _public_status("stopped")
+        return _request("health", record=record)
+    except (OSError, ValueError) as error:
+        return {**_public_status("unreachable", record), "error": _diagnostic(error, "broker_unavailable")}
 
 
 def mcp_launch(operation, scope, **options):
     try:
+        if operation in ("list", "doctor"):
+            if record := _record():
+                try:
+                    return _request(operation, {**options, "scope": scope}, record=record)
+                except SandboxError:
+                    pass
+            return dispatch(operation, scope=scope, **options)
+        if _record() is None:
+            _manage("start", automatic=True)
         return _request(operation, {**options, "scope": scope})
-    except SandboxError as error:
+    except (OSError, ValueError) as error:
         return {"schemaVersion": 1, "operation": operation, "status": "error",
-                "error": {"code": error.code, "message": str(error)}}
+                "error": _diagnostic(error, "broker_unavailable"), "diagnostics": {"brokerLog": str(DIAGNOSTICS)}}
 
 
 def _serve():
     token = secrets.token_urlsafe(32)
+    launch_source = os.environ.pop("INJECTOR_INTERNAL_BROKER_SOURCE", "cli")
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -89,6 +110,8 @@ def _serve():
                 return
             if self.path == "/stop":
                 result = {"status": "stopped"}
+            elif self.path == "/health":
+                result = _public_status("running", record)
             elif self.path in ("/start", "/check", "/restart", "/restart-target", "/list", "/doctor"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
@@ -113,61 +136,72 @@ def _serve():
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         metadata = _runtime_metadata()
-        _write(RECORD, {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
-                        "port": server.server_port, "token": token, "runtime": metadata})
+        metadata["launchSource"] = launch_source
+        record = {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
+                  "port": server.server_port, "token": token, "runtime": metadata}
+        _write(RECORD, record)
         print(f"Broker start pid={os.getpid()} revision={metadata['revision']}", file=sys.stderr, flush=True)
         server.serve_forever()
 
 
-def _start():
-    runtime._artifact_path(ROOT, RECORD)
-    runtime._artifact_path(ROOT, DIAGNOSTICS)
-    DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with runtime._lock(DIRECTORY):
-        if record := _record():
-            return _public_status("running", record)
-        flags = subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+def _spawn(automatic):
+    flags = subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+    if automatic and os.name == "nt":
+        flags |= subprocess.CREATE_BREAKAWAY_FROM_JOB
+    try:
         with open(DIAGNOSTICS, "ab", opener=_private_file) as output:
             process = subprocess.Popen([sys.executable, str(ROOT / "injector.py"), "sandbox", "broker", "_serve"],
                                        cwd=ROOT, creationflags=flags, start_new_session=os.name != "nt",
+                                       env={**os.environ, "INJECTOR_INTERNAL_BROKER_SOURCE": "mcp" if automatic else "cli"},
                                        stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
-        Thread(target=process.wait, daemon=True).start()
-        deadline = time.monotonic() + 6
-        while time.monotonic() < deadline and process.poll() is None:
-            if record := _record():
+    except OSError as error:
+        if automatic and os.name == "nt" and getattr(error, "winerror", None) == 5:
+            raise SandboxError("broker_external_required", "run sandbox broker start from a shell outside the MCP client") from error
+        raise
+    Thread(target=process.wait, daemon=True).start()
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline and process.poll() is None:
+        if record := _record():
+            return _public_status("running", record)
+        time.sleep(0.1)
+    raise SandboxError("broker_unavailable", "local sandbox broker did not start")
+
+
+def _manage(action, automatic=False):
+    runtime._artifact_path(ROOT, RECORD)
+    runtime._artifact_path(ROOT, DIAGNOSTICS)
+    if action == "stop" and not DIRECTORY.is_dir():
+        return _public_status("stopped")
+    DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with _launch_lock(DIRECTORY, timeout=15):
+        record = _record()
+        if record is not None:
+            if action == "start":
                 return _public_status("running", record)
-            time.sleep(0.1)
-        raise SandboxError("broker_unavailable", "local sandbox broker did not start")
+            _request("stop", record=record)
+            deadline = time.monotonic() + 6
+            while _record() is not None:
+                if time.monotonic() >= deadline:
+                    raise SandboxError("broker_unavailable", "local sandbox broker did not exit")
+                time.sleep(0.1)
+        if action == "stop":
+            return _public_status("stopped")
+        return _spawn(automatic)
 
 
-def _stop():
-    with runtime._lock(DIRECTORY):
-        if _record() is None:
-            return {"status": "stopped"}
-        _request("stop")
-        deadline = time.monotonic() + 6
-        while _record() is not None:
-            if time.monotonic() >= deadline:
-                raise SandboxError("broker_unavailable", "local sandbox broker did not exit")
-            time.sleep(0.1)
-        return {"status": "stopped"}
+def argument_parser():
+    parser = argparse.ArgumentParser(prog="injector.py sandbox broker")
+    parser.add_argument("action", choices=("start", "status", "stop", "refresh", "_serve"))
+    return parser
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="injector.py sandbox broker")
-    parser.add_argument("action", choices=("start", "status", "stop", "_serve"))
-    action = parser.parse_args(argv).action
+    action = argument_parser().parse_args(argv).action
     if action == "_serve":
         return _serve()
     try:
-        if action == "start":
-            result = _start()
-        elif action == "stop" and DIRECTORY.is_dir():
-            result = _stop()
-        else:
-            record = _record()
-            result = _public_status("running" if record else "stopped", record)
+        result = broker_health() if action == "status" else _manage(action)
     except (OSError, ValueError) as error:
         result = {**_public_status("error"), "error": str(error)}
     print(json.dumps({"schemaVersion": 1, "operation": "broker", **result}))
-    return int(result["status"] == "error")
+    return int(result["status"] in ("error", "unreachable"))

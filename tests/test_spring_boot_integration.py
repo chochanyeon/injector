@@ -132,7 +132,7 @@ class SpringBootIntegrationTest(unittest.TestCase):
                 self.assertIn("secret-redaction-probe <redacted>", [entry["text"] for entry in logs["events"]])
                 self.assertNotIn(secret, json.dumps(logs))
             finally:
-                self.assertEqual(dispatch("reset", session=session)["status"], "reset")
+                self.assertEqual(dispatch("reset", session=session, confirm=True)["status"], "reset")
             self.assertFalse(config.exists())
 
 

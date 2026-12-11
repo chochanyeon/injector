@@ -4,26 +4,68 @@ from pathlib import Path
 from typing import Any
 
 from .registry import registry_path, source_project
-from .sandbox import dispatch
+from .sandbox import SandboxError, _diagnostic, _session, dispatch
 from .sandbox_broker import mcp_launch
 
 
-def create_server(registry, project=None, scenario=None, baseline=None):
+def _paths(entries):
+    return [str(Path(path).resolve(strict=True)) for path in ([entries] if isinstance(entries, str) else entries or [])]
+
+
+def create_server(registry, project=None, scenario=None, baseline=None, project_root=None):
     from mcp.server import MCPServer
 
     root = source_project(project, registry=registry)
-    scope = {"registry": str(registry_path(root, registry)), "project": str(root)}
-    approved = [str(Path(path).resolve(strict=True)) for path in ([scenario] if isinstance(scenario, str) else scenario or [])]
-    baseline = str(Path(baseline).resolve(strict=True)) if baseline else None
+    registry_scope = {"registry": str(registry_path(root, registry))}
+    project_roots = [Path(path) for path in _paths(project_root)]
+    if not root.is_dir() or any(not path.is_dir() for path in project_roots):
+        raise SandboxError("project_path", "the default project and approved project roots must be directories")
+    approved = _paths(scenario)
+    baselines = _paths(baseline)
     server = MCPServer("Injector Sandbox")
 
-    def scenario_call(operation, scenario, *, broker=False, use_default=False, **options):
-        chosen = str(Path(scenario).resolve()) if scenario else approved[0] if use_default and approved else None
-        if chosen and chosen not in approved:
-            return {"schemaVersion": 1, "operation": operation, "status": "error",
-                    "error": {"code": "scenario_not_approved", "message": "select one of the configured MCP scenarios"}}
-        call = mcp_launch if broker else dispatch
-        return call(operation, scope=scope, scenario=chosen, **options)
+    def select_project(project, session):
+        if session is not None:
+            session_project = Path(_session(session, registry_scope).state["input"]["project"]).resolve()
+            if project is not None and Path(project).resolve() != session_project:
+                raise SandboxError("unknown_session", "sandbox session not found in the selected checkout")
+            chosen = session_project
+        else:
+            chosen = Path(project).resolve() if project is not None else root
+        if chosen != root and not any(chosen.is_relative_to(parent) for parent in project_roots):
+            if session is not None:
+                raise SandboxError("unknown_session", "sandbox session not found in an approved checkout")
+            raise SandboxError("project_not_approved", "select a checkout within a configured project root")
+        if session is None and not chosen.is_dir():
+            raise SandboxError("project_path", "selected checkout does not exist")
+        return str(chosen)
+
+    def call(operation, *, project=None, session=None, broker=False, **options):
+        try:
+            scope = {**registry_scope, "project": select_project(project, session)}
+            if session is not None:
+                options["session"] = session
+            if "scenario" in options:
+                chosen = options["scenario"]
+                if chosen is not None:
+                    chosen = str(Path(chosen).resolve())
+                    if chosen not in approved:
+                        raise SandboxError("scenario_not_approved", "select one of the configured MCP scenarios")
+                elif operation in ("check", "start") and approved:
+                    chosen = approved[0]
+                options["scenario"] = chosen
+            if operation == "verify":
+                selected = options.pop("baseline")
+                if selected is not None:
+                    selected = str(Path(selected).resolve())
+                    if selected not in baselines:
+                        raise SandboxError("baseline_not_approved", "select one of the configured MCP baselines")
+                elif baselines:
+                    selected = baselines[0]
+                options.update(baseline=selected, allowed_scenarios=approved)
+            return (mcp_launch if broker else dispatch)(operation, scope=scope, **options)
+        except (OSError, ValueError) as error:
+            return {"schemaVersion": 1, "operation": operation, "status": "error", "error": _diagnostic(error, "scope_error")}
 
     @server.tool()
     def sandbox_capabilities() -> dict[str, Any]:
@@ -32,86 +74,96 @@ def create_server(registry, project=None, scenario=None, baseline=None):
 
     @server.tool()
     def sandbox_check(target: str, profile: str | None = None,
-                      variants: list[str] | None = None, scenario: str | None = None) -> dict[str, Any]:
+                      variants: list[str] | None = None, scenario: str | None = None,
+                      project: str | None = None) -> dict[str, Any]:
         """Check the plan and launch requirements in the broker environment without starting a session."""
-        return scenario_call("check", scenario, broker=True, use_default=True, target=target, profile=profile, variant=variants)
+        return call("check", project=project, scenario=scenario, broker=True, target=target, profile=profile, variant=variants)
 
     @server.tool()
     def sandbox_start(target: str, profile: str | None = None, request_id: str | None = None,
-                      variants: list[str] | None = None, retry: bool = False, scenario: str | None = None) -> dict[str, Any]:
+                      variants: list[str] | None = None, retry: bool = False, scenario: str | None = None,
+                      project: str | None = None) -> dict[str, Any]:
         """Admit a start once. Set retry=true with the original request_id to repeat a failed attempt."""
-        return scenario_call("start", scenario, broker=True, use_default=True, target=target, profile=profile,
-                             request_id=request_id, variant=variants, retry=retry)
+        return call("start", project=project, scenario=scenario, broker=True, target=target, profile=profile,
+                    request_id=request_id, variant=variants, retry=retry)
 
     @server.tool()
     def sandbox_restart(session: str, scenario: str | None = None) -> dict[str, Any]:
         """Start a new attempt under the same session ID and preserve named volumes, scratch and evidence."""
-        return scenario_call("restart", scenario, broker=True, session=session)
+        return call("restart", scenario=scenario, broker=True, session=session)
 
     @server.tool()
     def sandbox_restart_target(session: str, scenario: str | None = None) -> dict[str, Any]:
         """Replace the managed target while retaining its running dependencies."""
-        return scenario_call("restart-target", scenario, broker=True, session=session)
+        return call("restart-target", scenario=scenario, broker=True, session=session)
 
     @server.tool()
     def sandbox_cancel(session: str) -> dict[str, Any]:
         """Request rollback of a queued or starting sandbox attempt and poll status until cancelled."""
-        return dispatch("cancel", scope=scope, session=session)
+        return call("cancel", session=session)
 
     @server.tool()
-    def sandbox_list() -> dict[str, Any]:
+    def sandbox_list(project: str | None = None) -> dict[str, Any]:
         """List the sandbox sessions and resources for this configured registry and checkout."""
-        return mcp_launch("list", scope)
+        return call("list", project=project, broker=True)
 
     @server.tool()
-    def sandbox_doctor(session: str | None = None) -> dict[str, Any]:
+    def sandbox_doctor(session: str | None = None, project: str | None = None) -> dict[str, Any]:
         """Compare sandbox and legacy prepare records with actual processes, containers and listeners."""
-        return mcp_launch("doctor", scope, session=session)
+        return call("doctor", project=project, broker=True, session=session)
 
     @server.tool()
     def sandbox_status(session: str) -> dict[str, Any]:
         """Read startup progress, readiness and any verification report."""
-        return dispatch("status", scope=scope, session=session)
+        return call("status", session=session)
 
     @server.tool()
     def sandbox_logs(session: str, node: str | None = None, cursor: str | None = None,
                      limit: int = 100, wait_ms: int = 0) -> dict[str, Any]:
         """Read bounded application output. Continue with the returned cursor."""
-        return dispatch("logs", scope=scope, session=session, node=node, cursor=cursor, limit=limit, wait_ms=wait_ms)
+        return call("logs", session=session, node=node, cursor=cursor, limit=limit, wait_ms=wait_ms)
 
     @server.tool()
-    def sandbox_verify(session: str, scenario: str | None = None, request_id: str | None = None) -> dict[str, Any]:
+    def sandbox_verify(session: str, scenario: str | None = None, request_id: str | None = None,
+                       baseline: str | None = None) -> dict[str, Any]:
         """Create a verification run for an approved scenario and return its run ID."""
-        return scenario_call("verify", scenario, session=session, baseline=baseline, request_id=request_id,
-                             allowed_scenarios=approved)
+        return call("verify", scenario=scenario, session=session, baseline=baseline, request_id=request_id)
 
     @server.tool()
     def sandbox_verifications(session: str, run: str | None = None) -> dict[str, Any]:
         """Read the verification history or one run ID, including its report paths."""
-        return dispatch("verifications", scope=scope, session=session, run=run)
+        return call("verifications", session=session, run=run)
 
     @server.tool()
     def sandbox_stop(session: str) -> dict[str, Any]:
         """Remove workloads while preserving named volumes, process scratch and evidence."""
-        return dispatch("stop", scope=scope, session=session)
+        return call("stop", session=session)
 
     @server.tool()
-    def sandbox_reset(session: str, preview: bool = True) -> dict[str, Any]:
-        """Inspect or remove session-owned state. Use preview=false to apply."""
-        return dispatch("reset", scope=scope, session=session, preview=preview)
+    def sandbox_reset(session: str, confirm: bool = False, preview: bool | None = None) -> dict[str, Any]:
+        """Preview session-owned state by default. Use confirm=true to apply the reset."""
+        return call("reset", session=session, confirm=confirm, preview=preview)
 
     return server
 
 
-def main(argv):
+def argument_parser():
     parser = argparse.ArgumentParser(prog="injector.py sandbox mcp")
     parser.add_argument("--registry", required=True)
     parser.add_argument("--project")
+    parser.add_argument("--project-root", action="append")
     parser.add_argument("--scenario", action="append")
-    parser.add_argument("--baseline")
+    parser.add_argument("--baseline", action="append")
+    return parser
+
+
+def main(argv):
+    parser = argument_parser()
     args = parser.parse_args(argv)
     try:
         server = create_server(**vars(args))
     except ImportError:
         parser.exit(2, "Install requirements-mcp.txt with Python 3.11 or later.\n")
+    except (OSError, ValueError) as error:
+        parser.exit(2, f"{error}\n")
     server.run(transport="stdio")

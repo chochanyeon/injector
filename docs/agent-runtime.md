@@ -15,7 +15,7 @@ python <injector>/injector.py sandbox start --registry <file> --project <checkou
 python <injector>/injector.py sandbox status --session <id>
 python <injector>/injector.py sandbox logs --session <id> --node <node> --limit 50 --wait-ms 2000
 python <injector>/injector.py sandbox reset --session <id> --preview
-python <injector>/injector.py sandbox reset --session <id>
+python <injector>/injector.py sandbox reset --session <id> --confirm
 ```
 
 Read the single JSON response from stdout. Use the same profile, `--variant` selections and, if applicable, `--scenario` for `check` and `start`. A successful check returns `plan` and starts no session. An error returns a nonzero exit and `error.code`, with `error.node` and `error.port` when applicable. Common codes include `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, and `port_in_use`. Check tests registered host ports and current configuration. Builds and readiness probes happen at launch. Poll status while it is `queued`, `starting`, or `cancelling`. An overlapping launch shows `waitingForPort` with the protocol and port. Disjoint port sets can start together. A listener that still occupies a claimed port after startup admission produces `port_in_use`. For `failed` or `degraded`, inspect the affected node and its dependency logs. A `debug-ready` result links to a generated IntelliJ configuration for the operator.
@@ -68,15 +68,14 @@ For headless Spring Boot, register a process whose command begins with `java`, f
 
 ## Connect an MCP client
 
-Install the optional MCP requirements with Python 3.11 or newer. Run `sandbox broker start` in the local shell before connecting a client. This starts a loopback launcher outside the client's subprocess tree, so a client disconnect leaves the sandbox worker reachable. Registry environment references for MCP-launched apps come from the broker's environment.
+Install the optional MCP requirements with Python 3.11 or newer. The first launch or check from MCP starts a detached loopback broker when needed. Registry environment references for MCP-launched apps come from that broker. Use `sandbox broker refresh` from the shell with the intended environment to replace the broker. Existing detached workers keep running. `sandbox doctor` reports broker status and startup metadata without starting it.
 
 ```text
 python -m pip install -r requirements-mcp.txt
-python injector.py sandbox broker start
-python injector.py sandbox mcp --registry <file> --project <checkout>
+python injector.py sandbox mcp --registry <file> --project <checkout> --project-root <worktree-directory>
 ```
 
-Configure the last command as the client's stdio command. Repeat `--scenario <file>` to approve multiple scenario paths for the client. The first is the default at startup. `sandbox_verify` accepts an approved path and `sandbox_verifications` reads the history. For parity, configure `--baseline <observation.json>`. The connection can operate on sessions for that registry and checkout. Call `sandbox_check` before `sandbox_start`. Launch, retry, restart and inventory tools use the broker's environment. Restart an existing broker after updating Injector. RESET previews by default in MCP. Use `preview=false` to confirm the listed scope.
+Use the setup script's [generated Devin configuration](devin.md) to select the virtual environment Python. An MCP client can send `project` to choose a checkout within the approved roots. Session operations resolve the checkout from the session ID and check its scope. Repeat `--scenario <file>` and `--baseline <observation.json>` to approve selectable inputs for `sandbox_verify`. Refresh an existing broker after updating Injector. RESET previews by default in both interfaces. Review the listed scope, then use CLI `--confirm` or MCP `confirm=true` to apply.
 
 ## Establish the run context
 

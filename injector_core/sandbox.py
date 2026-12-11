@@ -809,6 +809,9 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
             process_ids.update(processes)
     result = {"status": "ok", "sessions": records}
     if doctor:
+        from .sandbox_broker import broker_health
+
+        result["broker"] = broker_health()
         if "project" in filters or not filters or not locations:
             path = filters.get("registry")
             try:
@@ -925,8 +928,15 @@ def dispatch(operation, *, scope=None, **options):
                 result = verify(session, **options)
             elif operation == "verifications":
                 result = verifications(session, **options)
-            elif operation in ("stop", "reset"):
-                result = cleanup(session, reset=operation == "reset", **options)
+            elif operation == "stop":
+                result = cleanup(session)
+            elif operation == "reset":
+                confirm, preview = options.get("confirm", False), options.get("preview")
+                if preview is False and confirm is not True:
+                    raise SandboxError("confirmation_required", "RESET requires explicit confirmation")
+                if preview is True and confirm is True:
+                    raise SandboxError("conflicting_reset_options", "choose preview or confirmation")
+                result = cleanup(session, reset=True, preview=confirm is not True)
             elif operation in ("restart", "restart-target"):
                 result = restart(session, target_only=operation == "restart-target", **options)
             elif operation == "cancel":
@@ -938,15 +948,7 @@ def dispatch(operation, *, scope=None, **options):
         return {**reply, "status": "error", "error": _diagnostic(error, "invalid_plan" if operation == "check" else "runtime_error")}
 
 
-def main(argv):
-    if argv[:1] == ["_worker"] and len(argv) == 2:
-        return _worker(argv[1])
-    if argv[:1] == ["mcp"]:
-        from .sandbox_mcp import main as mcp_main
-        return mcp_main(argv[1:])
-    if argv[:1] == ["broker"]:
-        from .sandbox_broker import main as broker_main
-        return broker_main(argv[1:])
+def argument_parser():
     parser = argparse.ArgumentParser(prog="injector.py sandbox",
                                      epilog="MCP setup: sandbox broker --help and sandbox mcp --help")
     sub = parser.add_subparsers(dest="operation", required=True)
@@ -984,8 +986,22 @@ def main(argv):
         elif operation in ("restart", "restart-target"):
             command.add_argument("--scenario")
         elif operation == "reset":
-            command.add_argument("--preview", action="store_true")
-    options = vars(parser.parse_args(argv))
+            reset = command.add_mutually_exclusive_group()
+            reset.add_argument("--preview", action="store_true", default=None)
+            reset.add_argument("--confirm", action="store_true", help="apply the reset to session-owned resources")
+    return parser
+
+
+def main(argv):
+    if argv[:1] == ["_worker"] and len(argv) == 2:
+        return _worker(argv[1])
+    if argv[:1] == ["mcp"]:
+        from .sandbox_mcp import main as mcp_main
+        return mcp_main(argv[1:])
+    if argv[:1] == ["broker"]:
+        from .sandbox_broker import main as broker_main
+        return broker_main(argv[1:])
+    options = vars(argument_parser().parse_args(argv))
     result = dispatch(options.pop("operation"), **options)
     print(json.dumps(result, ensure_ascii=True))
     return int(result.get("status") in ("error", "failed", "cleanup_failed"))

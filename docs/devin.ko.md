@@ -18,7 +18,7 @@ python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --check
 
 새 Cloud 세션에서 스킬을 쓰려면 **Customize → Plugins → Add plugin → From repository**를 연다. 저장소는 `chochanyeon/injector`, 하위 폴더는 `plugins/injector-sandbox`로 지정한다. 다음 세션에서 `/injector-sandbox:operate-injector-sandbox`를 호출하고 Injector 체크아웃, registry, 앱, 프로필을 전달한다. [Devin 플러그인 설치](https://docs.devin.ai/product-guides/plugins#from-a-repository-a-zip-or-the-editor)
 
-CLI는 Devin VM 안에서 직접 실행된다. Devin Cloud에 MCP 도구를 연결할 때는 Python 3.11 이상에서 `devin_setup.py --mcp`로 선택 의존성을 설치한다. 앱을 시작할 계정과 환경이 적용된 세션 셸에서 `sandbox broker start`를 실행한다. **Customize → MCPs**에서 **STDIO**를 추가한다. 명령은 VM의 가상 환경 Python으로 지정하고, 인자는 VM의 `injector.py` 경로 뒤에 `sandbox mcp --registry <file> --project <checkout>`를 붙인다. Devin 세션에서 `sandbox_capabilities` 호출로 연결을 확인한다. [Devin Cloud 사용자 정의 MCP](https://docs.devin.ai/work-with-devin/mcp#setting-up-a-custom-mcp-server)
+CLI는 Devin VM 안에서 직접 실행된다. Cloud에 MCP 도구를 연결하려면 아래 명령을 VM에서 실행해 STDIO 설정을 생성한다. **Customize → MCPs**에서 **STDIO**를 추가하고 출력의 `command`와 `args`를 입력한다. Devin 세션에서 `sandbox_capabilities` 호출로 연결을 확인한다. [Devin Cloud 사용자 정의 MCP](https://docs.devin.ai/work-with-devin/mcp#setting-up-a-custom-mcp-server)
 
 ## 로컬 Devin CLI
 
@@ -30,13 +30,15 @@ devin plugins install chochanyeon/injector#plugins/injector-sandbox
 
 기본 설치 범위는 Devin 개인 계정이다. 현재 머신에만 설치하려면 `--local`을 추가한다. [Devin 플러그인 설치 범위](https://docs.devin.ai/product-guides/plugins#from-the-cli)
 
-Devin을 실행하는 환경에 `INJECTOR_ROOT`와 `INJECTOR_REGISTRY`를 절대 경로로 지정한다. 다른 워크트리를 쓰려면 `INJECTOR_PROJECT`를 지정한다. 플러그인은 `PATH`에 있는 `python`으로 런처를 실행한다. 런처는 기본적으로 Injector의 가상 환경 Python을 사용한다. `INJECTOR_PYTHON`, `INJECTOR_SCENARIO`, `INJECTOR_BASELINE`도 선택해 지정할 수 있다. 그 가상 환경에 MCP 의존성을 설치하고 Devin 세션을 열기 전에 브로커를 시작한다. 이후 `/injector-sandbox:operate-injector-sandbox`를 호출한다.
+플러그인은 `/injector-sandbox:operate-injector-sandbox`를 설치한다. MCP 항목은 해당 머신의 체크아웃과 승인 경로로 한 번 생성한다. 출력은 가상 환경 Python의 절대 경로를 사용하므로 macOS에서 `PATH`에 `python3`만 있어도 사용할 수 있다. Windows에서는 환경 설정에 사용한 Python 또는 `.venv/Scripts/python.exe`로 같은 생성기를 실행한다.
 
-MCP를 직접 등록하려면 서버를 적용할 프로젝트에서 아래 명령을 실행한다. `$INJECTOR_PYTHON`에는 설정 스크립트가 반환한 Python 경로를 넣는다.
+`INJECTOR_ROOT`, `INJECTOR_REGISTRY`, `INJECTOR_PROJECT`에 Injector 체크아웃, 검토한 registry, 기본 앱 체크아웃을 지정한다.
 
 ```bash
-"$INJECTOR_PYTHON" "$INJECTOR_ROOT/injector.py" sandbox broker start
-devin mcp add -s local injector-sandbox -- "$INJECTOR_PYTHON" "$INJECTOR_ROOT/injector.py" sandbox mcp --registry "$INJECTOR_REGISTRY"
+python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --mcp
+python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --mcp-config --registry "$INJECTOR_REGISTRY" --project "$INJECTOR_PROJECT"
 ```
 
-워크트리를 따로 지정하려면 `--project`를 추가한다. MCP에서 검증을 사용하려면 검토된 `--scenario`와 필요한 경우 `--baseline`을 지정한다. 앱이 참조할 환경변수를 바꾼 뒤에는 해당 셸에서 `sandbox broker stop`을 실행한 다음 `sandbox broker start`를 실행한다. [Devin CLI MCP 설정](https://docs.devin.ai/cli/extensibility/mcp/configuration)
+여러 워크트리에서 사용하려면 생성된 `mcpServers` 항목을 macOS의 `~/.config/devin/mcp_config.json` 또는 Windows의 `%APPDATA%\devin\mcp_config.json`에 합친다. 다른 플랫폼과 설정 범위는 [Devin CLI MCP 설정](https://docs.devin.ai/cli/extensibility/mcp/configuration)을 참고한다.
+
+`--project-root <directory>`를 한 번 이상 추가해 다른 체크아웃을 승인할 수 있다. check, start, list, doctor의 `project` 인자로 선택한다. 기본 체크아웃은 항상 포함된다. 검증에 사용할 `--scenario <file>`, `--baseline <file>`도 승인한다. 첫 실행 요청에서 MCP 프로세스의 환경으로 브로커를 시작한다. `sandbox_doctor`에서 브로커 연결과 시작 정보를 확인한다. 환경변수 변경을 반영하려면 해당 셸에서 `sandbox broker refresh`를 실행한다. Windows에서 `broker_external_required`가 나오면 그 셸에서 `sandbox broker start`를 실행한 뒤 MCP 도구를 사용한다.

@@ -125,7 +125,7 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual([entry["attempt"] for entry in history["runs"]], [1, 2, 2])
             self.assertEqual(history["latest"], outputs[1]["runId"])
         finally:
-            dispatch("reset", session=session)
+            dispatch("reset", session=session, confirm=True)
 
     def test_same_target_response_can_hide_a_changed_dependency_request(self):
         baseline = self.record("before.json")

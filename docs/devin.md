@@ -18,7 +18,7 @@ The script installs Injector's Python dependencies into its checkout's virtual e
 
 To make the skill available in new Cloud sessions, open **Customize → Plugins → Add plugin → From repository**. Enter `chochanyeon/injector` and the subdirectory `plugins/injector-sandbox`. In the next session, use `/injector-sandbox:operate-injector-sandbox` and provide the Injector checkout, registry, app and profile. [Devin plugin installation](https://docs.devin.ai/product-guides/plugins#from-a-repository-a-zip-or-the-editor)
 
-The CLI workflow runs directly inside the Devin VM. To enable tools through Devin Cloud, prepare optional dependencies with `devin_setup.py --mcp` using Python 3.11 or later. Start `sandbox broker start` in the session shell under the account and environment that need to launch the apps. In **Customize → MCPs**, add a custom **STDIO** server. Use the VM's virtual environment Python as the command and pass the VM path to `injector.py` followed by `sandbox mcp --registry <file> --project <checkout>`. Verify discovery with `sandbox_capabilities` inside the Devin session. [Devin Cloud custom MCP](https://docs.devin.ai/work-with-devin/mcp#setting-up-a-custom-mcp-server)
+The CLI workflow runs directly inside the Devin VM. To enable tools in Cloud, generate the STDIO configuration on that VM using the commands below. In **Customize → MCPs**, add a custom **STDIO** server with the generated `command` and `args`. Verify discovery with `sandbox_capabilities` inside the session. [Devin Cloud custom MCP](https://docs.devin.ai/work-with-devin/mcp#setting-up-a-custom-mcp-server)
 
 ## Devin CLI on the host
 
@@ -30,13 +30,15 @@ devin plugins install chochanyeon/injector#plugins/injector-sandbox
 
 The install uses your personal Devin scope. Add `--local` to keep it on this machine. [Devin plugin scopes](https://docs.devin.ai/product-guides/plugins#from-the-cli)
 
-Set absolute paths for `INJECTOR_ROOT` and `INJECTOR_REGISTRY` in the host running Devin. Set `INJECTOR_PROJECT` to override the checkout. The plugin starts its launcher with `python` from `PATH`. The launcher uses Injector's virtual environment Python by default. Optional inputs are `INJECTOR_PYTHON`, `INJECTOR_SCENARIO` and `INJECTOR_BASELINE`. Install MCP dependencies in that virtual environment and start the broker before opening the Devin session. Then invoke `/injector-sandbox:operate-injector-sandbox`.
+The plugin installs `/injector-sandbox:operate-injector-sandbox`. Generate the MCP entry once on each machine using the machine's checkout and approved paths. The output uses the virtual environment's absolute Python executable and works with a `python3`-only path on macOS. On Windows, run the same generator with the setup Python or `.venv/Scripts/python.exe`.
 
-For a direct MCP connection, run from the project where the server should be configured. Substitute `$INJECTOR_PYTHON` with the path reported by setup.
+Set `INJECTOR_ROOT`, `INJECTOR_REGISTRY` and `INJECTOR_PROJECT` to the Injector checkout, reviewed registry, and default application checkout.
 
 ```bash
-"$INJECTOR_PYTHON" "$INJECTOR_ROOT/injector.py" sandbox broker start
-devin mcp add -s local injector-sandbox -- "$INJECTOR_PYTHON" "$INJECTOR_ROOT/injector.py" sandbox mcp --registry "$INJECTOR_REGISTRY"
+python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --mcp
+python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --mcp-config --registry "$INJECTOR_REGISTRY" --project "$INJECTOR_PROJECT"
 ```
 
-Add `--project` when using a worktree override. Pass a reviewed `--scenario` and optional `--baseline` to enable MCP verification. After changing the environment variables its workers should receive, run `sandbox broker stop` and then `sandbox broker start` from the intended shell. [Devin CLI MCP configuration](https://docs.devin.ai/cli/extensibility/mcp/configuration)
+Merge the generated `mcpServers` entry into `~/.config/devin/mcp_config.json` on macOS or `%APPDATA%\devin\mcp_config.json` on Windows to use it across worktrees. For other platforms and scopes, see the [Devin CLI MCP configuration](https://docs.devin.ai/cli/extensibility/mcp/configuration).
+
+Add one or more `--project-root <directory>` entries to approve alternate checkouts. Use `project` in check, start, list, or doctor to select one. The default checkout is always included. Add reviewed `--scenario <file>` and `--baseline <file>` entries for verification. The first launch request starts the broker with the MCP process's environment. Check `sandbox_doctor` for broker health and startup metadata. To apply changed environment variables, run `sandbox broker refresh` from the intended shell. If Windows reports `broker_external_required`, run `sandbox broker start` from that shell before calling the MCP tools.

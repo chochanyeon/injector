@@ -58,6 +58,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Sandbox runtime dogfood | Verified with local Podman and Spring Boot | Federated endpoint aliases, dependency groups, a read-only CLI and MCP check, and direct Java process launch with Spring YAML. | [T-620](work-items/T-620.md) |
 | Sandbox lifecycle | Verified with Windows Podman and MCP | Same-session restart and retry, target restart, startup cancellation, port-scoped admission, and read-only diagnostics for both session families. | [T-630](work-items/T-630.md) |
 | Sandbox health and verification | Verified on Windows and Podman | Live readiness, worker and broker logs, full masked output archives, and independent verification runs within an attempt. | [T-640](work-items/T-640.md) |
+| Devin configuration and scope | Implemented | Generated absolute Python configuration, approved worktree selection, broker diagnostics and automatic startup, and preview-first RESET. | [T-650](work-items/T-650.md) |
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |
