@@ -4,6 +4,21 @@
 
 For Devin Cloud setup, Devin CLI and the plugin, start with the [Devin guide](devin.md).
 
+## Trust boundary
+
+Injector's sandbox manages the launch, observation, and cleanup of trusted checkouts, registries, and scenarios. Host processes and build commands run with the launching user's filesystem, environment, and network permissions. `INJECTOR_SANDBOX_DATA` is a managed scratch path. Code can still write elsewhere and make network requests. Use a separate OS isolation boundary for untrusted workloads. Approved MCP roots control checkout selection.
+
+## Diagnose the host and discover a launch
+
+```text
+python <injector>/injector.py sandbox doctor --host --java-min 17 --port tcp:10002 --fixture <path>
+python <injector>/injector.py sandbox doctor --host --registry <file> --project <checkout> --target <app> --profile <profile>
+python <injector>/injector.py sandbox capabilities --registry <file> --project <checkout>
+python <injector>/injector.py sandbox capabilities --registry <file> --project <checkout> --target <app> --profile <profile> --variant <node=variant>
+```
+
+Host diagnostics check the Java and Javac versions, Podman backend, and Compose provider. Request TCP or UDP ports and file or directory fixtures explicitly. Relative fixture paths use the selected checkout when provided. `--java-min` makes the Java version a requirement. With a selected target, the same diagnostics include registry and launch preflight, including executable and JAR paths, declared Compose read-only bind sources, and occupied registered ports. No services are started. `sandbox_capabilities` discovers approved targets, profiles, recommended registry selections, runners, endpoints, and diagnostic remediations. Include a target to see the expanded dependency plan, including imports. Variant overrides use `NODE=VARIANT`.
+
 ## Start with an agent session
 
 Run the CLI with Injector's virtual environment Python. Pass absolute paths when launching from another checkout. Start returns a session ID and the worker prepares the app in the background. Repeating the same request ID and inputs returns the existing attempt. Use `--retry` with those inputs after `failed`, `cancelled`, or `interrupted`. It creates another attempt in the same session. Use a fresh request ID after RESET or for an independent session.
@@ -25,6 +40,10 @@ Read the single JSON response from stdout. Use the same profile, `--variant` sel
 `sandbox status` rechecks the readiness selected at launch for every managed node. Use `health` and `issues` to distinguish an HTTP response code, a TCP connection failure, Compose health, and a missing workload. A failed probe returns `degraded` and can return to `ready` after recovery. When `healthProbeDeferred` is true, check again after the current probe or capture completes. This keeps status requests from adding traffic to a verification. An older running session can require a restart to record its readiness settings. `diagnostics.workerLog` points to the current attempt's worker output and tracebacks. `sandbox broker status` gives the broker log path and its startup version, revision, Python, and Podman availability. It omits the broker token and environment values.
 
 `sandbox logs` returns a bounded live cursor plus `artifacts` with local paths to masked UTF-8 output. The files retain rotated lines and lines omitted from the cursor for length. They survive stop, restart and RESET, and grow as applications log. Use `expiredNodes` to decide when to read the archive. The archives strip terminal controls and use the same masking rules as the live view.
+
+`status.environmentEvidence` points to the current attempt's process-environment evidence. It identifies the CLI or broker, names the inherited variables, and records the provenance of selected environment, VM and Spring settings without storing their values. A target-only restart records the app it launches. Earlier evidence remains in the earlier attempt. Supply matching values to the intended shell or broker when reproducing a launch.
+
+Registry 1.1 variants can explicitly mark values using `"secretKeys": {"env": ["SDK_CONFIG"], "springProperties": ["client.auth.payload"]}`. A Spring entry may select a nested path or the parent of a subtree. JVM properties use `vmProperties`. For secrets read by the app from files, declare `"logSecrets": [{"fromFile": "fixtures/client.yml", "pointer": "/client/payload"}]`. The file lives inside the source checkout. Omit `pointer` for a plain text secret file. A JSON Pointer selects a scalar in YAML or JSON. Resolved references and explicit masks are passed in memory to the log readers. Masking covers the known text of these secrets in live and archived logs. Encoded or transformed forms need their own explicit inputs.
 
 ## Run Verifier repeatedly
 

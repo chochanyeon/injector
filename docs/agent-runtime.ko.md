@@ -4,6 +4,21 @@
 
 Devin Cloud 환경 설정, Devin CLI와 플러그인 연결은 [Devin 가이드](devin.ko.md)에서 시작한다.
 
+## 신뢰 경계
+
+Injector의 샌드박스는 신뢰한 체크아웃, registry, 시나리오의 기동·관측·정리를 관리한다. 호스트 프로세스와 빌드 명령은 실행 계정의 파일시스템·환경·네트워크 권한으로 동작한다. `INJECTOR_SANDBOX_DATA`는 관리되는 스크래치 경로다. 코드는 다른 경로에 쓰거나 네트워크에 연결할 수 있다. 신뢰하지 않는 워크로드에는 별도의 OS 격리 경계를 사용한다. MCP 승인 루트는 체크아웃 선택을 통제한다.
+
+## 호스트 진단과 실행 대상 발견
+
+```text
+python <injector>/injector.py sandbox doctor --host --java-min 17 --port tcp:10002 --fixture <path>
+python <injector>/injector.py sandbox doctor --host --registry <file> --project <checkout> --target <app> --profile <profile>
+python <injector>/injector.py sandbox capabilities --registry <file> --project <checkout>
+python <injector>/injector.py sandbox capabilities --registry <file> --project <checkout> --target <app> --profile <profile> --variant <node=variant>
+```
+
+호스트 진단은 Java·Javac 버전, Podman 백엔드, Compose provider를 검사한다. 확인할 TCP·UDP 포트와 파일·폴더 fixture를 직접 지정할 수 있다. 체크아웃을 선택하면 상대 fixture 경로는 그 체크아웃을 기준으로 한다. `--java-min`을 넘기면 Java 버전이 필수 조건이 된다. 대상을 지정하면 같은 진단에 registry와 실행 사전 검사가 포함된다. 실행 파일, JAR 경로, 선언한 Compose 읽기 전용 bind 경로와 등록 포트의 점유 상태를 확인한다. 검사 중에는 서비스를 띄우지 않는다. `sandbox_capabilities`에서 승인된 대상, 프로필, registry가 선택한 권장 variant, runner, 엔드포인트와 오류별 조치 방법을 확인한다. 대상을 넘기면 import를 펼친 의존성 계획을 조회할 수 있다. Variant 변경 형식은 `NODE=VARIANT`다.
+
 ## 에이전트 세션 시작
 
 Injector 가상 환경의 Python으로 CLI를 실행한다. 다른 체크아웃에서 호출할 때는 절대 경로를 전달한다. start에서 세션 ID를 받으면 백그라운드 작업 프로세스가 환경을 준비한다. 같은 요청 ID와 입력을 반복하면 기존 시도를 반환한다. `failed`, `cancelled`, `interrupted` 시도는 원래 입력과 `--retry`로 같은 세션에서 다시 실행한다. RESET 이후나 독립된 세션에는 새 요청 ID를 사용한다.
@@ -25,6 +40,10 @@ stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로�
 `sandbox status`는 각 관리 노드의 기동 시점 readiness를 다시 검사한다. `health`와 `issues`에서 HTTP 응답 코드, TCP 연결 실패, Compose health, 누락된 워크로드를 확인한다. 검사에 실패하면 `degraded`로 표시하고 회복하면 `ready`로 돌아간다. `healthProbeDeferred`가 참이면 진행 중인 검사나 관측이 끝난 뒤 다시 조회한다. 이렇게 하면 상태 조회가 검증에 트래픽을 추가하는 일을 피할 수 있다. readiness 기록이 없는 이전 세션은 다시 시작한다. `diagnostics.workerLog`에서 현재 시도의 워커 출력과 traceback을 읽을 수 있다. `sandbox broker status`는 브로커 로그 경로와 시작 시점 버전·리비전·Python·Podman 정보를 반환한다. 브로커 토큰과 환경변수 값은 응답에서 제외한다.
 
 `sandbox logs`는 크기가 제한된 실시간 커서와 마스킹된 UTF-8 전체 로그의 로컬 경로 `artifacts`를 반환한다. 전체 파일에는 회전된 줄과 길이 때문에 커서에서 생략한 줄도 남는다. `stop`, 재시작, RESET 후에도 파일을 보존하므로 앱이 로그를 남기는 만큼 용량이 늘어난다. `expiredNodes`가 표시되면 전체 파일을 확인한다. 두 출력 모두 터미널 제어 문자를 제거하고 같은 마스킹을 적용한다.
+
+`status.environmentEvidence`는 현재 시도에서 실행한 프로세스의 환경 증거 파일을 가리킨다. CLI와 브로커 중 어느 경로인지, 상속 변수의 이름과 선택된 환경·VM·Spring 설정의 출처를 값 없이 저장한다. 대상만 재시작하면 그때 다시 실행한 앱이 기록되고 이전 시도의 증거도 보존된다. 실행을 재현할 때는 해당 셸이나 브로커에 같은 값을 공급한다.
+
+Registry 1.1 variant에서 `"secretKeys": {"env": ["SDK_CONFIG"], "springProperties": ["client.auth.payload"]}`처럼 명시할 수 있다. Spring은 중첩 경로나 하위 트리의 부모도 지정할 수 있다. JVM 속성은 `vmProperties`로 표시한다. 앱이 파일에서 값을 읽는 경우 `"logSecrets": [{"fromFile": "fixtures/client.yml", "pointer": "/client/payload"}]`을 사용한다. 파일은 소스 체크아웃 내부에 둔다. 일반 텍스트 비밀 파일은 `pointer`를 생략하고, YAML·JSON에서 값 하나를 고를 때는 JSON Pointer를 쓴다. 해석된 참조와 명시한 마스킹 값은 메모리로 로그 기록기에 전달한다. 실시간·전체 로그에서 알려진 문자열을 가리며, 인코딩하거나 변형한 문자열은 별도로 지정해야 한다.
 
 ## Verifier 반복 실행
 

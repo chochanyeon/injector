@@ -37,14 +37,22 @@ class SandboxTests(unittest.TestCase):
             root = Path(folder).resolve()
             registry = root / "registry.json"
             data = fixture(root)
+            data["schemaVersion"] = "1.1"
             variant = data["nodes"][0]["variants"]["local"]
             variant["env"]["PROBE_TOKEN"] = "fixture-do-not-log\nfixture-second-line"
+            variant["env"].update(OPAQUE_SETTING="explicit-mask-fixture", APIKEY="heuristic-mask-fixture")
+            variant["secretKeys"] = {"env": ["OPAQUE_SETTING"]}
+            variant["logSecrets"] = [{"fromFile": "local-secrets.yml", "pointer": "/credentials/value"}]
+            (root / "local-secrets.yml").write_text("credentials:\n  value: file-mask-fixture\n", encoding="utf-8")
             variant["readiness"]["timeoutSeconds"] = 8
             command = variant["execution"]["command"]
             command[-1] = (
-                "import os,time; from pathlib import Path; "
+                "import os,time; from pathlib import Path; from yaml import safe_load; "
                 "Path(os.environ['INJECTOR_SANDBOX_DATA'], 'test-state').write_text('state'); "
-                "print('startup: ' + os.environ['PROBE_TOKEN'], flush=True); time.sleep(2.5); " + command[-1]
+                "print('startup: ' + os.environ['PROBE_TOKEN'], flush=True); "
+                "print('declared: ' + os.environ['OPAQUE_SETTING'] + ' ' + os.environ['APIKEY'] + ' ' + "
+                "safe_load(Path('local-secrets.yml').read_text())['credentials']['value'], flush=True); "
+                "time.sleep(2.5); " + command[-1]
             )
             write_registry(root, data)
             inputs = {"registry": str(registry), "target": "main", "profile": "dummy", "request_id": uuid4().hex}
@@ -63,6 +71,12 @@ class SandboxTests(unittest.TestCase):
                 self.assertEqual(dispatch("status", session=session)["status"], "starting")
                 status = self.wait_for_start(session)
                 self.assertEqual(status["status"], "ready", status)
+                evidence = json.loads(Path(status["environmentEvidence"]).read_bytes())
+                self.assertEqual((evidence["policy"], evidence["source"]), ("inherit", "cli"))
+                self.assertIn("PATH", {name.upper() for name in evidence["processes"]["main"]["inheritedVariables"]})
+                self.assertEqual(evidence["processes"]["main"]["env"]["OPAQUE_SETTING"],
+                                 {"source": "nodes/main/variants/local/env/OPAQUE_SETTING", "sensitive": True})
+                self.assertNotIn("explicit-mask-fixture", json.dumps(evidence))
                 self.assertEqual(dispatch("start", **inputs)["sessionId"], session)
                 self.assertEqual(dispatch("start", **{**inputs, "target": "other"})["error"]["code"], "request_conflict")
                 self.assertEqual(dispatch("status", session=session, scope={"project": "another"})["error"]["code"],
@@ -71,6 +85,8 @@ class SandboxTests(unittest.TestCase):
                 after = dispatch("logs", session=session, node="main", cursor=page["cursor"])
                 self.assertNotIn("startup:", json.dumps(after["events"]))
                 self.assertNotIn("fixture-second-line", json.dumps(after["events"]))
+                self.assertIn("declared: <redacted> <redacted> <redacted>", [event["text"] for event in after["events"]])
+                self.assertIn("declared: <redacted> <redacted> <redacted>", archived.read_text(encoding="utf-8"))
                 reset = [sys.executable, str(sandbox.ROOT / "injector.py"), "sandbox", "reset", "--session", session]
                 preview = json.loads(subprocess.check_output(reset))
                 self.assertEqual(preview["status"], "preview")
@@ -153,6 +169,9 @@ class SandboxTests(unittest.TestCase):
             with self.subTest(config=config, service=service), self.assertRaisesRegex(ValueError, "sandbox"):
                 session.check_compose(config, service)
         session.check_compose({"volumes": {"data": {}}}, {"volumes": ["data:/data", "./seed:/seed:ro"]})
+        with TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "bind source is missing"):
+                session.check_compose({}, {"volumes": ["./absent:/seed:ro"]}, Path(folder))
 
     def test_federated_alias_and_group_share_readiness_without_cleanup_ownership(self):
         with TemporaryDirectory() as folder:

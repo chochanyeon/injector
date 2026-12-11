@@ -63,27 +63,37 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
                 elif baselines:
                     selected = baselines[0]
                 options.update(baseline=selected, allowed_scenarios=approved)
+            if operation == "doctor" and options.get("fixture"):
+                checkout = Path(scope["project"])
+                for fixture in options["fixture"]:
+                    if not (checkout / fixture).resolve().is_relative_to(checkout):
+                        raise SandboxError("fixture_not_approved", "select fixtures inside the approved checkout")
             return (mcp_launch if broker else dispatch)(operation, scope=scope, **options)
         except (OSError, ValueError) as error:
             return {"schemaVersion": 1, "operation": operation, "status": "error", "error": _diagnostic(error, "scope_error")}
 
     @server.tool()
-    def sandbox_capabilities() -> dict[str, Any]:
-        """Read the API version and available sandbox operations."""
-        return dispatch("capabilities")
+    def sandbox_capabilities(project: str | None = None, target: str | None = None,
+                             profile: str | None = None, variants: list[str] | None = None) -> dict[str, Any]:
+        """Discover registry targets, profiles, variant runners, and endpoints. Pass variants as NODE=VARIANT entries."""
+        result = call("capabilities", project=project, target=target, profile=profile, variant=variants)
+        if result.get("status") == "ready":
+            result.update(approvedProjectRoots=[str(path) for path in project_roots], approvedScenarios=approved,
+                          approvedBaselines=baselines)
+        return result
 
     @server.tool()
     def sandbox_check(target: str, profile: str | None = None,
                       variants: list[str] | None = None, scenario: str | None = None,
                       project: str | None = None) -> dict[str, Any]:
-        """Check the plan and launch requirements in the broker environment without starting a session."""
+        """Check launch requirements without starting a session. Discover targets first and use NODE=VARIANT overrides."""
         return call("check", project=project, scenario=scenario, broker=True, target=target, profile=profile, variant=variants)
 
     @server.tool()
     def sandbox_start(target: str, profile: str | None = None, request_id: str | None = None,
                       variants: list[str] | None = None, retry: bool = False, scenario: str | None = None,
                       project: str | None = None) -> dict[str, Any]:
-        """Admit a start once. Set retry=true with the original request_id to repeat a failed attempt."""
+        """Start a discovered target with optional NODE=VARIANT overrides. Use retry=true with the original request ID."""
         return call("start", project=project, scenario=scenario, broker=True, target=target, profile=profile,
                     request_id=request_id, variant=variants, retry=retry)
 
@@ -108,9 +118,13 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return call("list", project=project, broker=True)
 
     @server.tool()
-    def sandbox_doctor(session: str | None = None, project: str | None = None) -> dict[str, Any]:
-        """Compare sandbox and legacy prepare records with actual processes, containers and listeners."""
-        return call("doctor", project=project, broker=True, session=session)
+    def sandbox_doctor(session: str | None = None, project: str | None = None, host: bool = False,
+                       java_min: int | None = None, ports: list[str] | None = None, target: str | None = None,
+                       profile: str | None = None, variants: list[str] | None = None,
+                       scenario: str | None = None, fixtures: list[str] | None = None) -> dict[str, Any]:
+        """Diagnose sessions, or use host=true for Java, Podman, and tcp:PORT or udp:PORT checks. Select a target for preflight."""
+        return call("doctor", project=project, broker=True, session=session, host=host, java_min=java_min, port=ports,
+                    target=target, profile=profile, variant=variants, scenario=scenario, fixture=fixtures)
 
     @server.tool()
     def sandbox_status(session: str) -> dict[str, Any]:

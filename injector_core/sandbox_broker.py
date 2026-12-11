@@ -118,6 +118,8 @@ def _serve():
                     if not 0 < size <= 16384:
                         raise ValueError
                     data = json.loads(self.rfile.read(size))
+                    if self.path in ("/start", "/restart", "/restart-target"):
+                        data["launch_source"] = "broker"
                     result = dispatch(self.path[1:], **data)
                 except (TypeError, ValueError):
                     self.send_error(400)

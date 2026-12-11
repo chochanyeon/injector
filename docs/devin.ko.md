@@ -14,6 +14,8 @@ python3 "$INJECTOR_ROOT/scripts/devin_setup.py"
 python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --check
 ```
 
+설치 검사에 `--java-min`, 반복 가능한 `--port`와 `--fixture`, 또는 `--registry`와 `--target`을 추가해 호스트와 실행 대상 진단을 포함할 수 있다. 호스트만 검사하려면 `sandbox doctor --host`를 직접 실행한다.
+
 설치 명령은 Injector 체크아웃의 가상 환경에 Python 의존성을 설치한다. 검사 명령은 Python 실행 파일, 진입점, Compose provider 버전 또는 차단 이유를 JSON 한 개로 출력한다. 반환된 경로를 [운영 가이드](agent-runtime.ko.md) 명령에 사용한다. 앱을 시작하고 상태를 확인한 뒤 실패한 노드의 로그를 읽는다. 검토된 시나리오나 스위트가 있으면 Verifier로 확인한다. 인계할 때 세션 ID, 검증 판정, 보고서 경로, 정리 결과를 남긴다.
 
 새 Cloud 세션에서 스킬을 쓰려면 **Customize → Plugins → Add plugin → From repository**를 연다. 저장소는 `chochanyeon/injector`, 하위 폴더는 `plugins/injector-sandbox`로 지정한다. 다음 세션에서 `/injector-sandbox:operate-injector-sandbox`를 호출하고 Injector 체크아웃, registry, 앱, 프로필을 전달한다. [Devin 플러그인 설치](https://docs.devin.ai/product-guides/plugins#from-a-repository-a-zip-or-the-editor)

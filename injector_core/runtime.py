@@ -544,7 +544,7 @@ def _process_command(execution, working, environment):
     raise RegistryError("process command or working directory is unavailable")
 
 
-def _start_process(directory, session, node, command, working, environment, diagnostics, *, live_log=None):
+def _start_process(directory, session, node, command, working, environment, diagnostics, *, live_log=None, masks=()):
     runner = f"Injector-{session['id']}-{node}"
     _artifact_path(directory, diagnostics)
     try:
@@ -565,7 +565,7 @@ def _start_process(directory, session, node, command, working, environment, diag
                                      "created": created, "runner": runner})
         _processes[process.pid] = process
         _save(directory, session)
-        process.stdin.write(b"1")
+        process.stdin.write(b"1" + (json.dumps(masks).encode("utf-8") if live_log is not None else b""))
         process.stdin.flush()
     except (OSError, psutil.NoSuchProcess) as error:
         raise RegistryError("could not start managed process") from error
@@ -754,8 +754,8 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
             kind = execution["type"]
             project = Path(contexts[node]["project"]) if node in contexts else root
             settings = (None if kind in ("alias", "group") else
-                        resolve_node(data, profile, node, defer_spring_env=kind == "intellij",
-                                     injection_urls=injection_urls))
+                        resolve_node(data, profile, node, defer_spring_env=kind == "intellij", injection_urls=injection_urls,
+                                     log_secrets_from=project if sandbox is not None and kind in ("process", "compose") else None))
             environment = {**os.environ, **(settings.env if settings else {})}
             dependencies = {key for dependency in variant["dependencies"] for key in compose_dependencies[dependency]}
             _endpoint(variant)
@@ -830,7 +830,7 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                         raise RegistryError("selected Compose service does not exist")
                     if sandbox is not None:
                         code = "compose_ownership"
-                        sandbox.check_compose(config, service)
+                        sandbox.check_compose(config, service, compose_file.parent)
                         code = "compose_configuration"
                     base_environment = service.get("environment") or {}
                     compose_environment_resets[node] = [
@@ -1093,7 +1093,8 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                         environment = sandbox.process_environment(node, settings, environment)
                     process = _start_process(directory, session, node,
                         [command[0], *arguments, *command[1:]], working, environment, diagnostics,
-                        live_log=sandbox.log_path(node) if sandbox is not None else None)
+                        live_log=sandbox.log_path(node) if sandbox is not None else None,
+                        masks=sandbox.masks(settings, environment) if sandbox is not None else ())
                     alive = lambda: process.poll() is None
                     healthy = lambda: False
                 elif kind == "compose":

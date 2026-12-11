@@ -109,13 +109,15 @@ def main():
         # Isolated mode excludes this script's directory from sys.path.
         sys.path.insert(0, os.path.dirname(__file__))
         from sandbox_logs import capture
-        masks = json.loads(os.environ.pop("INJECTOR_INTERNAL_LOG_MASKS", "[]"))
+        masks = []
     try:
         if os.name == "nt":
             # Leaving the job handle open cleans up the tree on runner exit.
             _join_job(job)
         if sys.stdin.buffer.read(1) != b"1":
             return 1
+        if live_log is not None:
+            masks = json.loads(sys.stdin.buffer.read())
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, bufsize=-1 if live_log is not None else 0,
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)

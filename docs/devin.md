@@ -16,6 +16,8 @@ python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --check
 
 The script installs Injector's Python dependencies into its checkout's virtual environment. The check prints one JSON object with the executable and entrypoint paths, the Compose provider version, or a prerequisite error. Use those paths for calls in the [runtime guide](agent-runtime.md). When ready, start one sandbox for the task, poll status, read affected node logs, and use Verifier where a reviewed scenario or suite is available. Include session ID, verdict, report path and cleanup result in the handoff.
 
+Add `--java-min`, repeatable `--port` and `--fixture` options, or `--registry` with `--target` to include host or target diagnostics in the setup report. Host-only diagnostics also run directly with `sandbox doctor --host`.
+
 To make the skill available in new Cloud sessions, open **Customize → Plugins → Add plugin → From repository**. Enter `chochanyeon/injector` and the subdirectory `plugins/injector-sandbox`. In the next session, use `/injector-sandbox:operate-injector-sandbox` and provide the Injector checkout, registry, app and profile. [Devin plugin installation](https://docs.devin.ai/product-guides/plugins#from-a-repository-a-zip-or-the-editor)
 
 The CLI workflow runs directly inside the Devin VM. To enable tools in Cloud, generate the STDIO configuration on that VM using the commands below. In **Customize → MCPs**, add a custom **STDIO** server with the generated `command` and `args`. Verify discovery with `sandbox_capabilities` inside the session. [Devin Cloud custom MCP](https://docs.devin.ai/work-with-devin/mcp#setting-up-a-custom-mcp-server)

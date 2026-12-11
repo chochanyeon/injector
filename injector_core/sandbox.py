@@ -20,8 +20,9 @@ import psutil
 from . import runtime, sandbox_inventory
 from .observation import _plan_observation, _write_artifact
 from .observation_contract import MAX_OBSERVATION_BYTES, read_document
-from .registry import (RegistryError, SourceProjectError, partitioned_runtime_directory, registry_path,
+from .registry import (RegistryError, SourceProjectError, load_registry, partitioned_runtime_directory, registry_path,
                        runtime_directory, source_project)
+from .resolution import _SECRET_NAME
 from .sandbox_logs import container_logger, read as read_logs
 
 
@@ -29,6 +30,21 @@ ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "restart", "restart-target", "cancel", "list", "doctor",
               "status", "logs", "verify", "verifications", "stop", "reset")
 STARTING = ("queued", "starting")
+REMEDIATIONS = {
+    "project_path": "Select an existing checkout and verify the working directory.",
+    "invalid_plan": "Review the registry, schema version, profile, target and selected variants.",
+    "unmanaged_external": "Select an owned process, Compose, alias or group variant.",
+    "missing_environment": "Supply the named variable to the same shell or broker that will launch.",
+    "executable_unavailable": "Install the tool or use a correct executable path in the selected checkout.",
+    "launch_artifact_missing": "Build the selected checkout and check the JAR path.",
+    "fixture_path": "Restore the declared fixture or correct its path in the selected checkout.",
+    "compose_configuration": "Check the Podman Compose provider and the declared service configuration.",
+    "compose_ownership": "Use project-owned resources and read-only host bind mounts.",
+    "port_in_use": "Use doctor to inspect the listener or select another port.",
+    "duplicate_host_port": "Assign separate ports to the managed nodes.",
+    "scenario_rewire_required": "Restart the target with the intended HTTP observation scenario.",
+    "broker_unavailable": "Read the broker diagnostic log and refresh the broker from the intended shell.",
+}
 
 
 def _now():
@@ -142,7 +158,7 @@ class Session:
         if engine is not None:
             self.update(engine=engine)
 
-    def check_compose(self, config, service):
+    def check_compose(self, config, service, fixture_directory=None):
         # Names and default drivers must be determined by the unique Compose project.
         for kind in ("networks", "volumes"):
             for settings in (config.get(kind) or {}).values():
@@ -155,45 +171,45 @@ class Session:
         for mount in service.get("volumes") or ():
             if isinstance(mount, dict):
                 kind, source = mount.get("type"), mount.get("source")
-                if (kind == "tmpfs" or (kind == "volume" and (not source or source in (config.get("volumes") or {})))
-                        or (kind == "bind" and mount.get("read_only") is True and not mount.get("bind"))):
+                if kind == "tmpfs" or (kind == "volume" and (not source or source in (config.get("volumes") or {}))):
                     continue
+                read_only = kind == "bind" and mount.get("read_only") is True and not mount.get("bind")
             else:
                 parts = mount.rsplit(":", 2)
-                if len(parts) == 1 or parts[0] in (config.get("volumes") or {}):
+                source = parts[0]
+                if len(parts) == 1 or source in (config.get("volumes") or {}):
                     continue
-                if len(parts) == 3 and parts[-1] == "ro":
-                    continue
-            raise RegistryError("sandbox requires a disposable volume or a read-only bind mount")
+                read_only = len(parts) == 3 and parts[-1] == "ro"
+            if not read_only:
+                raise RegistryError("sandbox requires a disposable volume or a read-only bind mount")
+            if fixture_directory is not None and (not source or not (fixture_directory / source).exists()):
+                raise SandboxError("fixture_path", "a declared Compose read-only bind source is missing")
 
     @staticmethod
-    def masks(settings):
-        secret_key = re.compile(r"password|secret|token|credential", re.I)
-        values = {value for channel, entries in (("env", settings.env), ("vmProperties", settings.vm_properties))
-                  for key, value in entries.items()
-                  if value and (" via environment/" in settings.origins[channel][key]
-                                or secret_key.search(key))}
-
-        def spring_values(value, key, sensitive):
-            if isinstance(value, dict):
-                for name, child in value.items():
-                    spring_values(child, f"{key}.{name}", sensitive)
-            elif isinstance(value, list):
-                for child in value:
-                    spring_values(child, key, sensitive)
-            elif value is not None and (sensitive or secret_key.search(key)):
-                values.add(value if isinstance(value, str) else json.dumps(value))
-
-        for key, value in settings.spring_properties.items():
-            spring_values(value, key, " via environment/" in settings.origins["springProperties"][key])
+    def masks(settings, environment=None):
+        values = settings.secret_values | {value for key, value in (environment or {}).items() if _SECRET_NAME.search(key)}
         return sorted({line for value in values for line in value.splitlines() if line}, key=len, reverse=True)
 
     def process_environment(self, node, settings, environment):
         data = self.directory / "data" / node
         runtime._artifact_path(self.directory, data)
         data.mkdir(parents=True, exist_ok=True)
-        return {**environment, "INJECTOR_INTERNAL_LOG_MASKS": json.dumps(self.masks(settings)),
-                "INJECTOR_SANDBOX_DATA": str(data)}
+        evidence = self.attempt_directory / "environment.json"
+        runtime._artifact_path(self.directory, evidence)
+        report = _read(evidence) or {"schemaVersion": 1, "attempt": self.attempt, "source": self.state["environmentSource"],
+                                     "policy": "inherit", "processes": {}}
+        normalize = str.casefold if os.name == "nt" else str
+        overridden = {normalize(name) for name in settings.env} | {normalize("INJECTOR_SANDBOX_DATA")}
+        configured = {channel: {key: {"source": origin, "sensitive": key in settings.secret_keys[channel]}
+                               for key, origin in settings.origins[channel].items()}
+                      for channel in ("env", "vmProperties", "springProperties")}
+        report["processes"][node] = {"inheritedVariables": sorted(name for name in environment if normalize(name) not in overridden),
+                                     **configured, "vmOptions": settings.describe()["vmOptions"],
+                                     "managedVariables": ["INJECTOR_SANDBOX_DATA"]}
+        _write(evidence, report)
+        if self.state.get("environmentEvidence") != str(evidence):
+            self.update(environmentEvidence=str(evidence))
+        return {**environment, "INJECTOR_SANDBOX_DATA": str(data)}
 
     def collect(self, node, container, settings):
         self.loggers.append(container_logger(self.log_path(node), container, os.environ, self.masks(settings)))
@@ -334,13 +350,82 @@ def check(registry, target, profile=None, project=None, scenario=None, variant=N
     return {"status": "ready", "project": str(root), "plan": plan}
 
 
-def _begin(session, mode):
+def _variant_info(variant):
+    return {"runner": variant["execution"]["type"], "dependencies": variant["dependencies"], "endpoints": {
+        name: {"protocol": endpoint["protocol"], "addresses": {
+            context: {key: value for key, value in address.items() if key != "path" or not any(c in value for c in "?#")}
+            for context, address in endpoint["addresses"].items()}}
+        for name, endpoint in variant["endpoints"].items()}}
+
+
+def capabilities(registry=None, project=None, target=None, profile=None, variant=None):
+    result = {"operations": OPERATIONS, "variantSyntax": "NODE=VARIANT", "remediations": REMEDIATIONS}
+    if registry is None and project is None and target is None and profile is None and not variant:
+        return result
+    root = source_project(project, registry=registry)
+    path = registry_path(root, registry)
+    data = load_registry(root, profile, registry=path)
+    profiles = {name: {"targets": runtime._applications(data, selection), "recommendedVariants": selection["selections"]}
+                for name, selection in data["profiles"].items() if profile is None or profile == name}
+    result.update(status="ready", project=str(root), registry=str(path), registryVersion=data["schemaVersion"],
+                  defaultProfile=data.get("defaultProfile") or (next(iter(data["profiles"])) if len(data["profiles"]) == 1 else None),
+                  profiles=profiles, nodes={node["id"]: {"kind": node["kind"], "variants": {
+                      name: _variant_info(choice) for name, choice in node["variants"].items()}} for node in data["nodes"]})
+    if target is not None:
+        expanded, plan = runtime.select_plan(root, target, profile, registry=path, variants=runtime.parse_variants(variant or []))
+        nodes = {node["id"]: node for node in expanded["nodes"]}
+        for step in plan["steps"]:
+            choice = nodes[step["node"]]["variants"][step["variant"]]
+            step["endpoints"] = _variant_info(choice)["endpoints"]
+        result["plan"] = plan
+    elif variant:
+        raise SandboxError("invalid_plan", "select a target before overriding variants")
+    return result
+
+
+def doctor(*, scope=None, session_id=None, registry=None, project=None, host=False, java_min=None,
+           port=None, fixture=None, target=None, profile=None, variant=None, scenario=None):
+    host_requested = host or target or java_min is not None or port or fixture or profile or variant or scenario
+    if not host_requested:
+        return inventory(doctor=True, scope=scope, registry=registry, project=project, session_id=session_id)
+    if session_id:
+        raise SandboxError("invalid_plan", "choose session inspection or host and target diagnostics")
+    if not target and (variant or scenario):
+        raise SandboxError("invalid_plan", "select a target to check a variant or scenario")
+    from .sandbox_broker import broker_health
+    from .sandbox_health import host_report
+
+    parameters = {"project": project, "registry": registry, **(scope or {})}
+    fixture_root = parameters["project"]
+    if not fixture_root and parameters["registry"]:
+        try:
+            fixture_root = source_project(registry=parameters["registry"])
+        except (OSError, RegistryError):
+            pass
+    result = host_report(java_min=java_min, ports=port or [], fixtures=fixture or [], project=fixture_root)
+    result["broker"] = broker_health()
+    if target or registry or scope and not host:
+        try:
+            if target:
+                report = check(**parameters, target=target, profile=profile, variant=variant, scenario=scenario)
+            else:
+                root = source_project(parameters["project"], registry=parameters["registry"])
+                data = load_registry(root, profile, registry=parameters["registry"])
+                report = {"status": "ready", "registryVersion": data["schemaVersion"]}
+        except (OSError, ValueError, psutil.Error) as error:
+            report = {"status": "blocked", "error": _diagnostic(error, "invalid_plan")}
+            result["status"] = "blocked"
+        result["registryCheck"] = report
+    return result
+
+
+def _begin(session, mode, launch_source):
     if "status" in session.state:
         _write(session.attempt_directory / "outcome.json", session.state)
-    for key in ("worker", "lastEvent", "order", "result", "error", "cleanupErrors", "verification", "waitingForPort"):
+    for key in ("worker", "lastEvent", "order", "result", "error", "cleanupErrors", "verification", "waitingForPort", "environmentEvidence"):
         session.state.pop(key, None)
     attempt = session.attempt + 1 if "status" in session.state else 1
-    session.state.update(status="queued", attempt=attempt, launchMode=mode)
+    session.state.update(status="queued", attempt=attempt, launchMode=mode, environmentSource=launch_source)
     session.attempt_directory.mkdir(exist_ok=True)
     session.health_directory.mkdir(exist_ok=True)
     with runtime._lock(session.health_directory):
@@ -364,7 +449,7 @@ def _begin(session, mode):
     return _status(session)
 
 
-def start(registry, target, profile=None, project=None, request_id=None, scenario=None, variant=None, retry=False):
+def start(registry, target, profile=None, project=None, request_id=None, scenario=None, variant=None, retry=False, launch_source="cli"):
     spec = _inputs(registry, target, profile, project, scenario, variant)
     if retry and not request_id:
         raise SandboxError("request_id_required", "retry requires the original request ID")
@@ -384,16 +469,16 @@ def start(registry, target, profile=None, project=None, request_id=None, scenari
             if session.state["input"] != spec:
                 raise SandboxError("request_conflict", "request ID already identifies a different sandbox input")
             if retry and _status(session)["status"] in ("failed", "cancelled", "interrupted"):
-                return _begin(session, "full")
+                return _begin(session, "full", launch_source)
             return _status(session)
         if retry:
             raise SandboxError("unknown_request", "no sandbox exists for this request ID")
         session.state = {"sessionId": session.id, "input": spec, "nodes": {},
                          "projects": [], "anonymousVolumes": {}, "createdAt": _now()}
-        return _begin(session, "full")
+        return _begin(session, "full", launch_source)
 
 
-def restart(session, *, target_only=False, scenario=None):
+def restart(session, *, target_only=False, scenario=None, launch_source="cli"):
     if session.state["status"] in STARTING and _worker_alive(session.state):
         return _status(session)
     with runtime._lock(session.directory):
@@ -409,7 +494,7 @@ def restart(session, *, target_only=False, scenario=None):
             raise SandboxError("restart_target_unavailable", "start a full sandbox with a process or Compose target first")
         if scenario is not None:
             session.state["scenario"] = str(Path(scenario).resolve())
-        return _begin(session, "target" if target_only else "full")
+        return _begin(session, "target" if target_only else "full", launch_source)
 
 
 def cancel(session):
@@ -900,13 +985,15 @@ def dispatch(operation, *, scope=None, **options):
         reply["sessionId"] = session_id
     try:
         if operation == "capabilities":
-            result = {"operations": OPERATIONS}
+            result = capabilities(**{**options, **(scope or {})})
         elif operation == "check":
             result = check(**{**options, **(scope or {})})
         elif operation == "start":
             result = start(**{**options, **(scope or {})})
-        elif operation in ("list", "doctor"):
-            result = inventory(doctor=operation == "doctor", scope=scope, session_id=session_id, **options)
+        elif operation == "list":
+            result = inventory(doctor=False, scope=scope, session_id=session_id, **options)
+        elif operation == "doctor":
+            result = doctor(scope=scope, session_id=session_id, **options)
         else:
             session = _session(session_id, scope)
             if operation == "status":
@@ -945,14 +1032,20 @@ def dispatch(operation, *, scope=None, **options):
                 raise SandboxError("unknown_operation", "unknown sandbox operation")
         return {**reply, **result}
     except (OSError, RegistryError, ValueError, sqlite3.Error, psutil.Error) as error:
-        return {**reply, "status": "error", "error": _diagnostic(error, "invalid_plan" if operation == "check" else "runtime_error")}
+        diagnostic = _diagnostic(error, "invalid_plan" if operation in ("check", "capabilities") else "runtime_error")
+        if operation == "capabilities":
+            reply["remediations"] = REMEDIATIONS
+        return {**reply, "status": "error", "error": diagnostic}
 
 
 def argument_parser():
     parser = argparse.ArgumentParser(prog="injector.py sandbox",
                                      epilog="MCP setup: sandbox broker --help and sandbox mcp --help")
     sub = parser.add_subparsers(dest="operation", required=True)
-    sub.add_parser("capabilities")
+    catalog = sub.add_parser("capabilities")
+    for flag in ("registry", "project", "target", "profile"):
+        catalog.add_argument("--" + flag)
+    catalog.add_argument("--variant", action="append")
     for operation in ("check", "start"):
         begin = sub.add_parser(operation)
         begin.add_argument("--registry", required=True)
@@ -969,6 +1062,12 @@ def argument_parser():
         command.add_argument("--project")
         if operation == "doctor":
             command.add_argument("--session")
+            command.add_argument("--host", action="store_true")
+            command.add_argument("--java-min", type=int)
+            for flag in ("port", "fixture", "variant"):
+                command.add_argument("--" + flag, action="append")
+            for flag in ("target", "profile", "scenario"):
+                command.add_argument("--" + flag)
     for operation in ("status", "logs", "verify", "verifications", "stop", "reset", "cancel", "restart", "restart-target"):
         command = sub.add_parser(operation)
         command.add_argument("--session", required=True)
@@ -1004,4 +1103,4 @@ def main(argv):
     options = vars(argument_parser().parse_args(argv))
     result = dispatch(options.pop("operation"), **options)
     print(json.dumps(result, ensure_ascii=True))
-    return int(result.get("status") in ("error", "failed", "cleanup_failed"))
+    return int(result.get("status") in ("error", "failed", "cleanup_failed", "blocked"))

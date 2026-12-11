@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from injector_core import sandbox, sandbox_broker, sandbox_mcp
+from injector_core import sandbox, sandbox_broker, sandbox_health, sandbox_mcp
 from scripts import devin_setup
+from test_runtime import fixture, process_variant, write_registry
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,3 +71,37 @@ class SandboxContractTests(unittest.TestCase):
             self.assertEqual(sandbox_broker.broker_health()["status"], "stopped")
         manage.assert_not_called()
         dispatch.assert_called_once()
+
+    def test_capabilities_discovers_choices_without_resolving_secret_values(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            main = data["nodes"][0]
+            secret = "private-registry-content"
+            main["variants"]["local"]["env"]["PROBE_TOKEN"] = secret
+            main["variants"]["alternate"] = process_variant(23456)
+            write_registry(root, data)
+            result = sandbox.dispatch("capabilities", registry=str(root / "registry.json"), target="main",
+                                      variant=["main=alternate"])
+            self.assertEqual(result["profiles"]["dummy"]["targets"], ["main"])
+            self.assertEqual(result["profiles"]["dummy"]["recommendedVariants"]["main"], "local")
+            self.assertEqual(result["variantSyntax"], "NODE=VARIANT")
+            self.assertEqual(result["nodes"]["main"]["variants"]["alternate"]["runner"], "process")
+            endpoint = result["plan"]["steps"][-1]["endpoints"]["http"]
+            self.assertEqual(endpoint["addresses"]["host"]["port"], 23456)
+            self.assertNotIn(secret, repr(result))
+
+    def test_doctor_without_registry_reports_selected_host_inputs(self):
+        with TemporaryDirectory() as folder, socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            with patch.object(sandbox_health, "_java_version", return_value=17), \
+                    patch.object(sandbox_health.shutil, "which", side_effect=lambda tool: tool if tool != "podman" else None):
+                report = sandbox.dispatch("doctor", host=True, java_min=21, port=[str(port)], fixture=["missing"], project=folder)
+            self.assertEqual(report["status"], "blocked", report)
+            self.assertNotIn("registryCheck", report)
+            checks = {entry["code"]: entry for entry in report["checks"]}
+            self.assertEqual((checks["java_toolchain"]["major"], checks["java_toolchain"]["status"]), (17, "blocked"))
+            self.assertEqual(checks["fixture_path"]["status"], "blocked")
+            self.assertEqual(checks["host_port"]["status"], "blocked")

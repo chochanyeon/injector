@@ -69,9 +69,28 @@ def argument_parser():
     parser.add_argument("--mcp-config", action="store_true", help="Print Devin STDIO configuration with an absolute Python path.")
     parser.add_argument("--registry")
     parser.add_argument("--project")
+    parser.add_argument("--target")
+    parser.add_argument("--profile")
+    parser.add_argument("--java-min", type=int)
+    for option in ("--port", "--fixture", "--variant"):
+        parser.add_argument(option, action="append", default=[])
     for option in ("--project-root", "--scenario", "--baseline"):
         parser.add_argument(option, action="append", default=[])
     return parser
+
+
+def diagnose(args):
+    command = [str(PYTHON), str(ROOT / "injector.py"), "sandbox", "doctor", "--host"]
+    for field in ("registry", "project", "target", "profile", "java_min"):
+        if (value := getattr(args, field)) is not None:
+            command.extend(["--" + field.replace("_", "-"), str(value)])
+    for field in ("port", "fixture", "variant"):
+        for value in getattr(args, field):
+            command.extend(["--" + field, value])
+    if args.target and args.scenario:
+        command.extend(["--scenario", args.scenario[0]])
+    result = subprocess.run(command, capture_output=True, timeout=180)
+    return json.loads(result.stdout)
 
 
 def main():
@@ -88,7 +107,11 @@ def main():
     result = {"schemaVersion": 1, "operation": "devin-setup"}
     try:
         result.update(prepare_environment(check=args.check, mcp=args.mcp))
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        if args.check or args.registry or args.target or args.java_min is not None or args.port or args.fixture:
+            report = result["diagnostics"] = diagnose(args)
+            if report["status"] != "ready":
+                result.update(status="blocked", reason="Host or registry diagnostics reported a blocker.")
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
         result.update(status="blocked", reason=str(error))
     print(json.dumps(result))
     return int(result["status"] != "ready")

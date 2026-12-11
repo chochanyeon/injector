@@ -567,6 +567,28 @@
             "$ref": "#/$defs/injection"
           }
         },
+        "secretKeys": {
+          "type": "object",
+          "propertyNames": { "enum": ["env", "vmProperties", "springProperties"] },
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true
+          }
+        },
+        "logSecrets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fromFile": { "type": "string", "minLength": 1 },
+              "pointer": { "type": "string", "pattern": "^(?:/(?:[^~/]|~[01])*)*$" }
+            },
+            "required": ["fromFile"],
+            "additionalProperties": false
+          },
+          "uniqueItems": true
+        },
         "env": {
           "type": "object",
           "propertyNames": {

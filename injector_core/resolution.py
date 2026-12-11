@@ -1,11 +1,14 @@
 """Resolve settings in memory; public descriptions never include values."""
 from dataclasses import dataclass, field
 import ipaddress
+import json
 import os
 import re
 from urllib.parse import quote
 
-from .registry import RegistryError
+import yaml
+
+from .registry import RegistryError, _project_path
 
 
 @dataclass
@@ -17,6 +20,8 @@ class ResolvedSettings:
     vm_properties: dict = field(repr=False)
     origins: dict = field(repr=False)
     spring_properties: dict = field(default_factory=dict, repr=False)
+    secret_values: set = field(default_factory=set, repr=False)
+    secret_keys: dict = field(default_factory=dict, repr=False)
 
     def jvm_arguments(self):
         return [*self.vm_options, *(f"-D{key}={value}" for key, value in self.vm_properties.items())]
@@ -83,7 +88,11 @@ class MissingEnvironmentReference(RegistryError):
         self.variable = variable
 
 
-def _resolve_value(value, environment, defer):
+class SecretFixtureError(RegistryError):
+    code = "fixture_path"
+
+
+def _resolve_value(value, environment, defer, secret_values):
     references = []
     if isinstance(value, dict):
         if set(value) == {"fromEnv"}:
@@ -93,17 +102,19 @@ def _resolve_value(value, environment, defer):
             if reference not in environment:
                 raise MissingEnvironmentReference(reference)
             value = environment[reference]
+            if value:
+                secret_values.add(value)
             references.append(reference)
         else:
             result = {}
             for key, child in value.items():
-                result[key], names = _resolve_value(child, environment, defer)
+                result[key], names = _resolve_value(child, environment, defer, secret_values)
                 references.extend(names)
             return result, references
     elif isinstance(value, list):
         result = []
         for child in value:
-            resolved, names = _resolve_value(child, environment, defer)
+            resolved, names = _resolve_value(child, environment, defer, secret_values)
             result.append(resolved)
             references.extend(names)
         return result, references
@@ -121,6 +132,52 @@ def _spring_leaves(value, prefix):
 
 
 _CHANNELS = {"environment": "env", "vmProperty": "vmProperties", "springProperty": "springProperties"}
+_SECRET_NAME = re.compile(r"password|passwd|passphrase|secret|token|credential|(?:api|private|access)[_.-]?key", re.I)
+
+
+def _scalar(value):
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _marked_values(value, path, explicit, marked, inherited=False):
+    sensitive = inherited or path in explicit or bool(_SECRET_NAME.search(path))
+    if path in explicit:
+        marked.add(path)
+    if isinstance(value, (dict, list)):
+        children = value.items() if isinstance(value, dict) else enumerate(value)
+        for key, child in children:
+            child_path = f"{path}.{key}" if isinstance(value, dict) else f"{path}[{key}]"
+            yield from _marked_values(child, child_path, explicit, marked, sensitive)
+    elif sensitive and value is not None:
+        yield _scalar(value)
+
+
+def _file_secret(source, project):
+    try:
+        path = _project_path(project, source["fromFile"], "logSecrets/fromFile")
+        if not path.is_file():
+            raise ValueError("not a file")
+        with path.open("rb") as stream:
+            payload = stream.read(1024 * 1024 + 1)
+        if len(payload) > 1024 * 1024:
+            raise ValueError("fixture exceeds 1 MiB")
+        text = payload.decode("utf-8")
+        if "pointer" not in source:
+            return text
+        value = yaml.safe_load(text)
+        for part in source["pointer"].split("/")[1:]:
+            key = part.replace("~1", "/").replace("~0", "~")
+            if isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]*", key):
+                value = value[int(key)]
+            elif isinstance(value, dict):
+                value = value[key]
+            else:
+                raise ValueError("invalid pointer")
+        if not isinstance(value, (str, bool, int, float)):
+            raise ValueError("not a scalar")
+        return _scalar(value)
+    except (OSError, ValueError, KeyError, IndexError, RecursionError, yaml.YAMLError):
+        raise SecretFixtureError("cannot read the declared log secret fixture or scalar pointer") from None
 
 
 def settings_layers(data, profile_name, node, name):
@@ -148,7 +205,8 @@ def validate_injection_keys(node_id, variant, layers):
         seen[channel, key] = f"injections/{index}"
 
 
-def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=False, *, injection_urls=None):
+def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=False, *, injection_urls=None,
+                 log_secrets_from=None):
     """Accept a validated registry and return actual values plus provenance."""
     if profile_name not in data["profiles"]:
         raise RegistryError(f"unknown profile: {profile_name}")
@@ -191,11 +249,27 @@ def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=Fal
         origins[channel][key] = f"nodes/{node_id}/variants/{name}/injections/{index}"
 
     environment = os.environ if environ is None else environ
+    secrets = set()
+    secret_keys = {}
     for channel, values in maps.items():
+        explicit = set(variant.get("secretKeys", {}).get(channel, ()))
+        marked = set()
+        protected = set()
         for key, value in values.items():
-            values[key], references = _resolve_value(value, environment, defer_spring_env and channel == "springProperties")
+            values[key], references = _resolve_value(value, environment, defer_spring_env and channel == "springProperties", secrets)
             if references:
                 origins[channel][key] += " via " + ", ".join(f"environment/{reference}" for reference in references)
+            visited = set()
+            masks = set(_marked_values(values[key], key, explicit, visited))
+            marked.update(visited)
+            if references or masks or visited:
+                protected.add(key)
+            secrets.update(masks)
+        if explicit - marked:
+            raise RegistryError(f"secretKeys/{channel}: unknown setting {sorted(explicit - marked)[0]}")
+        secret_keys[channel] = protected
+    if log_secrets_from is not None:
+        secrets.update(_file_secret(source, log_secrets_from) for source in variant.get("logSecrets", []))
     spring_keys = list(maps["springProperties"])
     leaves = [leaf for key in spring_keys for leaf in _spring_leaves(maps["springProperties"][key], key)]
     if len(leaves) != len(set(leaves)):
@@ -206,4 +280,5 @@ def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=Fal
         for leaf in _spring_leaves(maps["springProperties"][key], key):
             if leaf in maps["vmProperties"] or leaf.replace(".", "_").replace("-", "").upper() in maps["env"]:
                 raise RegistryError("Spring property conflicts with a VM property or environment key")
-    return ResolvedSettings(node_id, name, maps["env"], options, maps["vmProperties"], origins, maps["springProperties"])
+    return ResolvedSettings(node_id, name, maps["env"], options, maps["vmProperties"], origins, maps["springProperties"],
+                            secrets, secret_keys)

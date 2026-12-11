@@ -60,17 +60,19 @@ def read(path, after, limit):
 
 
 def container_logger(path, container, environment, masks):
-    environment = {**environment, "INJECTOR_LOG_MASKS": json.dumps(masks)}
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    return subprocess.Popen([sys.executable, "-m", "injector_core.sandbox_logs", str(path), container],
+    process = subprocess.Popen([sys.executable, "-m", "injector_core.sandbox_logs", str(path), container],
                             cwd=Path(__file__).resolve().parents[1], env=environment, creationflags=flags,
-                            stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=sys.stderr,
+                            stdin=subprocess.PIPE, stdout=sys.stderr, stderr=sys.stderr,
                             start_new_session=os.name != "nt")
+    with process.stdin:
+        process.stdin.write(json.dumps(masks).encode("utf-8"))
+    return process
 
 
 if __name__ == "__main__":
     path, container = sys.argv[1:]
-    masks = json.loads(os.environ.pop("INJECTOR_LOG_MASKS", "[]"))
+    masks = json.loads(sys.stdin.buffer.read())
     with subprocess.Popen(["podman", "logs", "--follow", "--timestamps", container],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0) as process:
