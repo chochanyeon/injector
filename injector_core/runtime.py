@@ -281,16 +281,31 @@ def _compose_conflicts(prepared, previous, root):
     return daemon
 
 
+def _state_io(operation):
+    # Windows can temporarily deny replacement while another client reads the state.
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            return operation()
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
+
+
 def _save(directory, session):
     temporary = directory / "session.tmp"
     _artifact_path(directory, temporary)
     temporary.write_text(json.dumps(session, indent=2), encoding="utf-8")
-    temporary.replace(directory / "session.json")
+    _state_io(lambda: temporary.replace(directory / "session.json"))
 
 
 def _session(directory):
     path = directory / "session.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    try:
+        return json.loads(_state_io(lambda: path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return None
 
 
 def _owned_process(resource):
@@ -364,7 +379,7 @@ def _stop(directory, emit):
         session["resources"].pop()
         _save(directory, session)
         emit({"node": resource["node"], "phase": "stopped"})
-    (directory / "session.json").unlink()
+    _state_io((directory / "session.json").unlink)
 
 
 def stop(project, emit=lambda event: None, *, registry=None):
@@ -496,13 +511,15 @@ def _process_command(execution, working, environment):
     raise RegistryError("process command or working directory is unavailable")
 
 
-def _start_process(directory, session, node, command, working, environment, diagnostics):
+def _start_process(directory, session, node, command, working, environment, diagnostics, *, live_log=None):
     runner = f"Injector-{session['id']}-{node}"
     _artifact_path(directory, diagnostics)
     try:
         diagnostics.unlink(missing_ok=True)
-        process = subprocess.Popen([sys.executable, "-I", str(Path(__file__).with_name("process_runner.py")),
-            runner, str(diagnostics), *command],
+        launcher = [sys.executable, "-I", str(Path(__file__).with_name("process_runner.py")), runner, str(diagnostics)]
+        if live_log is not None:
+            launcher.extend(["--sandbox-log", str(live_log)])
+        process = subprocess.Popen([*launcher, *command],
             cwd=working, env=environment, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=os.name == "posix",
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
@@ -660,7 +677,7 @@ def _publishes_host_port(service, expected, protocol):
 
 
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
-               injection_urls=None, run_config_path=None):
+               injection_urls=None, run_config_path=None, sandbox=None):
     profile = plan["profile"]
     nodes = {node["id"]: node for node in data["nodes"]}
     selected = [(step["node"], selected_variant(nodes, data["profiles"][profile], step["node"])[1])
@@ -699,7 +716,8 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                 if node != target:
                     raise RegistryError("an IntelliJ dependency needs a process or compose variant")
                 artifact, write_config = plan_render(data, root, profile, node, allow_plain=True, registry=registry,
-                                                     run_config_path=run_config_path)
+                                                     run_config_path=run_config_path,
+                                                     storage_directory=sandbox.directory if sandbox is not None else None)
             else:
                 if settings.spring_properties:
                     raise RegistryError("runtime Spring YAML currently requires an IntelliJ target")
@@ -751,6 +769,8 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     service = services.get(execution["service"])
                     if service is None:
                         raise RegistryError("selected Compose service does not exist")
+                    if sandbox is not None:
+                        sandbox.check_compose(config, service)
                     base_environment = service.get("environment") or {}
                     compose_environment_resets[node] = [
                         key for key in settings.env
@@ -875,20 +895,27 @@ def ide_tool(project, target, profile, *, variants=None, registry=None):
 
 
 def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *,
-            variants=None, registry=None, before_launch=None, observation=None, run_config_path=None):
+            variants=None, registry=None, before_launch=None, observation=None, run_config_path=None,
+            sandbox=None):
     if target is None:
         raise RegistryError("prepare requires an application target")
     if run_config_path is not None and (before_launch is not None or observation is not None):
         raise RegistryError("a configuration output path requires a regular prepare")
     root = Path(project).resolve()
-    data, plan = select_plan(root, target, profile, mode, variants=variants, registry=registry)
+    data, plan = (sandbox.plan if sandbox is not None
+                  else select_plan(root, target, profile, mode, variants=variants, registry=registry))
     profile = plan["profile"]
-    with _locked_directories(root, registry) as directories, ExitStack() as stack:
+    with ExitStack() as stack:
+        if sandbox is not None:
+            directories = [sandbox.directory]
+            stack.enter_context(_lock(sandbox.directory))
+        else:
+            directories = stack.enter_context(_locked_directories(root, registry))
         active = [(directory, session) for directory in directories if (session := _session(directory)) is not None]
         if len(active) > 1:
             raise RegistryError("multiple sessions for the default registry; run stop before preparing")
         directory, previous = active[0] if active else (directories[0], None)
-        injection_urls = None
+        injection_urls = sandbox.injection_urls if sandbox is not None else None
         if observation is not None:
             if previous is not None:
                 raise RegistryError(_active_observation_error)
@@ -897,7 +924,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         compose_fingerprints = {} if before_launch is not None else None
         prepared, artifact, write_config, compose_environment_resets = _preflight(
             data, plan, root, target, registry, check_hosts=True, compose_fingerprints=compose_fingerprints,
-            injection_urls=injection_urls, run_config_path=run_config_path)
+            injection_urls=injection_urls, run_config_path=run_config_path, sandbox=sandbox)
         daemon = _compose_conflicts(prepared, previous, root)
         ide_key = None
         if before_launch is not None:
@@ -918,11 +945,14 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         _check_host_ports(prepared, previous)
         emit({"phase": "planned", "order": plan["order"]})
         _stop(directory, emit)
-        session = {"id": uuid.uuid4().hex, "profile": profile, "target": target, "resources": []}
+        session = {"id": sandbox.id if sandbox is not None else uuid.uuid4().hex,
+                   "profile": profile, "target": target, "resources": []}
         if daemon is not None:
             session["containerIdentity"] = daemon
             session["containerEngine"] = "podman"
         _save(directory, session)
+        if sandbox is not None:
+            sandbox.set_engine(daemon)
         try:
             for node, variant, settings, command, working, environment in prepared:
                 execution = variant["execution"]
@@ -941,8 +971,11 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                 diagnostics = None
                 if kind == "process":
                     diagnostics = directory / f"process-{node}.log"
+                    if sandbox is not None:
+                        environment = sandbox.process_environment(node, settings, environment)
                     process = _start_process(directory, session, node,
-                        [command[0], *settings.jvm_arguments(), *command[1:]], working, environment, diagnostics)
+                        [command[0], *settings.jvm_arguments(), *command[1:]], working, environment, diagnostics,
+                        live_log=sandbox.log_path(node) if sandbox is not None else None)
                     alive = lambda: process.poll() is None
                     healthy = lambda: False
                 elif kind == "compose":
@@ -973,6 +1006,8 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + node)
                     if len(ids) != 1:
                         raise RegistryError("expected one container for the selected Compose service")
+                    if sandbox is not None:
+                        sandbox.collect(node, ids[0], settings)
                     def state():
                         return _container_state(ids[0])
                     alive = lambda: state()["Running"]

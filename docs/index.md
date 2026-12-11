@@ -72,7 +72,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-570](work-items/T-570.md) | Cross-registry dependencies and Podman pods | Complete | Complete | Windows cross-registry launch and Kubernetes YAML smoke |
 | [T-580](work-items/T-580.md) | Podman-only runtime and registry dogfood fixes | Complete | Complete | Windows Podman, registry planning, and session recovery |
 | [T-590](work-items/T-590.md) | Injector and Verifier self-check on Podman | Complete | Complete | Windows Podman integration and regression checks |
-| [T-600](work-items/T-600.md) | Local runtime for agent sessions | CLI, logs, reset, and MCP contract drafted | [Operating guide](agent-runtime.md) available | Current CLI walkthrough verified. Service acceptance checks defined |
+| [T-600](work-items/T-600.md) | Local runtime for agent sessions | CLI, logs, reset, and MCP contract | Implemented · [Operating guide](agent-runtime.md) | Windows Podman and MCP verified |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -89,7 +89,7 @@ Keep decisions and evidence under the same T-ID. Link larger supporting document
 
 ## 3. Resume development
 
-Build the local runtime for agent sessions. Start with explicit session IDs, structured CLI results and live logs. Then add disposable infrastructure reset and expose the same operations over MCP. [T-600](work-items/T-600.md) · [Existing agent workflow](work-items/T-380.md)
+Verify the local agent workflow on macOS and run the same start, log, verify and reset commands in a registered work monorepo. [T-600](work-items/T-600.md) · [Existing agent workflow](work-items/T-380.md)
 
 1. Check `git status --short --branch` and recent commits. Identify the context of any uncommitted changes.
 2. Choose a T-ID and read it from design through the resume point. Consult the shared references as needed.

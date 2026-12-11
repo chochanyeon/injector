@@ -1,0 +1,7 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "injector-sandbox",
+  "version": "0.1.0",
+  "description": "Run, diagnose, verify, and reset a local Injector session.",
+  "repository": "https://github.com/chochanyeon/injector"
+}

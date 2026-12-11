@@ -1,0 +1,67 @@
+"""Bounded, cursor-based logs shared by local and Podman process readers."""
+from contextlib import closing
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+
+
+_LIMIT = 1000
+_LINE_BYTES = 4096
+_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def capture(stream, path, secrets):
+    path = Path(path)
+    os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE IF NOT EXISTS log (seq INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT, text TEXT)")
+        while data := stream.readline(_LINE_BYTES + 1):
+            if len(data) > _LINE_BYTES:
+                while data and not data.endswith(b"\n"):
+                    data = stream.readline(_LINE_BYTES + 1)
+                text = "[long log line omitted]"
+            else:
+                text = _ESCAPES.sub("", data.decode("utf-8", errors="replace").rstrip("\r\n"))
+                for value in secrets:
+                    text = text.replace(value, "<redacted>")
+            with db:
+                row = db.execute("INSERT INTO log(time,text) VALUES (?,?)",
+                                 (datetime.now(timezone.utc).isoformat(), text))
+                if row.lastrowid > _LIMIT:
+                    db.execute("DELETE FROM log WHERE seq <= ?", (row.lastrowid - _LIMIT,))
+
+
+def read(path, after, limit):
+    if not path.is_file():
+        return [], False
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='log'").fetchone():
+            return [], False
+        first, = db.execute("SELECT MIN(seq) FROM log").fetchone()
+        rows = db.execute("SELECT seq,time,text FROM log WHERE seq > ? ORDER BY seq LIMIT ?",
+                          (after, limit)).fetchall()
+        return rows, first is not None and first > after + 1
+
+
+def container_logger(path, container, environment, masks):
+    environment = {**environment, "INJECTOR_LOG_MASKS": json.dumps(masks)}
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    return subprocess.Popen([sys.executable, "-m", "injector_core.sandbox_logs", str(path), container],
+                            cwd=Path(__file__).resolve().parents[1], env=environment, creationflags=flags,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=os.name != "nt")
+
+
+if __name__ == "__main__":
+    path, container = sys.argv[1:]
+    masks = json.loads(os.environ.pop("INJECTOR_LOG_MASKS", "[]"))
+    with subprocess.Popen(["podman", "logs", "--follow", "--timestamps", container],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0) as process:
+        capture(process.stdout, path, masks)

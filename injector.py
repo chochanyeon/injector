@@ -87,7 +87,10 @@ def compile_java():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["sandbox"]:
+        from injector_core.sandbox import main as sandbox_main
+        return sandbox_main(sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Agent sessions: injector.py sandbox --help")
     parser.add_argument("command", choices=("plan", "generate", "up", "down", "run", "validate", "resolve", "render",
                                             "vault-demo", "check", "prepare", "stop", "recover", "serve", "hosts", "draft-check", "draft-convert",
                                             "ide-tool", "observe-http", "compare-http", "compare-worktrees", "check-suite", "verify-suite"))
@@ -363,7 +366,7 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (subprocess.CalledProcessError, FileNotFoundError, ValueError) as error:
         print(f"Execution failed: {error}", file=sys.stderr)
         sys.exit(1)

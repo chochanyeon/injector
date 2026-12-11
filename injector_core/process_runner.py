@@ -1,4 +1,6 @@
 """Start a launcher only after Injector has recorded how to stop its processes."""
+import io
+import json
 import os
 import signal
 import subprocess
@@ -101,6 +103,13 @@ def _save_diagnostics(path, content):
 
 def main():
     job, diagnostics, *command = sys.argv[1:]
+    live_log = None
+    if command[:1] == ["--sandbox-log"]:
+        _, live_log, *command = command
+        # Isolated mode excludes this script's directory from sys.path.
+        sys.path.insert(0, os.path.dirname(__file__))
+        from sandbox_logs import capture
+        masks = json.loads(os.environ.pop("INJECTOR_INTERNAL_LOG_MASKS", "[]"))
     try:
         if os.name == "nt":
             # Leaving the job handle open cleans up the tree on runner exit.
@@ -111,7 +120,11 @@ def main():
                                    stderr=subprocess.STDOUT, bufsize=0,
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     except OSError as error:
-        _save_diagnostics(diagnostics, str(error).encode("utf-8", errors="replace"))
+        message = str(error).encode("utf-8", errors="replace")
+        if live_log is not None:
+            capture(io.BytesIO(message), live_log, masks)
+        else:
+            _save_diagnostics(diagnostics, message)
         return 1
 
     tail = bytearray()
@@ -119,6 +132,9 @@ def main():
 
     def drain():
         with process.stdout:
+            if live_log is not None:
+                capture(process.stdout, live_log, masks)
+                return
             while chunk := process.stdout.read(4096):
                 with lock:
                     tail.extend(chunk)
@@ -129,10 +145,11 @@ def main():
     try:
         result = process.wait()
         # A descendant can still hold the output pipe after its launcher exits.
-        reader.join(timeout=0.3)
-        with lock:
-            report = f"Exit code: {result}\n".encode("utf-8") + bytes(tail)
-        _save_diagnostics(diagnostics, report)
+        reader.join(timeout=2 if live_log is not None else 0.3)
+        if live_log is None:
+            with lock:
+                report = f"Exit code: {result}\n".encode("utf-8") + bytes(tail)
+            _save_diagnostics(diagnostics, report)
         return result
     finally:
         if os.name == "posix":

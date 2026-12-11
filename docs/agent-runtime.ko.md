@@ -2,13 +2,44 @@
 
 **[English](agent-runtime.md)** · 한국어
 
+## 에이전트 세션 시작
+
+Injector 가상 환경의 Python으로 CLI를 실행한다. 다른 체크아웃에서 호출할 때는 절대 경로를 전달한다. start에서 세션 ID를 받으면 백그라운드 작업 프로세스가 환경을 준비한다. 동일한 시작 요청을 재시도할 때는 같은 요청 ID를 쓰고, 깨끗한 새 실행에는 새 요청 ID를 사용한다.
+
+```text
+python <injector>/injector.py sandbox capabilities
+python <injector>/injector.py sandbox start --registry <file> --project <checkout> --target <app> --profile <profile> --request-id <request-id>
+python <injector>/injector.py sandbox status --session <id>
+python <injector>/injector.py sandbox logs --session <id> --node <node> --limit 50 --wait-ms 2000
+python <injector>/injector.py sandbox reset --session <id> --preview
+python <injector>/injector.py sandbox reset --session <id>
+```
+
+stdout의 JSON 응답 한 개를 읽는다. `queued` 또는 `starting` 동안 상태를 조회한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. 로그는 같은 세션과 노드 선택에 대해 커서로 이어 읽는다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
+
+IDE 없이 Verifier를 실행할 때는 start에 `--scenario <file>`을 넘긴다. 준비가 끝나면 `sandbox verify --session <id>`를 호출하고 상태에서 `verification.report`를 확인한다. 버전 1 HTTP 기록을 비교하려면 verify에 `--baseline <observation.json>`을 추가한다. 버전 2 기록은 시나리오에 선언한 기대 결과를 검사할 수 있다. 각 세션은 요청한 관측을 한 번 실행한다.
+
+Stop은 데이터를 보존한다. RESET은 세션 소유 컨테이너, 전용 볼륨과 네트워크, 로컬 프로세스의 관리 대상 임시 데이터를 제거한다. process variant는 `INJECTOR_SANDBOX_DATA`에 테스트 상태를 저장할 수 있다. 로그와 증거는 조회할 수 있다. IDE 없는 실행에는 process 또는 Compose variant를 쓴다. Compose 실행에서 프로젝트 전용 기본 저장소와 읽기 전용 호스트 마운트를 지원하며, 쓰기 가능한 호스트 마운트와 공유 자원 설정은 사전 검사에서 표시한다. 선택한 프로필의 고정 포트가 비어 있어야 한다.
+
+## MCP 클라이언트 연결
+
+Python 3.11 이상에서 선택 의존성을 설치한다. 클라이언트를 연결하기 전에 로컬 셸에서 `sandbox broker start`를 실행한다. 이 브로커는 MCP 클라이언트의 프로세스 트리 밖에서 동작하므로 연결이 끊겨도 세션을 다시 조회할 수 있다. MCP에서 실행하는 앱은 브로커 환경의 변수를 참조한다.
+
+```text
+python -m pip install -r requirements-mcp.txt
+python injector.py sandbox broker start
+python injector.py sandbox mcp --registry <file> --project <checkout>
+```
+
+마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. 검토된 검증을 연결할 때는 `--scenario <file>`을 추가하고, HTTP 기록 비교에는 `--baseline <observation.json>`을 추가한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. Codex에서는 [로컬 플러그인 패키지](../plugins/injector-sandbox/plugin.json)를 사용할 수 있다. Codex를 시작하기 전에 `INJECTOR_ROOT`, `INJECTOR_REGISTRY`를 절대 경로로 지정한다. 필요한 경우 `INJECTOR_PYTHON`, `INJECTOR_PROJECT`, `INJECTOR_SCENARIO`, `INJECTOR_BASELINE`도 지정한다. MCP 명령 이름에는 `sandbox_` 접두사가 붙는다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
+
 ## 실행 범위 확인
 
 Injector 체크아웃, Python 실행 파일, 앱 체크아웃, 검토한 registry, 대상 앱과 프로필을 기록한다. 비교할 때는 기준·후보 체크아웃과 검토한 스위트 또는 시나리오도 기록한다. 각 입력은 경로를 명시하고 시도마다 새 증거 저장 위치를 사용한다. 검토된 registry가 없다면 [등록 가이드](../skills/injector-register-monorepo/SKILL.ko.md)부터 사용한다.
 
 선택한 registry와 워크로드를 실행한다. 다른 작업이 시작한 세션은 보존한다. 현재 `prepare`는 같은 registry·체크아웃의 기존 세션을 교체할 수 있으므로 전용 체크아웃이나 이 작업에 배정된 세션을 사용한다. 설정값은 registry에 등록된 참조를 사용하고, 필요한 값이 없으면 변수 이름을 기록한다.
 
-## 현재 CLI 사용
+## 기존 프로젝트 명령 사용
 
 Injector 가상 환경의 Python으로 예제를 실행한다. 꺾쇠 안의 항목을 실제 값으로 바꾼다. 체크아웃마다 자체 `registry.json`을 사용한다면 모든 명령에서 `--registry`를 생략한다. 앞 단계가 성공하면 다음 줄을 실행한다.
 
@@ -23,7 +54,7 @@ python <injector>/injector.py prepare <app> --registry <registry> --project <che
 
 ### 실패 노드 진단
 
-- **로컬 프로세스** — 준비 전에 프로세스가 종료되면 오류에 나온 진단 파일 경로를 확인한다. 실행기는 종료 후 마지막 64 KiB를 저장한다. 실행 중인 로컬 프로세스의 로그 조회는 서비스 설계에 포함되어 있다.
+- **로컬 프로세스** — 준비 전에 프로세스가 종료되면 오류에 나온 진단 파일 경로를 확인한다. 기존 실행기는 종료 후 마지막 64 KiB를 저장한다. 실행 중인 로그는 세션 CLI에서 읽는다.
 - **Podman 컨테이너** — 정확한 ID를 알고 컨테이너가 남아 있다면 `podman logs --tail 100 <container-id>`를 사용한다. 찾을 때는 원래 Podman 연결에서 해당 실행의 `session.json`에 있는 `id`로 `podman ps -a --filter label=io.injector.session=<session-id> --filter label=io.injector.node=<node>`를 실행한다. 세션 기록은 체크아웃의 `.local/injector/` 또는 registry별 런타임 폴더에 있다. 롤백에서 컨테이너가 삭제됐다면 남은 시작 이벤트를 사용하고 로그를 조회할 수 없었다고 기록한다.
 - **포트 또는 세션 충돌** — 표시된 노드와 포트 또는 차단된 워크트리를 기록한다. 이 작업에 배정된 세션을 종료할 때 같은 registry와 체크아웃을 지정한다. 다른 작업이 쓰는 자원과 충돌하면 배정된 다른 체크아웃이나 포트를 사용한다.
 
@@ -48,8 +79,6 @@ python <injector>/injector.py verify-suite <suite> --registry <registry> --proje
 
 수동으로 준비한 세션은 `python <injector>/injector.py stop --registry <registry> --project <checkout>`으로 종료한다. stop은 네트워크와 데이터 볼륨을 보존한다. 현재 버전에서 깨끗한 재실행이 필요하면 폐기 가능한 테스트 데이터를 쓰거나 스위트에서 두 실행의 시작 상태가 같은지 검사한다. `recover`는 원래 엔진의 자원을 확인한 뒤 오래된 세션 기록을 보관할 때 쓴다. [스위트 실행 가이드](../verifier/README.ko.md#스위트-실행) · [세션 복구](work-items/T-580.ko.md)
 
-## 세션 서비스 사용 흐름
+## 세션 인계
 
-`sandbox` CLI와 MCP는 [서비스 설계](work-items/T-600.ko.md)에 정의되어 있다. 호출 전에 지원하는 기능을 조회한다. start에서 받은 세션 ID를 status, logs, verify와 정리에 계속 사용한다. 실시간 로그는 실패한 노드부터 읽고 반환된 커서로 필요한 범위까지 이어 읽는다. HTTP 기록을 위해 주소 주입이 달라지는 시나리오는 시작할 때 지정한다. 인프라를 초기화할 때는 RESET 대상을 확인하고, 정리 결과를 확인한 뒤 다시 시작한다. 인계할 때 이전 세션 ID, 진단 코드, 증거 위치를 함께 남긴다.
-
-모든 실행에서 체크아웃, registry, 대상 앱, 프로필, 수행한 명령과 결과, 영향을 받은 노드나 케이스, 증거 경로를 인계한다. 검증한 내용과 정리 결과, 남은 문제도 기록한다. 새 에이전트는 저장소와 그 기록을 바탕으로 작업을 이어갈 수 있다.
+세션 ID, 체크아웃, registry, 대상 앱, 프로필, 수행한 명령과 결과, 영향을 받은 노드나 케이스, 증거 경로를 인계한다. 검증한 내용과 정리 결과, 남은 문제도 기록한다. [세션 계약과 검증](work-items/T-600.ko.md)

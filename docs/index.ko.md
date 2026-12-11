@@ -72,7 +72,7 @@
 | [T-570](work-items/T-570.ko.md) | Registry 간 의존성과 Podman Pod | 완료 | 완료 | Windows 교차 registry 실행과 Kubernetes YAML 검증 |
 | [T-580](work-items/T-580.ko.md) | Podman 단일 엔진과 Registry 도그푸딩 개선 | 완료 | 완료 | Windows Podman, Registry 계획, 세션 복구 검증 |
 | [T-590](work-items/T-590.ko.md) | Podman에서 Injector와 Verifier 자체 점검 | 완료 | 완료 | Windows Podman 통합·회귀 검증 |
-| [T-600](work-items/T-600.ko.md) | 에이전트 세션용 로컬 실행 환경 | CLI·로그·RESET·MCP 계약 초안 | [운영 가이드](agent-runtime.ko.md) 작성 | 현행 CLI 흐름 검증 및 서비스 완료 기준 정의 |
+| [T-600](work-items/T-600.ko.md) | 에이전트 세션용 로컬 실행 환경 | CLI·로그·RESET·MCP 계약 | 구현 · [운영 가이드](agent-runtime.ko.md) | Windows Podman 및 MCP 검증 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 
@@ -89,7 +89,7 @@
 
 ## 3. 지금 재개한다면
 
-에이전트 세션용 로컬 실행 환경을 구현한다. 세션 ID, 구조화된 CLI 결과, 실시간 로그부터 시작한다. 이어 세션 전용 인프라 RESET을 추가하고 같은 명령을 MCP로 제공한다. [T-600](work-items/T-600.ko.md) · [기존 에이전트 흐름](work-items/T-380.ko.md)
+macOS에서 세션 사용 흐름을 검증하고, 등록된 업무 모노레포에서도 시작·로그·검증·RESET을 실행한다. [T-600](work-items/T-600.ko.md) · [기존 에이전트 흐름](work-items/T-380.ko.md)
 
 1. `git status --short --branch`와 최근 커밋을 확인한다. 미커밋 변경의 주체와 범위를 파악한다.
 2. 인덱스에서 작업을 선택하고 그 문서의 설계 → 개발 → 검증 → 재개 지점을 읽는다. 필요한 공통 배경만 아래 참고 자료에서 추가 확인한다.

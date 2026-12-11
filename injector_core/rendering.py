@@ -91,7 +91,7 @@ def run_configuration_path(application, value):
 
 
 def plan_render(data, project, profile_name, node_id, environ=None, *, allow_plain=False, registry=None,
-                run_config_path=None):
+                run_config_path=None, storage_directory=None):
     """Validate and serialize the artifacts before touching an existing configuration."""
     settings = resolve_node(data, profile_name, node_id, environ, defer_spring_env=True)
     nodes = {node["id"]: node for node in data["nodes"]}
@@ -123,14 +123,15 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
             raise RegistryError("IntelliJ workingDirectory must be an existing directory inside the checkout")
         if working != application:
             working_directory += "/" + Path(os.path.relpath(working, application)).as_posix()
-    if run_config_path is None and "runConfigPath" in execution:
+    if storage_directory is None and run_config_path is None and "runConfigPath" in execution:
         run_config_path = _project_path(application, execution["runConfigPath"], "IntelliJ runConfigPath")
         _artifact_path(application, run_config_path)
     path = registry_path(root, registry)
-    directory = partitioned_runtime_directory(root, path) if registry is not None else runtime_directory(root)
-    storage = path.parent
+    directory = (storage_directory if storage_directory is not None else
+                 partitioned_runtime_directory(root, path) if registry is not None else runtime_directory(root))
+    storage = storage_directory if storage_directory is not None else path.parent
     yaml_path = directory / profile_name / node_id / "spring-overrides.yml"
-    run_folder = directory / ".run" if registry is not None else application / ".run"
+    run_folder = directory / ".run" if registry is not None or storage_directory is not None else application / ".run"
     run_name = f"Injector-{profile_name}-{node_id}"
     existing_revision = None
     if run_config_path is None:
