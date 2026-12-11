@@ -81,7 +81,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-660](work-items/T-660.md) | Host diagnostics, discovery, and settings evidence | Registry-free host probe, scoped catalog, provenance and secret masks | Implemented · [Runtime guide](agent-runtime.md) | Windows, Podman and STDIO checks, Wing pending |
 | [T-670](work-items/T-670.md) | Sandbox integration regression | Native path handling, Compose lifecycle and MCP reconnection | Implemented · [Local test commands](work-items/T-670.md#run-locally) | macOS and Windows suites, Ubuntu Podman and MCP passed |
 | [T-680](work-items/T-680.md) | Dual-stack restart port ownership | Live replacement, foreign listener protection and attempt status | Implemented | Live socket regressions and mapped address checks |
-| [T-690](work-items/T-690.md) | Sandbox evidence and host diagnostics | Spring evidence by attempt, portable port test and selected Java diagnostics | Implemented | Spring Boot, Podman and Java contract checks |
+| [T-690](work-items/T-690.md) | Sandbox evidence and host diagnostics | Spring evidence by attempt, portable port test and selected Java diagnostics | Implemented | Windows and Ubuntu passed · [Wing and macOS field checks](work-items/T-690.md#resume-point) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
