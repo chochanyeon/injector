@@ -19,6 +19,8 @@ python <injector>/injector.py sandbox capabilities --registry <file> --project <
 
 Host diagnostics check the Java and Javac versions, Podman backend, and Compose provider. Request TCP or UDP ports and file or directory fixtures explicitly. Relative fixture paths use the selected checkout when provided. `--java-min` makes the Java version a requirement. With a selected target, the same diagnostics include registry and launch preflight, including executable and JAR paths, declared Compose read-only bind sources, and occupied registered ports. No services are started. `sandbox_capabilities` discovers approved targets, profiles, recommended registry selections, runners, endpoints, and diagnostic remediations. Include a target to see the expanded dependency plan, including imports. Variant overrides use `NODE=VARIANT`.
 
+The Java checks in `checks` describe the host toolchain and carry `scope: "host"`. With a target, `registryCheck.javaRuntimes` reports the Java executables resolved for direct process variants and their detected major versions. In registry 1.1, set `execution.javaMajor` to an exact requirement such as `21`. The launch preflight rejects a mismatch. An undeclared requirement is reported as `requiredMajor: null`. Build toolchains and wrappers require their own project checks.
+
 ## Start with an agent session
 
 Run the CLI with Injector's virtual environment Python. Pass absolute paths when launching from another checkout. Start returns a session ID and the worker prepares the app in the background. Repeating the same request ID and inputs returns the existing attempt. Use `--retry` with those inputs after `failed`, `cancelled`, or `interrupted`. It creates another attempt in the same session. Use a fresh request ID after RESET or for an independent session.
@@ -72,6 +74,8 @@ python <injector>/injector.py sandbox doctor --session <id>
 Use `restart` to recreate all workloads under the same session ID and Compose project names. Use `restart-target` to recreate only a process or Compose target when the recorded plan still matches and its dependencies are ready. Rebuild the app artifact before restarting it when needed. An older session without a recorded plan supports a full restart first.
 
 If restart fails while an older workload manifest remains, `status` returns the failed `attempt` alongside the manifest's `runtimeAttempt`. Use `doctor --session` to inspect the resources still running.
+
+`status.springConfigs` lists the headless Spring YAML generated for the current attempt. Previous attempts record their paths in `outcome.json`. The files contain the exact applied settings, including resolved values. Stop and restart preserve them. Confirmed RESET removes the generated Spring YAML from all attempts. Log cursors remain scoped to the session.
 
 Stop removes owned containers and their writable layers. It keeps project-owned named volumes, managed process scratch under `INJECTOR_SANDBOX_DATA`, and evidence. Mount state that must survive a restart in a named volume. Anonymous volumes may remain for RESET and are not reused by a recreated container. RESET removes session-owned containers, disposable volumes and networks, and scratch. Logs and reports stay available, and log cursors remain valid across attempts in the same session.
 

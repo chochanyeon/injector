@@ -169,7 +169,11 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
             self.assertEqual(failure["status"], "failed", failure)
             self.assertEqual((failure["error"]["code"], failure["error"]["port"]), ("port_in_use", port))
             self.assertEqual(self.containers(blocked), [])
-            self.assertTrue(listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
+            listener.settimeout(2)
+            connection, _ = listener.accept()
+            with connection:
+                connection.settimeout(2)
+                self.assertEqual(connection.recv(1), b"")
 
         session = self.start()
         self.wait(session, lambda result: result["status"] not in ACTIVE_START

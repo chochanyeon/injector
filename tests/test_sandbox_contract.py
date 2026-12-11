@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from injector_core import sandbox, sandbox_broker, sandbox_health, sandbox_mcp
+from injector_core import runtime, sandbox, sandbox_broker, sandbox_health, sandbox_mcp
+from injector_core.registry import RegistryError
 from scripts import devin_setup
 from test_runtime import fixture, process_variant, write_registry
 
@@ -105,3 +106,34 @@ class SandboxContractTests(unittest.TestCase):
             self.assertEqual((checks["java_toolchain"]["major"], checks["java_toolchain"]["status"]), (17, "blocked"))
             self.assertEqual(checks["fixture_path"]["status"], "blocked")
             self.assertEqual(checks["host_port"]["status"], "blocked")
+
+    def test_target_doctor_checks_registry_java_separately_from_host_java(self):
+        with TemporaryDirectory() as folder:
+            project = Path(folder).resolve()
+            app_java = project / ("java.exe" if os.name == "nt" else "java")
+            app_java.touch(mode=0o755)
+            data = fixture(project)
+            data["schemaVersion"] = "1.1"
+            execution = data["nodes"][0]["variants"]["local"]["execution"]
+            execution.update(command=[str(app_java), "example.App"], javaMajor=21)
+            write_registry(project, data)
+            inputs = {"registry": str(project / "registry.json"), "target": "main"}
+            with (patch.object(sandbox_health, "_java_version", return_value=26),
+                  patch.object(sandbox_health.shutil, "which", side_effect=lambda tool: None if tool == "podman" else tool),
+                  patch.object(runtime, "_java_version", return_value=17) as selected):
+                report = sandbox.dispatch("doctor", **inputs)
+                self.assertEqual(report["status"], "blocked", report)
+                host = next(row for row in report["checks"] if row["code"] == "java_toolchain")
+                self.assertEqual((host["scope"], host["major"]), ("host", 26))
+                self.assertEqual(report["registryCheck"]["error"]["code"], "java_version_mismatch", report)
+                self.assertEqual(report["registryCheck"]["javaRuntimes"],
+                                 [{"node": "main", "executable": str(app_java), "major": 17, "requiredMajor": 21}])
+                self.assertEqual(selected.call_args.args, (str(app_java),))
+                self.assertEqual(selected.call_args.kwargs["cwd"], project)
+                with patch.object(runtime, "_start_process") as launch, self.assertRaisesRegex(RegistryError, "Java 21"):
+                    runtime.prepare(project, "main", "dummy")
+                launch.assert_not_called()
+                selected.return_value = 26
+                self.assertEqual(sandbox.dispatch("check", **inputs)["error"]["code"], "java_version_mismatch")
+                selected.return_value = 21
+                self.assertEqual(sandbox.dispatch("check", **inputs)["status"], "ready")

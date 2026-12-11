@@ -26,6 +26,16 @@ JAVA = os.environ.get("INJECTOR_TEST_JAVA")
 
 @unittest.skipUnless(JAR and JAVA, "set the Spring probe jar and the real JDK java executable")
 class SpringBootIntegrationTest(unittest.TestCase):
+    def wait_for_sandbox(self, session):
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            status = dispatch("status", session=session)
+            if status["status"] not in ("starting", "queued"):
+                self.assertEqual(status["status"], "ready", status)
+                return status
+            time.sleep(0.1)
+        self.fail(f"sandbox did not become ready: {status}")
+
     def test_external_yaml_profile_and_vm_only_properties(self):
         data = copy.deepcopy(load_registry(ROOT / "examples/spring-config", "local"))
         with socket.socket() as address:
@@ -110,15 +120,12 @@ class SpringBootIntegrationTest(unittest.TestCase):
                 self.assertEqual(check["status"], "ready", check)
                 result = dispatch("start", **inputs)
             session = result["sessionId"]
-            config = Session(session).directory / "spring-spring-probe.yml"
+            directory = Session(session).directory
             try:
-                deadline = time.monotonic() + 40
-                while time.monotonic() < deadline:
-                    status = dispatch("status", session=session)
-                    if status["status"] not in ("starting", "queued"):
-                        break
-                    time.sleep(0.1)
-                self.assertEqual(status["status"], "ready", status)
+                status = self.wait_for_sandbox(session)
+                config = Path(status["springConfigs"]["spring-probe"])
+                self.assertEqual(config.parent.parent, directory)
+                original_yaml = config.read_bytes()
                 self.assertEqual(status["result"]["project"], str(checkout))
                 with urlopen(f"http://127.0.0.1:{port}/probe", timeout=3) as response:
                     report = json.load(response)
@@ -131,9 +138,31 @@ class SpringBootIntegrationTest(unittest.TestCase):
                 logs = dispatch("logs", session=session, node="spring-probe")
                 self.assertIn("secret-redaction-probe <redacted>", [entry["text"] for entry in logs["events"]])
                 self.assertNotIn(secret, json.dumps(logs))
+
+                new_secret = "runtime-only-restart-secret"
+                with patch.dict(os.environ, {"PROBE_SECRET": new_secret}):
+                    started = dispatch("restart-target", session=session)
+                self.assertEqual(started["attempt"], 2, started)
+                status = self.wait_for_sandbox(session)
+                replacement = Path(status["springConfigs"]["spring-probe"])
+                self.assertEqual(replacement.parent.parent, directory / "attempt-2")
+                self.assertIn(secret.encode(), original_yaml)
+                self.assertIn(new_secret.encode(), replacement.read_bytes())
+                self.assertEqual(config.read_bytes(), original_yaml)
+                previous = json.loads((directory / "outcome.json").read_bytes())
+                self.assertEqual(previous["springConfigs"]["spring-probe"], str(config))
+                with urlopen(f"http://127.0.0.1:{port}/probe", timeout=3) as response:
+                    self.assertTrue(json.load(response)["secretMatchesEnvironment"])
+                self.assertEqual(dispatch("stop", session=session)["status"], "stopped")
+                self.assertEqual(config.read_bytes(), original_yaml)
+                self.assertTrue(replacement.is_file())
+                self.assertEqual(dispatch("reset", session=session)["status"], "preview")
+                self.assertTrue(replacement.is_file())
             finally:
                 self.assertEqual(dispatch("reset", session=session, confirm=True)["status"], "reset")
             self.assertFalse(config.exists())
+            self.assertFalse(replacement.exists())
+            self.assertTrue((directory / "outcome.json").is_file())
 
 
 if __name__ == "__main__":

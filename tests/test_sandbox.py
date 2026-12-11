@@ -366,7 +366,11 @@ class SandboxTests(unittest.TestCase):
                     self.assertEqual((failed["error"]["code"], failed["error"]["port"]), ("port_in_use", port))
                     self.assertEqual(failed["runtimeAttempt"], 1)
                     self.assertEqual(runtime._session(directory), manifest)
-                    self.assertTrue(foreign.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
+                    foreign.settimeout(2)
+                    connection, _ = foreign.accept()
+                    with connection:
+                        connection.settimeout(2)
+                        self.assertEqual(connection.recv(1), b"")
                 dispatch("restart", session=session)
                 status = self.wait_for_start(session)
                 self.assertEqual((status["attempt"], status["status"]), (3, "ready"), status)

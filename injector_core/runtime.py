@@ -563,6 +563,15 @@ def _process_command(execution, working, environment):
     raise RegistryError("process command or working directory is unavailable")
 
 
+def _java_version(tool, *, cwd=None, env=None):
+    try:
+        result = subprocess.run([tool, "-version"], cwd=cwd, env=env, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    version = re.search(r'\b(?:version\s+"|javac\s+)(?:1\.)?(\d+)', result.stdout + result.stderr)
+    return int(version[1]) if result.returncode == 0 and version else None
+
+
 def _start_process(directory, session, node, command, working, environment, diagnostics, *, live_log=None, masks=()):
     runner = f"Injector-{session['id']}-{node}"
     _artifact_path(directory, diagnostics)
@@ -740,7 +749,7 @@ def _publishes_host_port(service, expected, protocol):
 
 
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
-               injection_urls=None, run_config_path=None, sandbox=None):
+               injection_urls=None, run_config_path=None, sandbox=None, java_runtimes=None):
     profile = plan["profile"]
     nodes = {node["id"]: node for node in data["nodes"]}
     selected = [(step["node"], selected_variant(nodes, data["profiles"][profile], step["node"])[1])
@@ -796,6 +805,21 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     code = "executable_unavailable"
                     command = _process_command(execution, working, environment)
                     java = Path(command[0]).stem.lower() == "java"
+                    required_java = execution.get("javaMajor")
+                    if required_java is not None and not java:
+                        code = "java_executable_required"
+                        raise RegistryError("execution.javaMajor requires a direct java executable")
+                    if java and (required_java is not None or java_runtimes is not None):
+                        version = _java_version(command[0], cwd=working, env=environment)
+                        if java_runtimes is not None:
+                            java_runtimes.append({"node": node, "executable": command[0], "major": version,
+                                                  "requiredMajor": required_java})
+                        if required_java is not None and version != required_java:
+                            if version is None:
+                                code = "java_version_unavailable"
+                                raise RegistryError(f"could not verify that the selected executable uses required Java {required_java}")
+                            code = "java_version_mismatch"
+                            raise RegistryError(f"Java {required_java} is required, but the selected executable uses Java {version}")
                     if java and command[1:2] == ["-jar"] and (len(command) < 3 or not (working / command[2]).is_file()):
                         code = "launch_artifact_missing"
                         raise RegistryError("Java launch JAR is missing in the selected checkout")
@@ -1134,11 +1158,14 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     diagnostics = directory / f"process-{node}.log"
                     arguments = settings.jvm_arguments()
                     if settings.spring_properties:
-                        config = directory / f"spring-{node}.yml"
-                        _artifact_path(directory, config)
-                        session.setdefault("springConfigs", []).append(node)
-                        _save(directory, session)
-                        _replace_file(config, spring_yaml(settings))
+                        if sandbox is not None:
+                            config = sandbox.write_spring_config(node, settings)
+                        else:
+                            config = directory / f"spring-{node}.yml"
+                            _artifact_path(directory, config)
+                            session.setdefault("springConfigs", []).append(node)
+                            _save(directory, session)
+                            _replace_file(config, spring_yaml(settings))
                         arguments.append(f"-D{SPRING_LOCATION}={config.as_uri()}")
                     if sandbox is not None:
                         environment = sandbox.process_environment(node, settings, environment)

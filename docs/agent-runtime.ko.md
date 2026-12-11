@@ -17,6 +17,8 @@ python <injector>/injector.py sandbox capabilities --registry <file> --project <
 python <injector>/injector.py sandbox capabilities --registry <file> --project <checkout> --target <app> --profile <profile> --variant <node=variant>
 ```
 
+`checks`의 Java 항목은 `scope: "host"`로 표시되며 호스트 도구를 설명한다. 대상을 지정하면 `registryCheck.javaRuntimes`에서 직접 실행 프로세스가 사용할 Java 경로와 메이저 버전을 확인할 수 있다. Registry 1.1에서 `execution.javaMajor`에 `21`처럼 정확한 버전을 지정하면 실행 전 검사가 불일치를 차단한다. 버전 조건을 선언하지 않으면 `requiredMajor: null`을 반환한다. 빌드 도구 및 래퍼의 toolchain은 프로젝트에서 확인한다.
+
 호스트 진단은 Java·Javac 버전, Podman 백엔드, Compose provider를 검사한다. 확인할 TCP·UDP 포트와 파일·폴더 fixture를 직접 지정할 수 있다. 체크아웃을 선택하면 상대 fixture 경로는 그 체크아웃을 기준으로 한다. `--java-min`을 넘기면 Java 버전이 필수 조건이 된다. 대상을 지정하면 같은 진단에 registry와 실행 사전 검사가 포함된다. 실행 파일, JAR 경로, 선언한 Compose 읽기 전용 bind 경로와 등록 포트의 점유 상태를 확인한다. 검사 중에는 서비스를 띄우지 않는다. `sandbox_capabilities`에서 승인된 대상, 프로필, registry가 선택한 권장 variant, runner, 엔드포인트와 오류별 조치 방법을 확인한다. 대상을 넘기면 import를 펼친 의존성 계획을 조회할 수 있다. Variant 변경 형식은 `NODE=VARIANT`다.
 
 ## 에이전트 세션 시작
@@ -72,6 +74,8 @@ python <injector>/injector.py sandbox doctor --session <id>
 `restart`는 같은 세션 ID와 Compose 프로젝트 이름으로 워크로드를 다시 만든다. 기록한 계획이 그대로이고 의존성이 준비된 경우 `restart-target`으로 process 또는 Compose 대상만 다시 만든다. 소스가 바뀌면 필요한 앱 산출물을 먼저 빌드한다. 계획 기록이 없는 이전 세션은 전체 재시작으로 시작한다.
 
 재시작에 실패하고 이전 워크로드 기록이 남으면 `status`에 실패한 시도 `attempt`와 기록에 남은 시도 `runtimeAttempt`가 함께 표시된다. 실제 실행 중인 리소스는 `doctor --session`에서 확인한다.
+
+`status.springConfigs`에서 현재 시도가 생성한 headless Spring YAML을 찾을 수 있다. 이전 시도는 `outcome.json`에 해당 경로를 기록한다. YAML에는 해석된 값을 포함해 실행에 적용한 설정이 들어 있다. Stop과 재시작은 파일을 보존하며, RESET을 확인하면 모든 시도의 생성 YAML이 제거된다. 로그 커서는 세션 단위로 이어진다.
 
 Stop은 소유 컨테이너와 쓰기 레이어를 제거한다. 프로젝트 소유의 이름 있는 볼륨, `INJECTOR_SANDBOX_DATA`의 프로세스 스크래치, 증거는 보존한다. 재시작 후에도 필요한 상태는 이름 있는 볼륨에 저장한다. 익명 볼륨이 RESET까지 남을 수 있지만 새 컨테이너에서는 재사용되지 않는다. RESET은 세션 소유 컨테이너와 폐기 대상 볼륨·네트워크·스크래치를 제거한다. 로그와 보고서는 보존하고 같은 세션의 로그 커서는 재시작 후에도 사용할 수 있다.
 

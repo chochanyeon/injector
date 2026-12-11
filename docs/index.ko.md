@@ -81,6 +81,7 @@
 | [T-660](work-items/T-660.ko.md) | 호스트 진단, 실행 대상 발견과 설정 증거 | registry 독립 진단, 승인 범위 목록, 출처와 비밀값 마스킹 | 구현 · [운영 가이드](agent-runtime.ko.md) | Windows·Podman·STDIO 검증, Wing 확인 대기 |
 | [T-670](work-items/T-670.ko.md) | Sandbox 통합 회귀 검증 | 네이티브 경로 처리, Compose 생명주기와 MCP 재접속 | 구현 · [로컬 테스트 명령](work-items/T-670.ko.md#로컬-실행) | macOS·Windows 스위트와 Ubuntu Podman·MCP 통과 |
 | [T-680](work-items/T-680.ko.md) | Dual-stack 재시작 포트 소유권 | 실행 중인 앱 교체, 외부 리스너 보호, 실행 시도 상태 | 구현 | 실제 소켓 회귀와 매핑 주소 검사 |
+| [T-690](work-items/T-690.ko.md) | Sandbox 증거와 호스트 진단 | 시도별 Spring 증거, 포트 하니스, 선택한 Java 진단 | 구현 | Spring Boot·Podman·Java 계약 검사 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

@@ -36,6 +36,9 @@ REMEDIATIONS = {
     "unmanaged_external": "Select an owned process, Compose, alias or group variant.",
     "missing_environment": "Supply the named variable to the same shell or broker that will launch.",
     "executable_unavailable": "Install the tool or use a correct executable path in the selected checkout.",
+    "java_executable_required": "Use a direct Java executable for a process that declares javaMajor.",
+    "java_version_unavailable": "Check that the selected executable can report its Java version.",
+    "java_version_mismatch": "Select a Java executable that matches the declared javaMajor.",
     "launch_artifact_missing": "Build the selected checkout and check the JAR path.",
     "fixture_path": "Restore the declared fixture or correct its path in the selected checkout.",
     "compose_configuration": "Check the Podman Compose provider and the declared service configuration.",
@@ -110,7 +113,10 @@ class Session:
 
     @property
     def attempt_directory(self):
-        directory = self.directory if self.attempt == 1 else self.directory / f"attempt-{self.attempt}"
+        return self.directory_for_attempt(self.attempt)
+
+    def directory_for_attempt(self, attempt):
+        directory = self.directory if attempt == 1 else self.directory / f"attempt-{attempt}"
         runtime._artifact_path(self.directory, directory)
         return directory
 
@@ -144,6 +150,13 @@ class Session:
         path = self.directory / f"log-{node}.sqlite"
         runtime._artifact_path(self.directory, path)
         runtime._artifact_path(self.directory, path.with_suffix(".txt"))
+        return path
+
+    def write_spring_config(self, node, settings):
+        path = self.attempt_directory / "spring" / f"{node}.yml"
+        runtime._artifact_path(self.directory, path)
+        runtime._replace_file(path, runtime.spring_yaml(settings))
+        self.update(springConfigs={**self.state.get("springConfigs", {}), node: str(path)})
         return path
 
     def emit(self, event):
@@ -344,13 +357,14 @@ def _launch_plan(session, spec):
     return state, sorted(projects), observation
 
 
-def check(registry, target, profile=None, project=None, scenario=None, variant=None):
+def check(registry, target, profile=None, project=None, scenario=None, variant=None, *, java_runtimes=None):
     spec = _inputs(registry, target, profile, project, scenario, variant)
     session = Session(uuid.uuid4().hex)
     _launch_plan(session, spec)
     data, plan = session.plan
     root = Path(spec["project"])
-    prepared, _, _, _ = runtime._preflight(data, plan, root, target, spec["registry"], check_hosts=True, sandbox=session)
+    prepared, _, _, _ = runtime._preflight(data, plan, root, target, spec["registry"], check_hosts=True,
+                                           sandbox=session, java_runtimes=java_runtimes)
     runtime._compose_conflicts(prepared, None, root)
     runtime._check_launch_ports(prepared, None, session)
     return {"status": "ready", "project": str(root), "plan": plan}
@@ -411,9 +425,11 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
     result = host_report(java_min=java_min, ports=port or [], fixtures=fixture or [], project=fixture_root)
     result["broker"] = broker_health()
     if target or registry or scope and not host:
+        java_runtimes = []
         try:
             if target:
-                report = check(**parameters, target=target, profile=profile, variant=variant, scenario=scenario)
+                report = check(**parameters, target=target, profile=profile, variant=variant, scenario=scenario,
+                               java_runtimes=java_runtimes)
             else:
                 root = source_project(parameters["project"], registry=parameters["registry"])
                 data = load_registry(root, profile, registry=parameters["registry"])
@@ -421,6 +437,8 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
         except (OSError, ValueError, psutil.Error) as error:
             report = {"status": "blocked", "error": _diagnostic(error, "invalid_plan")}
             result["status"] = "blocked"
+        if target:
+            report["javaRuntimes"] = java_runtimes
         result["registryCheck"] = report
     return result
 
@@ -428,7 +446,8 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
 def _begin(session, mode, launch_source):
     if "status" in session.state:
         _write(session.attempt_directory / "outcome.json", session.state)
-    for key in ("worker", "lastEvent", "order", "result", "error", "cleanupErrors", "verification", "waitingForPort", "environmentEvidence"):
+    for key in ("worker", "lastEvent", "order", "result", "error", "cleanupErrors", "verification", "waitingForPort",
+                "environmentEvidence", "springConfigs"):
         session.state.pop(key, None)
     attempt = session.attempt + 1 if "status" in session.state else 1
     session.state.update(status="queued", attempt=attempt, launchMode=mode, environmentSource=launch_source)
@@ -648,8 +667,7 @@ def _attempt_verifications(session, directory, attempt):
 def verifications(session, run=None):
     records = []
     for attempt in range(1, session.attempt + 1):
-        directory = session.directory if attempt == 1 else session.directory / f"attempt-{attempt}"
-        records.extend(_attempt_verifications(session, directory, attempt))
+        records.extend(_attempt_verifications(session, session.directory_for_attempt(attempt), attempt))
     if run:
         for record in records:
             if record["runId"] == run:
@@ -963,6 +981,18 @@ def cleanup(session, *, reset=False, preview=False):
                 shutil.rmtree(storage)
             except OSError:
                 failures.append({"resource": str(storage), "kind": "scratch", "message": "scratch removal failed"})
+        if reset:
+            for attempt in range(1, session.attempt + 1):
+                try:
+                    configs = session.directory_for_attempt(attempt) / "spring"
+                    runtime._artifact_path(session.directory, configs)
+                    if configs.exists():
+                        shutil.rmtree(configs)
+                except (OSError, RegistryError):
+                    failures.append({"kind": "spring_config", "attempt": attempt,
+                                     "message": "Spring configuration removal failed"})
+            if not any(item["kind"] == "spring_config" for item in failures):
+                session.state.pop("springConfigs", None)
         for kind, names in objects.items():
             command = "volume" if kind == "volumes" else "network"
             for name in names:

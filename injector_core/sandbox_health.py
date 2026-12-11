@@ -3,21 +3,12 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 
 from . import runtime
 from .registry import RegistryError, SCHEMA_PATHS
+from .runtime import _java_version
 from .sandbox_inventory import port_listeners
-
-
-def _java_version(tool):
-    try:
-        result = subprocess.run([tool, "-version"], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    version = re.search(r'\b(?:version\s+"|javac\s+)(?:1\.)?(\d+)', result.stdout + result.stderr)
-    return int(version[1]) if result.returncode == 0 and version else None
 
 
 def host_report(*, java_min=None, ports=(), fixtures=(), project=None):
@@ -29,7 +20,8 @@ def host_report(*, java_min=None, ports=(), fixtures=(), project=None):
         path = str(Path(home) / "bin" / (tool + (".exe" if os.name == "nt" else ""))) if home else shutil.which(tool)
         major = _java_version(path) if path else None
         ready = major is not None and (java_min is None or major >= java_min)
-        checks.append({"code": tool + "_toolchain", "status": "ready" if ready else "blocked" if java_min else "warning",
+        checks.append({"code": tool + "_toolchain", "scope": "host",
+                       "status": "ready" if ready else "blocked" if java_min else "warning",
                        "executable": path, "source": "JAVA_HOME" if home else "PATH", "major": major, "requiredMajor": java_min})
 
     podman = shutil.which("podman")
