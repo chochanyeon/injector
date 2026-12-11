@@ -418,7 +418,7 @@ skills/injector-register-monorepo/SKILL.md를 읽고,
 
 기본 산출물은 Injector의 `registries/<레포-ID>/onboarding/registration-draft.json`과 `findings.md`다. 등록용 파일도 같은 레포 폴더에 두고 소스는 `--project`로 지정한다. 초안 작성 단계는 조사 자료를 생성하며 실행에는 검토된 `registry.json`을 사용한다.
 
-`python injector.py sandbox` 또는 로컬 MCP에서 에이전트 세션을 시작하고, 실시간 로그 조회, Verifier 실행, 세션 소유 인프라 RESET을 수행한다. [에이전트 운영 가이드](docs/agent-runtime.ko.md) · [세션 계약](docs/work-items/T-600.ko.md)
+`python injector.py sandbox` 또는 로컬 MCP에서 에이전트 세션을 시작하고, 실시간 로그 조회, Verifier 실행, 세션 소유 인프라 RESET을 수행한다. [Devin 설정과 플러그인](docs/devin.ko.md) · [에이전트 운영 가이드](docs/agent-runtime.ko.md) · [세션 계약](docs/work-items/T-600.ko.md)
 
 ## 작업 저장
 

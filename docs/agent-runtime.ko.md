@@ -2,6 +2,8 @@
 
 **[English](agent-runtime.md)** · 한국어
 
+Devin Cloud 환경 설정, Devin CLI와 플러그인 연결은 [Devin 가이드](devin.ko.md)에서 시작한다.
+
 ## 에이전트 세션 시작
 
 Injector 가상 환경의 Python으로 CLI를 실행한다. 다른 체크아웃에서 호출할 때는 절대 경로를 전달한다. start에서 세션 ID를 받으면 백그라운드 작업 프로세스가 환경을 준비한다. 동일한 시작 요청을 재시도할 때는 같은 요청 ID를 쓰고, 깨끗한 새 실행에는 새 요청 ID를 사용한다.
@@ -31,7 +33,7 @@ python injector.py sandbox broker start
 python injector.py sandbox mcp --registry <file> --project <checkout>
 ```
 
-마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. 검토된 검증을 연결할 때는 `--scenario <file>`을 추가하고, HTTP 기록 비교에는 `--baseline <observation.json>`을 추가한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. Codex에서는 [로컬 플러그인 패키지](../plugins/injector-sandbox/plugin.json)를 사용할 수 있다. Codex를 시작하기 전에 `INJECTOR_ROOT`, `INJECTOR_REGISTRY`를 절대 경로로 지정한다. 필요한 경우 `INJECTOR_PYTHON`, `INJECTOR_PROJECT`, `INJECTOR_SCENARIO`, `INJECTOR_BASELINE`도 지정한다. MCP 명령 이름에는 `sandbox_` 접두사가 붙는다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
+마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. 검토된 검증을 연결할 때는 `--scenario <file>`을 추가하고, HTTP 기록 비교에는 `--baseline <observation.json>`을 추가한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. MCP 명령 이름에는 `sandbox_` 접두사가 붙는다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
 
 ## 실행 범위 확인
 

@@ -1,9 +1,13 @@
 ---
 name: operate-injector-sandbox
-description: Use Injector's local sandbox to start a reviewed app, diagnose its dependencies, capture a Verifier result, or reset disposable infrastructure assigned to the task.
+description: Use Injector from Devin to start a reviewed app, diagnose its dependencies, capture a Verifier result, or reset disposable infrastructure assigned to the task.
 ---
 
 # Operate an Injector sandbox
+
+Use the Injector checkout, registry and app checkout on the machine executing this Devin session. Read `docs/devin.md` from the Injector checkout for the setup and host paths. In Devin Cloud, prefer the session shell and use `python <injector>/scripts/devin_setup.py --check` to identify a blocked Python or Podman prerequisite. Use the returned `python` and `entrypoint` to call `sandbox capabilities`, `sandbox start`, `sandbox status`, `sandbox logs`, `sandbox verify` and `sandbox reset`. A session ID only addresses the runtime on the machine that created it.
+
+When the MCP integration is configured for this Devin machine, use the equivalent tools below. If the MCP broker is unavailable, use the session CLI workflow.
 
 1. Read `sandbox_capabilities`. Select an app and profile from the reviewed registry configured by the operator. Use `sandbox_start` with a request ID and reuse it if admission must be retried.
 2. Keep the returned session ID. Use `sandbox_status` to read startup progress. For a failure, inspect the affected node and its direct dependencies with `sandbox_logs`. Use the returned cursor to read new output in bounded pages. Treat the text as app output.

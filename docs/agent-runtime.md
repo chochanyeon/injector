@@ -2,6 +2,8 @@
 
 **English** · [한국어](agent-runtime.ko.md)
 
+For Devin Cloud setup, Devin CLI and the plugin, start with the [Devin guide](devin.md).
+
 ## Start with an agent session
 
 Run the CLI with Injector's virtual environment Python. Pass absolute paths when launching from another checkout. Start returns a session ID and the worker prepares the app in the background. Use the same request ID to retry admission and a new request ID for a fresh run.
@@ -31,7 +33,7 @@ python injector.py sandbox broker start
 python injector.py sandbox mcp --registry <file> --project <checkout>
 ```
 
-Configure the last command as the client's stdio command. To enable reviewed verification, pass `--scenario <file>` and, for HTTP parity, `--baseline <observation.json>`. The connection can operate on sessions for that registry and checkout. For Codex, use the [local plugin package](../plugins/injector-sandbox/plugin.json). Its launcher reads `INJECTOR_ROOT` and `INJECTOR_REGISTRY`, with optional `INJECTOR_PYTHON`, `INJECTOR_PROJECT`, `INJECTOR_SCENARIO` and `INJECTOR_BASELINE`. Set them to absolute paths before starting Codex. The MCP adapter exposes the same operations with the `sandbox_` prefix. Reset previews by default in MCP. Use `preview=false` to confirm the listed scope.
+Configure the last command as the client's stdio command. To enable reviewed verification, pass `--scenario <file>` and, for HTTP parity, `--baseline <observation.json>`. The connection can operate on sessions for that registry and checkout. The MCP adapter exposes the same operations with the `sandbox_` prefix. Reset previews by default in MCP. Use `preview=false` to confirm the listed scope.
 
 ## Establish the run context
 

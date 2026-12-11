@@ -401,7 +401,7 @@ Produce a registration draft and a report of open questions.
 
 Drafts and findings go in `registries/<repo-id>/onboarding/`. Put reviewed runtime files in the same repository's registry directory and select the source with `--project`. Injector reads the reviewed `registry.json` at runtime.
 
-Use `python injector.py sandbox` or connect the local MCP adapter to start an agent session, read live application logs, run Verifier, and reset session-owned infrastructure. [Agent operating guide](docs/agent-runtime.md) · [Session contract](docs/work-items/T-600.md)
+Use `python injector.py sandbox` or connect the local MCP adapter to start an agent session, read live application logs, run Verifier, and reset session-owned infrastructure. [Devin setup and plugin](docs/devin.md) · [Agent operating guide](docs/agent-runtime.md) · [Session contract](docs/work-items/T-600.md)
 
 ## Save verified work
 
