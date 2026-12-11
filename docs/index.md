@@ -72,7 +72,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-570](work-items/T-570.md) | Cross-registry dependencies and Podman pods | Complete | Complete | Windows cross-registry launch and Kubernetes YAML smoke |
 | [T-580](work-items/T-580.md) | Podman-only runtime and registry dogfood fixes | Complete | Complete | Windows Podman, registry planning, and session recovery |
 | [T-590](work-items/T-590.md) | Injector and Verifier self-check on Podman | Complete | Complete | Windows Podman integration and regression checks |
-| [T-600](work-items/T-600.md) | Local runtime for agent sessions | CLI, logs, reset, and MCP contract drafted | Pending | Acceptance checks defined |
+| [T-600](work-items/T-600.md) | Local runtime for agent sessions | CLI, logs, reset, and MCP contract drafted | [Operating guide](agent-runtime.md) available | Current CLI walkthrough verified. Service acceptance checks defined |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

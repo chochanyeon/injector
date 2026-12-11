@@ -72,7 +72,7 @@
 | [T-570](work-items/T-570.ko.md) | Registry 간 의존성과 Podman Pod | 완료 | 완료 | Windows 교차 registry 실행과 Kubernetes YAML 검증 |
 | [T-580](work-items/T-580.ko.md) | Podman 단일 엔진과 Registry 도그푸딩 개선 | 완료 | 완료 | Windows Podman, Registry 계획, 세션 복구 검증 |
 | [T-590](work-items/T-590.ko.md) | Podman에서 Injector와 Verifier 자체 점검 | 완료 | 완료 | Windows Podman 통합·회귀 검증 |
-| [T-600](work-items/T-600.ko.md) | 에이전트 세션용 로컬 실행 환경 | CLI·로그·RESET·MCP 계약 초안 | 대기 | 완료 기준 정의 |
+| [T-600](work-items/T-600.ko.md) | 에이전트 세션용 로컬 실행 환경 | CLI·로그·RESET·MCP 계약 초안 | [운영 가이드](agent-runtime.ko.md) 작성 | 현행 CLI 흐름 검증 및 서비스 완료 기준 정의 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

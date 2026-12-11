@@ -53,7 +53,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Worktree verification suite | Implemented for one target and profile | Combines fix and parity checks with fresh sessions and linked JSON and Markdown reports. | T-360 |
 | Trace event counts | Implemented for correlated events | Checks expected and forbidden effects within a configured settling window. | T-370 |
 | Non-interactive agent workflow | Partially implemented | `check-suite` and `verify-suite` share a read-only preflight with structured diagnostics. The full target-project workflow is open. | T-380 |
-| Local runtime for agent sessions | Design drafted | Defines a session CLI, live logs, owned infrastructure reset, and an MCP adapter. | [T-600](work-items/T-600.md) |
+| Local runtime for agent sessions | Design drafted | The operating guide covers the current CLI. The design defines a session CLI, live logs, owned infrastructure reset, and an MCP adapter. | [T-600](work-items/T-600.md), [Guide](agent-runtime.md) |
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |

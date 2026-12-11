@@ -401,7 +401,7 @@ Produce a registration draft and a report of open questions.
 
 Drafts and findings go in `registries/<repo-id>/onboarding/`. Put reviewed runtime files in the same repository's registry directory and select the source with `--project`. Injector reads the reviewed `registry.json` at runtime.
 
-The planned agent runtime adds explicit sessions, live log reads, and disposable infrastructure reset over the CLI and local MCP. [Agent session design](docs/work-items/T-600.md)
+Use the [agent operating guide](docs/agent-runtime.md) to start and diagnose a reviewed target, interpret Verifier results, and hand the evidence to a new session. Explicit sessions, live log reads, and disposable infrastructure reset are part of the [planned CLI and MCP service](docs/work-items/T-600.md).
 
 ## Save verified work
 
