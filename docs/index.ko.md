@@ -75,6 +75,7 @@
 | [T-600](work-items/T-600.ko.md) | 에이전트 세션용 로컬 실행 환경 | CLI·로그·RESET·MCP 계약 | 구현 · [운영 가이드](agent-runtime.ko.md) | Windows Podman 및 MCP 검증 |
 | [T-610](work-items/T-610.ko.md) | Devin 세션과 CLI 연동 | VM CLI, 선택 MCP와 플러그인 | 구현 · [Devin 가이드](devin.ko.md) | Windows 설정 검증, Devin Cloud 계정 실기 검증 대기 |
 | [T-620](work-items/T-620.ko.md) | 샌드박스 도그푸딩 수정 | 워크로드 소유권, 사전 검사, Spring 기동 | 구현 · [운영 가이드](agent-runtime.ko.md) | 로컬 Podman과 Spring Boot 검증, 회사 registry 확인 대기 |
+| [T-630](work-items/T-630.ko.md) | 샌드박스 생명주기와 소유권 진단 | 재시도·재시작·취소·목록과 범위별 시작 | 구현 · [운영 가이드](agent-runtime.ko.md) | Windows Podman·MCP 검증, Wing 확인 대기 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 
@@ -91,7 +92,7 @@
 
 ## 3. 지금 재개한다면
 
-macOS에서 세션 사용 흐름을 검증하고, 등록된 업무 모노레포에서도 시작·로그·검증·RESET을 실행한다. [T-600](work-items/T-600.ko.md) · [기존 에이전트 흐름](work-items/T-380.ko.md)
+macOS에서 세션 사용 흐름을 검증한다. 등록된 업무 모노레포에서 시작·재시작·취소·진단·Verifier·RESET을 실행한다. [T-630](work-items/T-630.ko.md) · [기존 에이전트 흐름](work-items/T-380.ko.md)
 
 1. `git status --short --branch`와 최근 커밋을 확인한다. 미커밋 변경의 주체와 범위를 파악한다.
 2. 인덱스에서 작업을 선택하고 그 문서의 설계 → 개발 → 검증 → 재개 지점을 읽는다. 필요한 공통 배경만 아래 참고 자료에서 추가 확인한다.

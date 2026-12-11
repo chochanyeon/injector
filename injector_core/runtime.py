@@ -364,13 +364,14 @@ def _stop_process(resource):
         _processes.pop(pid)
 
 
-def _stop(directory, emit):
+def _stop(directory, emit, *, node=None):
     session = _session(directory)
     if session is None:
         return
     _verify_session_engine(session)
-    while session["resources"]:
-        resource = session["resources"][-1]
+    for resource in reversed(session["resources"].copy()):
+        if node is not None and resource["node"] != node:
+            continue
         emit({"node": resource["node"], "phase": "stopping"})
         if resource["type"] == "compose":
             ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + resource["node"])
@@ -378,14 +379,20 @@ def _stop(directory, emit):
                 _podman(["rm", "-f", *ids])
         else:
             _stop_process(resource)
-        session["resources"].pop()
+        session["resources"].remove(resource)
         _save(directory, session)
         emit({"node": resource["node"], "phase": "stopped"})
-    for node in session.get("springConfigs", []):
-        config = directory / f"spring-{node}.yml"
+    for configured in session.get("springConfigs", []).copy():
+        if node is not None and configured != node:
+            continue
+        config = directory / f"spring-{configured}.yml"
         _artifact_path(directory, config)
         config.unlink(missing_ok=True)
-    _state_io((directory / "session.json").unlink)
+        session["springConfigs"].remove(configured)
+    if node is None:
+        _state_io((directory / "session.json").unlink)
+    else:
+        _save(directory, session)
 
 
 def stop(project, emit=lambda event: None, *, registry=None):
@@ -467,7 +474,7 @@ def _sandbox_udp_occupied(address):
     try:
         addresses = socket.getaddrinfo(address["host"], address["port"], type=socket.SOCK_DGRAM)
     except socket.gaierror:
-        return False
+        return None
     for family, kind, protocol, _, bound in addresses:
         with socket.socket(family, kind, protocol) as probe:
             if os.name == "nt":
@@ -476,13 +483,13 @@ def _sandbox_udp_occupied(address):
                 probe.bind(bound)
             except OSError as error:
                 if error.errno in (errno.EADDRINUSE, errno.EACCES) or getattr(error, "winerror", None) in (10048, 10013):
-                    return True
+                    return bound[:2]
                 if error.errno != errno.EADDRNOTAVAIL and getattr(error, "winerror", None) != 10049:
                     raise
-    return False
+    return None
 
 
-def _owned_listeners(session):
+def _owned_listeners(session, transport="tcp"):
     listeners = set()
     if session is None:
         return listeners
@@ -492,7 +499,7 @@ def _owned_listeners(session):
             for container in ids:
                 ports = _container_ports(container)
                 for protocol, bindings in (ports or {}).items():
-                    if protocol.endswith("/tcp"):
+                    if protocol.endswith("/" + transport):
                         listeners.update((entry["HostIp"], int(entry["HostPort"])) for entry in bindings or [])
         else:
             process = _owned_process(resource)
@@ -504,8 +511,8 @@ def _owned_listeners(session):
                 continue
             for member in members:
                 try:
-                    listeners.update((conn.laddr.ip, conn.laddr.port) for conn in member.net_connections("tcp")
-                                     if conn.status == psutil.CONN_LISTEN)
+                    listeners.update((conn.laddr.ip, conn.laddr.port) for conn in member.net_connections(transport)
+                                     if conn.laddr and (transport == "udp" or conn.status == psutil.CONN_LISTEN))
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue
     return listeners
@@ -668,11 +675,12 @@ def container_status(project, target, profile, *, variants=None, registry=None):
     return {"containers": rows, "runningNodes": running_nodes, "readyNodes": ready_nodes}
 
 
-def _wait(variant, alive, healthy):
+def _wait(variant, alive, healthy, cancel=lambda: None):
     if variant["readiness"]["type"] == "dependencies":
         return
     deadline = time.monotonic() + variant["readiness"]["timeoutSeconds"]
     while time.monotonic() < deadline:
+        cancel()
         if not alive():
             raise RegistryError("process or container exited before readiness")
         if _ready(variant, healthy):
@@ -731,6 +739,8 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
     compose_environment_resets = {}
     artifact = write_config = None
     for node, variant in selected:
+        if sandbox is not None:
+            sandbox.check_cancel()
         code = "launch_requirement"
         try:
             execution = variant["execution"]
@@ -874,7 +884,7 @@ def check_requirements(project, target, profile, *, variants=None, registry=None
 
 
 def _check_host_ports(prepared, previous, *, sandbox=False):
-    occupied = {}
+    occupied = {"tcp": {}, "udp": {}}
     for node, variant, _, _, _, _ in prepared:
         if variant["execution"]["type"] not in ("process", "compose"):
             continue
@@ -882,16 +892,15 @@ def _check_host_ports(prepared, previous, *, sandbox=False):
             address = endpoint["addresses"].get("host")
             if not address:
                 continue
-            if sandbox and endpoint["protocol"] == "udp":
-                if _sandbox_udp_occupied(address):
-                    port = address["port"]
-                    raise ExecutionRequirementError(node, f"registered UDP port is already in use ({port})",
-                                                    code="port_in_use", port=port)
-            elif (peer := _occupied(address)) is not None:
-                occupied[peer] = node
-    if occupied:
-        listeners = _owned_listeners(previous)
-        for (host, port), node in occupied.items():
+            transport = "udp" if sandbox and endpoint["protocol"] == "udp" else "tcp"
+            peer = _sandbox_udp_occupied(address) if transport == "udp" else _occupied(address)
+            if peer is not None:
+                occupied[transport][peer] = node
+    for transport, claims in occupied.items():
+        if not claims:
+            continue
+        listeners = _owned_listeners(previous, transport)
+        for (host, port), node in claims.items():
             wildcard = "::" if ":" in host else "0.0.0.0"
             if (host, port) not in listeners and (wildcard, port) not in listeners:
                 raise ExecutionRequirementError(node, f"registered host port is already in use ({port})",
@@ -923,8 +932,10 @@ def check_recording_requirements(project, target, data, plan, *, registry=None):
 
 
 def _ide_session_ready(session, prepared, key):
-    if not session or session.get("idePlan") != key:
-        return False
+    return bool(session and session.get("idePlan") == key and _runtime_ready(session, prepared))
+
+
+def _runtime_ready(session, prepared):
     resources = {resource["node"]: resource for resource in session["resources"]}
     for node, variant, _, _, _, _ in prepared:
         kind = variant["execution"]["type"]
@@ -986,6 +997,9 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         if len(active) > 1:
             raise RegistryError("multiple sessions for the default registry; run stop before preparing")
         directory, previous = active[0] if active else (directories[0], None)
+        if sandbox is not None and previous and previous["id"] != sandbox.id:
+            raise ExecutionRequirementError(None, "manifest identity does not match this sandbox",
+                                            code="manifest_identity_mismatch")
         injection_urls = sandbox.injection_urls if sandbox is not None else None
         if observation is not None:
             if previous is not None:
@@ -997,6 +1011,13 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             data, plan, root, target, registry, check_hosts=True, compose_fingerprints=compose_fingerprints,
             injection_urls=injection_urls, run_config_path=run_config_path, sandbox=sandbox)
         daemon = _compose_conflicts(prepared, previous, root)
+        cancel = sandbox.check_cancel if sandbox is not None else lambda: None
+        restart_node = target if sandbox is not None and sandbox.state.get("launchMode") == "target" else None
+        if sandbox is not None:
+            sandbox.set_engine(daemon)
+        if restart_node is not None and (not previous or not _runtime_ready(previous, prepared[:-1])):
+            raise ExecutionRequirementError(target, "restart requires ready dependencies; use a full restart",
+                                            code="dependencies_not_ready")
         ide_key = None
         if before_launch is not None:
             if artifact is None or artifact.fingerprint != before_launch:
@@ -1016,18 +1037,24 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     emit({"phase": "reused", "order": plan["order"]})
                     return {"status": "ready", "profile": profile, "target": target, "order": plan["order"], "reused": True}
         _check_launch_ports(prepared, previous, sandbox)
+        cancel()
         emit({"phase": "planned", "order": plan["order"]})
-        _stop(directory, emit)
-        session = {"id": sandbox.id if sandbox is not None else uuid.uuid4().hex,
-                   "profile": profile, "target": target, "resources": []}
+        _stop(directory, emit, node=restart_node)
+        if restart_node is not None:
+            session = _session(directory)
+            prepared = prepared[-1:]
+        else:
+            session = {"id": sandbox.id if sandbox is not None else uuid.uuid4().hex,
+                       "profile": profile, "target": target, "resources": []}
         if daemon is not None:
             session["containerIdentity"] = daemon
             session["containerEngine"] = "podman"
-        _save(directory, session)
         if sandbox is not None:
-            sandbox.set_engine(daemon)
+            session["attempt"] = sandbox.attempt
+        _save(directory, session)
         try:
             for node, variant, settings, command, working, environment in prepared:
+                cancel()
                 execution = variant["execution"]
                 kind = execution["type"]
                 emit({"node": node, "phase": "starting"})
@@ -1100,11 +1127,12 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     alive, healthy = lambda: True, lambda: False
                 emit({"node": node, "phase": "waiting"})
                 try:
-                    _wait(variant, alive, healthy)
+                    _wait(variant, alive, healthy, cancel)
                 except RegistryError as error:
                     log = f"; local diagnostics: {diagnostics}" if diagnostics and diagnostics.is_file() else ""
                     raise RegistryError(f"{node}: {error}{log}") from error
                 emit({"node": node, "phase": "ready"})
+            cancel()
             if observation is not None:
                 emit({"phase": "observing"})
                 recording = observation.capture(plan)
@@ -1127,8 +1155,9 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         except BaseException as error:
             emit({"phase": "rollback"})
             try:
-                _stop(directory, emit)
+                _stop(directory, emit, node=restart_node)
             except Exception as cleanup:
                 message = str(error) if isinstance(error, RegistryError) else "preparation did not complete"
-                raise RegistryError(f"{message}; cleanup incomplete, run stop to retry") from cleanup
+                raise ExecutionRequirementError(restart_node, f"{message}; cleanup incomplete, run stop to retry",
+                                                code="rollback_failed") from cleanup
             raise

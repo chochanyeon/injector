@@ -6,7 +6,7 @@ Devin Cloud 환경 설정, Devin CLI와 플러그인 연결은 [Devin 가이드]
 
 ## 에이전트 세션 시작
 
-Injector 가상 환경의 Python으로 CLI를 실행한다. 다른 체크아웃에서 호출할 때는 절대 경로를 전달한다. start에서 세션 ID를 받으면 백그라운드 작업 프로세스가 환경을 준비한다. 동일한 시작 요청을 재시도할 때는 같은 요청 ID를 쓰고, 깨끗한 새 실행에는 새 요청 ID를 사용한다.
+Injector 가상 환경의 Python으로 CLI를 실행한다. 다른 체크아웃에서 호출할 때는 절대 경로를 전달한다. start에서 세션 ID를 받으면 백그라운드 작업 프로세스가 환경을 준비한다. 같은 요청 ID와 입력을 반복하면 기존 시도를 반환한다. `failed`, `cancelled`, `interrupted` 시도는 원래 입력과 `--retry`로 같은 세션에서 다시 실행한다. RESET 이후나 독립된 세션에는 새 요청 ID를 사용한다.
 
 ```text
 python <injector>/injector.py sandbox capabilities
@@ -18,11 +18,28 @@ python <injector>/injector.py sandbox reset --session <id> --preview
 python <injector>/injector.py sandbox reset --session <id>
 ```
 
-stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로필, `--variant` 선택, 필요한 경우 `--scenario`를 전달한다. 사전 검사는 세션을 시작하지 않고 `plan`을 반환한다. 실패 시 종료 코드와 `error.code`, 해당하는 경우 `error.node`와 `error.port`를 반환한다. 대표 코드는 `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, `port_in_use`다. 현재 설정과 등록한 호스트 포트를 검사하며, 빌드·readiness probe·포트 확보는 실행할 때 이루어진다. `queued` 또는 `starting` 동안 상태를 조회한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. 로그는 같은 세션과 노드 선택에 대해 커서로 이어 읽는다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
+stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로필, `--variant` 선택, 필요한 경우 `--scenario`를 전달한다. 사전 검사는 세션을 시작하지 않고 `plan`을 반환한다. 실패 시 종료 코드와 `error.code`, 해당하는 경우 `error.node`와 `error.port`를 반환한다. 대표 코드는 `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, `port_in_use`다. 현재 설정과 등록한 호스트 포트를 검사하며 빌드와 readiness probe는 실행할 때 진행한다. `queued`, `starting`, `cancelling` 동안 상태를 조회한다. 겹치는 시작은 `waitingForPort`에 프로토콜과 포트를 표시하며, 포트가 겹치지 않는 세션은 동시에 시작할 수 있다. 시작 순서가 돌아온 뒤에도 포트에 리스너가 있으면 `port_in_use`를 반환한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
 
-IDE 없이 Verifier를 실행할 때는 start에 `--scenario <file>`을 넘긴다. 준비가 끝나면 `sandbox verify --session <id>`를 호출하고 상태에서 `verification.report`를 확인한다. 버전 1 HTTP 기록을 비교하려면 verify에 `--baseline <observation.json>`을 추가한다. 버전 2 기록은 시나리오에 선언한 기대 결과를 검사할 수 있다. 각 세션은 요청한 관측을 한 번 실행한다.
+IDE 없이 Verifier를 실행할 때는 start에 `--scenario <file>`을 넘긴다. 준비가 끝나면 `sandbox verify --session <id>`를 호출하고 상태에서 `verification.report`를 확인한다. 버전 1 HTTP 기록을 비교하려면 verify에 `--baseline <observation.json>`을 추가한다. 버전 2 기록은 시나리오에 선언한 기대 결과를 검사할 수 있다. 시도마다 한 번 관측하고 보고서를 보존한다. 시나리오 프록시는 해당 시도가 실행되는 동안 사용할 수 있다.
 
-Stop은 데이터를 보존한다. RESET은 세션 소유 컨테이너, 전용 볼륨과 네트워크, 로컬 프로세스의 관리 대상 임시 데이터를 제거한다. process variant는 `INJECTOR_SANDBOX_DATA`에 테스트 상태를 저장할 수 있다. 로그와 증거는 조회할 수 있다. IDE 없는 실행에는 process 또는 Compose variant를 쓴다. Compose 실행에서 프로젝트 전용 기본 저장소와 읽기 전용 호스트 마운트를 지원하며, 쓰기 가능한 호스트 마운트와 공유 자원 설정은 사전 검사에서 표시한다. 선택한 프로필의 고정 포트가 비어 있어야 한다.
+Stop은 소유 컨테이너와 쓰기 레이어를 제거한다. 프로젝트 소유의 이름 있는 볼륨, `INJECTOR_SANDBOX_DATA`의 프로세스 스크래치, 증거는 보존한다. 재시작 후에도 필요한 상태는 이름 있는 볼륨에 저장한다. 익명 볼륨이 RESET까지 남을 수 있지만 새 컨테이너에서는 재사용되지 않는다. RESET은 세션 소유 컨테이너와 폐기 대상 볼륨·네트워크·스크래치를 제거한다. 로그와 보고서는 보존하고 같은 세션의 로그 커서는 재시작 후에도 사용할 수 있다.
+
+## 재시작, 취소, 진단
+
+```text
+python <injector>/injector.py sandbox restart --session <id>
+python <injector>/injector.py sandbox restart-target --session <id>
+python <injector>/injector.py sandbox cancel --session <id>
+python <injector>/injector.py sandbox list --registry <file> --project <checkout>
+python <injector>/injector.py sandbox doctor --registry <file> --project <checkout>
+python <injector>/injector.py sandbox doctor --session <id>
+```
+
+`restart`는 같은 세션 ID와 Compose 프로젝트 이름으로 워크로드를 다시 만든다. 기록한 계획이 그대로이고 의존성이 준비된 경우 `restart-target`으로 process 또는 Compose 대상만 다시 만든다. 소스가 바뀌면 필요한 앱 산출물을 먼저 빌드한다. 계획 기록이 없는 이전 세션은 전체 재시작으로 시작한다.
+
+`cancel`은 롤백을 요청하고 상태를 `cancelling`으로 표시한다. `cancelled`를 기다리고, 롤백이 `cleanup_failed`를 반환하면 `doctor`를 확인한다. readiness 대기와 포트 대기는 취소할 수 있다. 실행 중인 Podman 명령은 종료되거나 자체 제한 시간에 도달한 뒤 롤백한다. 새 시도가 워크로드를 변경하기 전에 취소하면 이전 시도의 워크로드가 남을 수 있다. 남은 워크로드도 정리하려면 `stop` 또는 RESET을 사용한다.
+
+`doctor`는 매니페스트를 검증 가능한 프로세스 식별 정보와 선택한 Podman 연결에 대조한다. 누락된 컨테이너와 추적 리소스, OS 권한이 허용하는 호스트 리스너 PID를 보여준다. 선택한 registry와 체크아웃의 일반 `prepare` 매니페스트도 검사한다. 기존 실행 환경은 `injector.py stop --registry <file> --project <checkout>`으로 종료한다. 이전 리소스가 사라지고 기록만 남은 것을 확인했다면 같은 범위에서 `injector.py recover`를 실행한다. 이후 샌드박스를 시작하면 독립된 소유권 기록을 만든다.
 
 ## 별칭, 그룹, Spring 프로세스 등록
 
@@ -42,7 +59,7 @@ python injector.py sandbox broker start
 python injector.py sandbox mcp --registry <file> --project <checkout>
 ```
 
-마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. 검토된 검증을 연결할 때는 `--scenario <file>`을 추가하고, HTTP 기록 비교에는 `--baseline <observation.json>`을 추가한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. `sandbox_start` 전에 `sandbox_check`를 호출한다. 두 도구는 같은 브로커 환경을 사용한다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
+마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. 검토된 검증을 연결할 때는 `--scenario <file>`을 추가하고, HTTP 기록 비교에는 `--baseline <observation.json>`을 추가한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. `sandbox_start` 전에 `sandbox_check`를 호출한다. 실행, 재시도, 재시작, 목록 조회 도구는 브로커 환경을 사용한다. 추가 도구는 `sandbox_restart`, `sandbox_restart_target`, `sandbox_cancel`, `sandbox_list`, `sandbox_doctor`다. Injector를 업데이트한 뒤 기존 브로커를 재시작한다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
 
 ## 실행 범위 확인
 

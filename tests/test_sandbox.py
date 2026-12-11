@@ -7,6 +7,7 @@ import time
 import unittest
 from uuid import uuid4
 
+from injector_core import runtime
 from injector_core.runtime import check_requirements
 from injector_core.sandbox import Session, dispatch
 from test_registry_imports import node, write_registry as write_import_registry
@@ -18,7 +19,7 @@ class SandboxTests(unittest.TestCase):
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             result = dispatch("status", session=session)
-            if result["status"] not in ("starting", "queued"):
+            if result["status"] not in ("starting", "queued", "cancelling"):
                 return result
             time.sleep(0.1)
         self.fail(f"startup did not complete for {session}")
@@ -65,6 +66,11 @@ class SandboxTests(unittest.TestCase):
                 self.assertTrue((scratch / "main/test-state").is_file())
                 self.assertEqual(dispatch("stop", session=session)["status"], "stopped")
                 self.assertTrue(scratch.is_dir())
+                (scratch / "keep-on-restart").touch()
+                restarted = dispatch("restart", session=session)
+                self.assertEqual(restarted["attempt"], 2, restarted)
+                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                self.assertTrue((scratch / "keep-on-restart").is_file())
                 self.assertEqual(dispatch("reset", session=session)["status"], "reset")
                 self.assertEqual(dispatch("reset", session=session)["status"], "reset")
                 self.assertFalse(scratch.exists())
@@ -97,9 +103,12 @@ class SandboxTests(unittest.TestCase):
             root = Path(folder).resolve()
             data = fixture(root)
             command = data["nodes"][0]["variants"]["local"]["execution"]["command"]
+            original = command[-1]
             command[-1] = "print('startup blocked by test fixture', flush=True); raise SystemExit(2)"
             write_registry(root, data)
-            result = dispatch("start", registry=str(root / "registry.json"), target="main", profile="dummy")
+            inputs = {"registry": str(root / "registry.json"), "target": "main", "profile": "dummy",
+                      "request_id": uuid4().hex}
+            result = dispatch("start", **inputs)
             session = result["sessionId"]
             try:
                 status = self.wait_for_start(session)
@@ -107,6 +116,14 @@ class SandboxTests(unittest.TestCase):
                 self.assertFalse((Session(session).directory / "session.json").exists())
                 page = dispatch("logs", session=session, node="main")
                 self.assertEqual([event["text"] for event in page["events"]], ["startup blocked by test fixture"])
+                command[-1] = original
+                write_registry(root, data)
+                self.assertEqual(dispatch("start", **inputs)["status"], "failed")
+                retried = dispatch("start", **inputs, retry=True)
+                self.assertEqual((retried["sessionId"], retried["attempt"]), (session, 2), retried)
+                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                archived = json.loads((Session(session).directory / "outcome.json").read_bytes())
+                self.assertEqual(archived["status"], "failed")
             finally:
                 dispatch("reset", session=session)
 
@@ -196,3 +213,81 @@ class SandboxTests(unittest.TestCase):
                 write_registry(root, data)
                 error = dispatch("check", **inputs)["error"]
                 self.assertEqual((error["code"], error["node"], error["port"]), ("port_in_use", "main", port))
+
+    def test_restart_target_repairs_exited_app_and_preserves_dependency_identity(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            dependency = data["nodes"][1]["variants"]["local"]
+            port = free_port()
+            address = {"host": "127.0.0.1", "port": port}
+            dependency["endpoints"]["udp"] = {"protocol": "udp", "bind": address, "addresses": {"host": address}}
+            command = dependency["execution"]["command"]
+            command[-1] = f"import socket; udp = socket.socket(type=socket.SOCK_DGRAM); udp.bind(('127.0.0.1',{port})); " + command[-1]
+            write_registry(root, data)
+            path = str(root / "registry.json")
+            session = dispatch("start", registry=path, target="main")["sessionId"]
+            directory = Session(session).directory
+            try:
+                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                original = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                runtime._stop_process(original["main"])
+                status = dispatch("status", session=session)
+                self.assertEqual((status["status"], status["affectedNodes"]), ("degraded", ["main"]))
+                doctor = dispatch("doctor", session=session)
+                self.assertIn({"code": "process_missing", "node": "main"}, doctor["sessions"][0]["issues"])
+                listing = dispatch("list", registry=path)
+                self.assertEqual([item["sessionId"] for item in listing["sessions"]], [session])
+                restarted = dispatch("restart-target", session=session)
+                self.assertEqual((restarted["sessionId"], restarted["attempt"]), (session, 2), restarted)
+                status = self.wait_for_start(session)
+                self.assertEqual(status["status"], "ready", status)
+                current = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                self.assertEqual(original["dependency"], current["dependency"])
+                self.assertNotEqual(original["main"]["created"], current["main"]["created"])
+            finally:
+                dispatch("reset", session=session)
+
+    def test_nonoverlapping_start_proceeds_while_other_attempts_wait_and_cancel(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            slow_port, other_port = free_port(), free_port()
+            slow = process_variant(slow_port)
+            slow["execution"]["command"][-1] = "import time; time.sleep(60)"
+            slow["readiness"]["timeoutSeconds"] = 60
+            apps = [node("slow", slow), node("other", process_variant(other_port))]
+            data = {"schemaVersion": "1.1", "nodes": apps,
+                    "profiles": {"local": {"targets": ["slow", "other"], "selections": {"slow": "local", "other": "local"}}}}
+            write_registry(root, data)
+            registry = str(root / "registry.json")
+            first = dispatch("start", registry=registry, target="slow")["sessionId"]
+            sessions = [first]
+            try:
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    status = dispatch("status", session=first)
+                    if status.get("nodes", {}).get("slow", {}).get("phase") == "waiting":
+                        break
+                    time.sleep(.05)
+                self.assertEqual(status["nodes"]["slow"]["phase"], "waiting")
+                overlap = dispatch("start", registry=registry, target="slow")["sessionId"]
+                other = dispatch("start", registry=registry, target="other")["sessionId"]
+                sessions.extend([overlap, other])
+                status = self.wait_for_start(other)
+                self.assertEqual(status["status"], "ready", status)
+                queued = dispatch("status", session=overlap)
+                self.assertEqual((queued["status"], queued["waitingForPort"]["port"]), ("queued", slow_port))
+                self.assertEqual(dispatch("cancel", session=overlap)["status"], "cancelling")
+                self.assertEqual(self.wait_for_start(overlap)["status"], "cancelled")
+                self.assertIsNone(runtime._session(Session(overlap).directory))
+                self.assertEqual(dispatch("cancel", session=first)["status"], "cancelling")
+                status = self.wait_for_start(first)
+                self.assertEqual(status["status"], "cancelled", status)
+                self.assertIsNone(runtime._session(Session(first).directory))
+                self.assertEqual(dispatch("status", session=other)["status"], "ready")
+            finally:
+                for session in sessions:
+                    if dispatch("status", session=session)["status"] in ("starting", "queued", "cancelling"):
+                        dispatch("cancel", session=session)
+                        self.wait_for_start(session)
+                    dispatch("reset", session=session)

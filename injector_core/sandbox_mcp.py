@@ -30,10 +30,35 @@ def create_server(registry, project=None, scenario=None, baseline=None):
 
     @server.tool()
     def sandbox_start(target: str, profile: str | None = None, request_id: str | None = None,
-                      variants: list[str] | None = None) -> dict[str, Any]:
-        """Prepare a session in the configured registry. Reuse request_id for retries."""
+                      variants: list[str] | None = None, retry: bool = False) -> dict[str, Any]:
+        """Admit a start once. Set retry=true with the original request_id to repeat a failed attempt."""
         return mcp_launch("start", scope, target=target, profile=profile, request_id=request_id,
-                          variant=variants, scenario=scenario)
+                          variant=variants, scenario=scenario, retry=retry)
+
+    @server.tool()
+    def sandbox_restart(session: str) -> dict[str, Any]:
+        """Start a new attempt under the same session ID and preserve named volumes, scratch and evidence."""
+        return mcp_launch("restart", scope, session=session)
+
+    @server.tool()
+    def sandbox_restart_target(session: str) -> dict[str, Any]:
+        """Replace the managed target while retaining its running dependencies."""
+        return mcp_launch("restart-target", scope, session=session)
+
+    @server.tool()
+    def sandbox_cancel(session: str) -> dict[str, Any]:
+        """Request rollback of a queued or starting sandbox attempt and poll status until cancelled."""
+        return dispatch("cancel", scope=scope, session=session)
+
+    @server.tool()
+    def sandbox_list() -> dict[str, Any]:
+        """List the sandbox sessions and resources for this configured registry and checkout."""
+        return mcp_launch("list", scope)
+
+    @server.tool()
+    def sandbox_doctor(session: str | None = None) -> dict[str, Any]:
+        """Compare sandbox and legacy prepare records with actual processes, containers and listeners."""
+        return mcp_launch("doctor", scope, session=session)
 
     @server.tool()
     def sandbox_status(session: str) -> dict[str, Any]:
@@ -53,7 +78,7 @@ def create_server(registry, project=None, scenario=None, baseline=None):
 
     @server.tool()
     def sandbox_stop(session: str) -> dict[str, Any]:
-        """Stop the session's workloads and keep its data and evidence."""
+        """Remove workloads while preserving named volumes, process scratch and evidence."""
         return dispatch("stop", scope=scope, session=session)
 
     @server.tool()

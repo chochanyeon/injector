@@ -1,6 +1,6 @@
 """Local launcher whose workers survive the MCP client's subprocess lifetime."""
 import argparse
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import secrets
@@ -35,7 +35,7 @@ def _request(operation, body=None):
     request = Request(url, json.dumps(body or {}).encode("utf-8"),
                       headers={"Authorization": "Bearer " + record["token"], "Content-Type": "application/json"})
     try:
-        with build_opener(ProxyHandler({})).open(request, timeout=300 if operation == "check" else 6) as response:
+        with build_opener(ProxyHandler({})).open(request, timeout=300 if operation in ("check", "list", "doctor") else 6) as response:
             return json.load(response)
     except (URLError, TimeoutError) as error:
         raise SandboxError("broker_unavailable", "could not reach the local sandbox broker") from error
@@ -43,7 +43,7 @@ def _request(operation, body=None):
 
 def mcp_launch(operation, scope, **options):
     try:
-        return _request(operation, {**options, **scope})
+        return _request(operation, {**options, "scope": scope})
     except SandboxError as error:
         return {"schemaVersion": 1, "operation": operation, "status": "error",
                 "error": {"code": error.code, "message": str(error)}}
@@ -51,7 +51,6 @@ def mcp_launch(operation, scope, **options):
 
 def _serve():
     token = secrets.token_urlsafe(32)
-    closed = False
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -62,15 +61,13 @@ def _serve():
             pass
 
         def do_POST(self):
-            nonlocal closed
             key = self.headers.get("Authorization", "")
             if not secrets.compare_digest(key.encode(), ("Bearer " + token).encode()):
                 self.send_error(403)
                 return
             if self.path == "/stop":
-                closed = True
                 result = {"status": "stopped"}
-            elif self.path in ("/start", "/check"):
+            elif self.path in ("/start", "/check", "/restart", "/restart-target", "/list", "/doctor"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 0 < size <= 16384:
@@ -89,12 +86,13 @@ def _serve():
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
+            if self.path == "/stop":
+                self.server.shutdown()
 
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         _write(RECORD, {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
                         "port": server.server_port, "token": token})
-        while not closed:
-            server.handle_request()
+        server.serve_forever()
 
 
 def _start():
@@ -116,6 +114,19 @@ def _start():
         raise SandboxError("broker_unavailable", "local sandbox broker did not start")
 
 
+def _stop():
+    with runtime._lock(DIRECTORY):
+        if _record() is None:
+            return {"status": "stopped"}
+        _request("stop")
+        deadline = time.monotonic() + 6
+        while _record() is not None:
+            if time.monotonic() >= deadline:
+                raise SandboxError("broker_unavailable", "local sandbox broker did not exit")
+            time.sleep(0.1)
+        return {"status": "stopped"}
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="injector.py sandbox broker")
     parser.add_argument("action", choices=("start", "status", "stop", "_serve"))
@@ -125,11 +136,11 @@ def main(argv):
     try:
         if action == "start":
             result = _start()
-        elif action == "stop" and _record():
-            result = _request("stop")
+        elif action == "stop" and DIRECTORY.is_dir():
+            result = _stop()
         else:
             result = {"status": "running" if _record() else "stopped"}
-    except (OSError, SandboxError) as error:
+    except (OSError, ValueError) as error:
         result = {"status": "error", "error": str(error)}
     print(json.dumps({"schemaVersion": 1, "operation": "broker", **result}))
     return int(result["status"] == "error")

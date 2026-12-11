@@ -75,6 +75,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-600](work-items/T-600.md) | Local runtime for agent sessions | CLI, logs, reset, and MCP contract | Implemented · [Operating guide](agent-runtime.md) | Windows Podman and MCP verified |
 | [T-610](work-items/T-610.md) | Devin session and CLI integration | VM CLI, optional MCP and portable plugin | Implemented · [Devin guide](devin.md) | Windows setup checked, Devin Cloud account verification pending |
 | [T-620](work-items/T-620.md) | Sandbox runtime dogfood fixes | Workload ownership, preflight, Spring launch | Implemented · [Runtime guide](agent-runtime.md) | Local Podman and Spring Boot, company registry pending |
+| [T-630](work-items/T-630.md) | Sandbox lifecycle and ownership diagnostics | Retry, restart, cancel, inventory and scoped startup | Implemented · [Runtime guide](agent-runtime.md) | Windows Podman and MCP verified, Wing pending |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -91,7 +92,7 @@ Keep decisions and evidence under the same T-ID. Link larger supporting document
 
 ## 3. Resume development
 
-Verify the local agent workflow on macOS and run the same start, log, verify and reset commands in a registered work monorepo. [T-600](work-items/T-600.md) · [Existing agent workflow](work-items/T-380.md)
+Verify the local agent workflow on macOS. Exercise start, restart, cancel, diagnostics, Verifier and RESET in a registered work monorepo. [T-630](work-items/T-630.md) · [Existing agent workflow](work-items/T-380.md)
 
 1. Check `git status --short --branch` and recent commits. Identify the context of any uncommitted changes.
 2. Choose a T-ID and read it from design through the resume point. Consult the shared references as needed.
