@@ -72,6 +72,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-570](work-items/T-570.md) | Cross-registry dependencies and Podman pods | Complete | Complete | Windows cross-registry launch and Kubernetes YAML smoke |
 | [T-580](work-items/T-580.md) | Podman-only runtime and registry dogfood fixes | Complete | Complete | Windows Podman, registry planning, and session recovery |
 | [T-590](work-items/T-590.md) | Injector and Verifier self-check on Podman | Complete | Complete | Windows Podman integration and regression checks |
+| [T-600](work-items/T-600.md) | Local runtime for agent sessions | CLI, logs, reset, and MCP contract drafted | Pending | Acceptance checks defined |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -88,7 +89,7 @@ Keep decisions and evidence under the same T-ID. Link larger supporting document
 
 ## 3. Resume development
 
-Continue the non-interactive workflow for a registered target. Suite preflight now returns structured diagnostics. The next step is to classify runtime startup and cleanup results for automation. Verify on a work monorepo and check the imported External Tool configuration on macOS. [T-380](work-items/T-380.md) · [T-120](work-items/T-120.md)
+Build the local runtime for agent sessions. Start with explicit session IDs, structured CLI results and live logs. Then add disposable infrastructure reset and expose the same operations over MCP. [T-600](work-items/T-600.md) · [Existing agent workflow](work-items/T-380.md)
 
 1. Check `git status --short --branch` and recent commits. Identify the context of any uncommitted changes.
 2. Choose a T-ID and read it from design through the resume point. Consult the shared references as needed.

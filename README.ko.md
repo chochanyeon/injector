@@ -418,6 +418,8 @@ skills/injector-register-monorepo/SKILL.md를 읽고,
 
 기본 산출물은 Injector의 `registries/<레포-ID>/onboarding/registration-draft.json`과 `findings.md`다. 등록용 파일도 같은 레포 폴더에 두고 소스는 `--project`로 지정한다. 초안 작성 단계는 조사 자료를 생성하며 실행에는 검토된 `registry.json`을 사용한다.
 
+에이전트용 실행 환경은 세션 ID, 실시간 로그, 세션 전용 인프라 RESET을 CLI와 로컬 MCP로 제공하도록 설계 중이다. [에이전트 세션 설계](docs/work-items/T-600.ko.md)
+
 ## 작업 저장
 
 검증을 마친 작업 단위마다 의미 있는 커밋을 만들고 `https://github.com/chochanyeon/injector`에 푸시한다. 미검증 항목은 검증 완료 항목과 구분해 기록한다.

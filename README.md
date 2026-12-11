@@ -401,6 +401,8 @@ Produce a registration draft and a report of open questions.
 
 Drafts and findings go in `registries/<repo-id>/onboarding/`. Put reviewed runtime files in the same repository's registry directory and select the source with `--project`. Injector reads the reviewed `registry.json` at runtime.
 
+The planned agent runtime adds explicit sessions, live log reads, and disposable infrastructure reset over the CLI and local MCP. [Agent session design](docs/work-items/T-600.md)
+
 ## Save verified work
 
 Commit and push each verified work item to `https://github.com/chochanyeon/injector`. Record remaining verification separately.
