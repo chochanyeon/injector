@@ -321,6 +321,18 @@ def _owned_process(resource):
         return None
 
 
+def _group_has_live_processes(group):
+    for process in psutil.process_iter(["status"]):
+        if process.pid == 0 or process.info["status"] == psutil.STATUS_ZOMBIE:
+            continue
+        try:
+            if os.getpgid(process.pid) == group:
+                return True
+        except ProcessLookupError:
+            continue
+    return False
+
+
 def _stop_process(resource):
     pid = resource["pid"]
     runner = resource.get("runner")
@@ -346,6 +358,10 @@ def _stop_process(resource):
                     psutil.wait_procs(alive, timeout=3)
             except ProcessLookupError:
                 pass
+            except PermissionError:
+                # Darwin returns EPERM when only zombies remain in the process group.
+                if sys.platform != "darwin" or _group_has_live_processes(pid):
+                    raise
         elif process is not None:
             processes = [*process.children(recursive=True), process]
             for child in processes:

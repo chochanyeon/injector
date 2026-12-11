@@ -2,11 +2,18 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+from socketserver import TCPServer
 import sys
 from urllib.request import ProxyHandler, Request, build_opener
 
 
 role = sys.argv[1]
+
+
+class LoopbackHTTPServer(HTTPServer):
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -42,5 +49,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    with HTTPServer(("127.0.0.1", int(os.environ["DEMO_PORT"])), Handler) as server:
+    with LoopbackHTTPServer(("127.0.0.1", int(os.environ["DEMO_PORT"])), Handler) as server:
         server.serve_forever()

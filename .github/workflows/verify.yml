@@ -25,3 +25,28 @@ jobs:
         if: runner.os == 'macOS'
         shell: sh
         run: sh tests/check_macos_launcher.sh
+  sandbox-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      INJECTOR_TEST_PODMAN: "1"
+      INJECTOR_TEST_MCP: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-mcp.txt
+      - run: python -m pip install -r requirements-mcp.txt
+      - name: Prepare rootless Podman
+        run: |
+          if ! command -v podman; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+          fi
+          podman info
+          podman pull docker.io/library/busybox:1.37.0
+      - run: python -m unittest discover -s tests -p test_sandbox_integration.py -v

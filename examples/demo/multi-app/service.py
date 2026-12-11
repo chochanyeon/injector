@@ -2,9 +2,16 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+from socketserver import TCPServer
 import sqlite3
 import sys
 from urllib.request import ProxyHandler, build_opener
+
+
+class LoopbackHTTPServer(HTTPServer):
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
 
 def increment(source):
@@ -48,7 +55,7 @@ def main():
         def log_message(self, *args):
             pass
 
-    with HTTPServer(("127.0.0.1", int(os.environ["DEMO_PORT"])), Handler) as server:
+    with LoopbackHTTPServer(("127.0.0.1", int(os.environ["DEMO_PORT"])), Handler) as server:
         server.serve_forever()
     return 0
 

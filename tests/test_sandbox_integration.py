@@ -1,0 +1,236 @@
+"""Opt-in checks with real Podman and MCP subprocesses."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from uuid import uuid4
+
+from test_runtime import free_port, process_variant, write_registry
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ACTIVE_START = {"queued", "starting", "cancelling"}
+
+
+class SandboxFixture:
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.checkout = root / "injector"
+        self.checkout.mkdir()
+        self.project = root / "project"
+        self.project.mkdir()
+        self.registry = self.project / "registry.json"
+        self.entry = self.checkout / "injector.py"
+        shutil.copyfile(ROOT / "injector.py", self.entry)
+        for directory in ("injector_core", "schemas", "verifier"):
+            shutil.copytree(ROOT / directory, self.checkout / directory,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        plugin = Path("plugins/injector-sandbox/plugin.json")
+        (self.checkout / plugin).parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / plugin, self.checkout / plugin)
+
+    def cli(self, *args):
+        result = subprocess.run([sys.executable, str(self.entry), "sandbox", *args],
+                                cwd=self.checkout, capture_output=True, text=True, timeout=30)
+        self.assertTrue(result.stdout, result.stderr)
+        return json.loads(result.stdout)
+
+    def wait(self, session, predicate, description, timeout=50):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            result = self.cli("status", "--session", session)
+            if predicate(result):
+                return result
+            time.sleep(0.25)
+        self.fail(f"{description}: {result}")
+
+    def finished(self, session):
+        return self.wait(session, lambda result: result["status"] not in ACTIVE_START, "startup did not finish")
+
+    def reset(self, session):
+        state = self.cli("status", "--session", session)["status"]
+        if state in ACTIVE_START:
+            self.cli("cancel", "--session", session)
+            self.finished(session)
+        result = self.cli("reset", "--session", session, "--confirm")
+        self.assertEqual(result["status"], "reset", result)
+
+    def write_nodes(self, **variants):
+        write_registry(self.project, {"schemaVersion": "1.1",
+                                      "nodes": [{"id": key, "kind": "application" if key == "main" else "infrastructure",
+                                                 "variants": {"local": variant}} for key, variant in variants.items()],
+                                      "profiles": {"local": {"targets": ["main"],
+                                                             "selections": dict.fromkeys(variants, "local")}}})
+
+
+@unittest.skipUnless(os.getenv("INJECTOR_TEST_PODMAN") == "1", "set INJECTOR_TEST_PODMAN=1 to run Podman")
+class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
+    def podman(self, *args):
+        result = subprocess.run(["podman", *args], cwd=self.checkout, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def write_compose(self, port, *, healthy=True):
+        script = "echo state > /data/probe; "
+        if healthy:
+            script += "touch /tmp/alive; "
+        script += "exec httpd -f -p 8080"
+        compose = {"services": {"probe": {"image": "docker.io/library/busybox:1.37.0",
+                                          "command": ["sh", "-c", script],
+                                          "ports": [f"127.0.0.1:{port}:8080"],
+                                          "volumes": ["data:/data"], "networks": ["probe"],
+                                          "healthcheck": {"test": ["CMD-SHELL", "test -f /tmp/alive"],
+                                                          "interval": "1s", "timeout": "1s", "retries": 1}}},
+                   "volumes": {"data": {}}, "networks": {"probe": {}}}
+        (self.project / "compose.json").write_text(json.dumps(compose), encoding="utf-8")
+        endpoint = {"protocol": "http", "bind": {"host": "127.0.0.1", "port": port},
+                    "addresses": {"host": {"scheme": "http", "host": "127.0.0.1", "port": port}}}
+        self.write_nodes(
+            probe={"execution": {"type": "compose", "file": "compose.json", "service": "probe",
+                                 "projectName": "acceptance"},
+                   "dependencies": [], "endpoints": {"http": endpoint},
+                   "readiness": {"type": "compose", "timeoutSeconds": 75}},
+            main={"execution": {"type": "alias", "targets": {"api": {"node": "probe", "endpoint": "http"}}},
+                  "dependencies": ["probe"], "endpoints": {"api": endpoint},
+                  "readiness": {"type": "dependencies"}},
+        )
+
+    def start(self):
+        result = self.cli("start", "--registry", str(self.registry), "--target", "main", "--request-id", uuid4().hex)
+        self.assertIn("sessionId", result, result)
+        session = result["sessionId"]
+        self.addCleanup(self.reset, session)
+        return session
+
+    def containers(self, session):
+        return self.podman("ps", "-aq", "--filter", f"label=io.injector.session={session}")
+
+    def owned_project(self, session):
+        containers = self.containers(session)
+        self.assertEqual(len(containers), 1, containers)
+        container, = containers
+        labels = json.loads("\n".join(self.podman("inspect", container)))[0]["Config"]["Labels"]
+        self.assertEqual(labels["io.injector.node"], "probe")
+        project = labels["com.docker.compose.project"]
+        self.assertTrue(project.startswith(f"injector-sbx-{session}-"), project)
+        return container, project
+
+    def objects(self, kind, project):
+        return sorted(name for name in self.podman(kind, "ls", "--format", "{{.Name}}")
+                      if name.startswith(project + "_"))
+
+    def test_stop_and_reset_owned_compose_with_alias_and_live_health(self):
+        self.write_compose(free_port())
+        session = self.start()
+        status = self.finished(session)
+        self.assertEqual(status["status"], "ready", status)
+        self.assertEqual(status["order"], ["probe", "main"])
+        container, project = self.owned_project(session)
+        volumes, networks = self.objects("volume", project), self.objects("network", project)
+        self.assertIn(project + "_data", volumes)
+        self.assertIn(project + "_probe", networks)
+        self.assertEqual(self.podman("exec", container, "cat", "/data/probe"), ["state"])
+
+        self.podman("exec", container, "rm", "/tmp/alive")
+        status = self.wait(session, lambda result: result["status"] == "degraded", "health never degraded")
+        self.assertEqual(status["health"]["probe"]["composeHealth"], "unhealthy", status)
+        self.assertEqual(status["health"]["main"]["code"], "dependency_unready", status)
+        self.podman("exec", container, "touch", "/tmp/alive")
+        self.wait(session, lambda result: result["status"] == "ready", "health did not recover")
+
+        preview = self.cli("reset", "--session", session)
+        self.assertEqual(preview["resources"], ["probe"], preview)
+        stopped = self.cli("stop", "--session", session)
+        self.assertEqual(stopped["status"], "stopped", stopped)
+        self.assertEqual(self.containers(session), [])
+        self.assertEqual(self.objects("volume", project), volumes)
+        self.assertEqual(self.objects("network", project), networks)
+        self.reset(session)
+        self.assertEqual(self.objects("volume", project), [])
+        self.assertEqual(self.objects("network", project), [])
+
+    def test_port_conflict_then_cancel_live_compose_startup(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            self.write_compose(port, healthy=False)
+            blocked = self.start()
+            failure = self.finished(blocked)
+            self.assertEqual(failure["status"], "failed", failure)
+            self.assertEqual((failure["error"]["code"], failure["error"]["port"]), ("port_in_use", port))
+            self.assertEqual(self.containers(blocked), [])
+            self.assertTrue(listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
+
+        session = self.start()
+        self.wait(session, lambda result: result["status"] not in ACTIVE_START
+                  or result.get("nodes", {}).get("probe", {}).get("phase") == "waiting",
+                  "Compose did not reach the active readiness wait")
+        _, project = self.owned_project(session)
+        result = self.cli("cancel", "--session", session)
+        self.assertIn(result["status"], ("cancelling", "cancelled"), result)
+        result = self.finished(session)
+        self.assertEqual(result["status"], "cancelled", result)
+        self.assertEqual(self.containers(session), [])
+        self.reset(session)
+        self.assertEqual(self.objects("volume", project), [])
+        self.assertEqual(self.objects("network", project), [])
+
+
+@unittest.skipUnless(os.getenv("INJECTOR_TEST_MCP") == "1", "set INJECTOR_TEST_MCP=1 to run stdio MCP")
+class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
+    def stop_broker(self):
+        result = self.cli("broker", "stop")
+        self.assertEqual(result["status"], "stopped", result)
+
+    async def test_broker_session_survives_stdio_disconnect_during_start(self):
+        from mcp.client.session import ClientSession
+        from mcp.client.stdio import StdioServerParameters, stdio_client
+
+        port = free_port()
+        target = process_variant(port, delay=2)
+        target["readiness"]["timeoutSeconds"] = 15
+        self.write_nodes(main=target)
+        self.assertEqual(self.cli("broker", "status")["status"], "stopped")
+        self.addCleanup(self.stop_broker)
+        params = StdioServerParameters(command=sys.executable, cwd=self.checkout, env=dict(os.environ),
+                                       args=[str(self.entry), "sandbox", "mcp", "--registry", str(self.registry)])
+
+        async def call(client, name, **arguments):
+            result = await asyncio.wait_for(client.call_tool("sandbox_" + name, arguments), timeout=25)
+            self.assertFalse(result.is_error, result)
+            self.assertIsNotNone(result.structured_content, result)
+            return result.structured_content
+
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await asyncio.wait_for(client.initialize(), timeout=15)
+            started = await call(client, "start", target="main", request_id=uuid4().hex)
+            self.assertIn(started["status"], ACTIVE_START, started)
+            session = started["sessionId"]
+            self.addCleanup(self.reset, session)
+
+        broker = await asyncio.to_thread(self.cli, "broker", "status")
+        self.assertEqual(broker["status"], "running", broker)
+        self.assertEqual(broker["runtime"]["launchSource"], "mcp", broker)
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await asyncio.wait_for(client.initialize(), timeout=15)
+            async with asyncio.timeout(30):
+                while True:
+                    status = await call(client, "status", session=session)
+                    if status["status"] not in ACTIVE_START:
+                        break
+                    await asyncio.sleep(0.25)
+            self.assertEqual((status["sessionId"], status["attempt"], status["status"]),
+                             (session, started["attempt"], "ready"), status)
+            self.assertEqual(status["health"]["main"]["status"], "ready", status)
+            self.assertEqual((await call(client, "reset", session=session, confirm=True))["status"], "reset")
+        self.assertEqual((await asyncio.to_thread(self.cli, "broker", "status"))["pid"], broker["pid"])

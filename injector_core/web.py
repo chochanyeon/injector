@@ -32,6 +32,14 @@ def _run_config_options(body):
     return {"run_config_path": path.strip()} if path.strip() else {}
 
 
+def _selection_path(path):
+    checkout = path.parent.parent
+    root = checkout.resolve()
+    destination = root / path.relative_to(checkout)
+    _artifact_path(root, destination)
+    return destination
+
+
 class Control:
     def __init__(self, project, registry, selection_file, restore_selection):
         self.selection = {"project": str(Path(project).resolve()),
@@ -39,8 +47,7 @@ class Control:
         self.selection_file = selection_file
         if selection_file is not None and restore_selection:
             try:
-                _artifact_path(selection_file.parent.parent, selection_file)
-                saved = json.loads(selection_file.read_text(encoding="utf-8"))
+                saved = json.loads(_selection_path(selection_file).read_text(encoding="utf-8"))
                 if isinstance(saved, dict):
                     source, settings = saved.get("project"), saved.get("registry")
                     if (isinstance(source, str) and Path(source).is_absolute() and "\x00" not in source
@@ -83,8 +90,8 @@ class Control:
             self.selection = {key: result[key] for key in ("project", "registry")}
             if self.selection_file is not None:
                 try:
-                    _artifact_path(self.selection_file.parent.parent, self.selection_file)
-                    _replace_file(self.selection_file, json.dumps(self.selection, ensure_ascii=False).encode("utf-8"))
+                    _replace_file(_selection_path(self.selection_file),
+                                  json.dumps(self.selection, ensure_ascii=False).encode("utf-8"))
                 except (OSError, ValueError, RuntimeError):
                     result["remembered"] = False
         return result

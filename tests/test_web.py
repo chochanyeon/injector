@@ -271,6 +271,9 @@ class WebTests(unittest.TestCase):
         root = Path(self.temporary.name).resolve()
         worktree = root / 'another worktree'
         worktree.mkdir()
+        self.stop_server()
+        self.selection_file = worktree / '..' / '.local' / 'web-selection.json'
+        self.start_server()
         registry = (root / 'registry.json').rename(root / 'local settings.json')
         initial = json.loads(self.request('/api/info')[1])
         headers = {'X-Injector-Token': initial['token']}

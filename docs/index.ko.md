@@ -79,6 +79,7 @@
 | [T-640](work-items/T-640.ko.md) | 샌드박스 health·진단·검증 실행 | readiness 재검사, 전체 로그, 반복 검증 | 구현 · [운영 가이드](agent-runtime.ko.md) | Windows·Podman 검증, Wing 확인 대기 |
 | [T-650](work-items/T-650.ko.md) | Devin 설정·워크트리 범위·RESET 계약 | MCP 설정 생성, 브로커 생명주기, 명시적 확인 | 구현 · [Devin 가이드](devin.ko.md) | CLI·STDIO 검증, Wing 확인 대기 |
 | [T-660](work-items/T-660.ko.md) | 호스트 진단, 실행 대상 발견과 설정 증거 | registry 독립 진단, 승인 범위 목록, 출처와 비밀값 마스킹 | 구현 · [운영 가이드](agent-runtime.ko.md) | Windows·Podman·STDIO 검증, Wing 확인 대기 |
+| [T-670](work-items/T-670.ko.md) | Sandbox 통합 회귀 검증 | 네이티브 경로 처리, Compose 생명주기와 MCP 재접속 | 구현 · [로컬 테스트 명령](work-items/T-670.ko.md#로컬-실행) | Windows 로컬 통과, CI 구성 완료 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

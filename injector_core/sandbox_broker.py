@@ -1,6 +1,6 @@
 """Local launcher whose workers survive the MCP client's subprocess lifetime."""
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 import secrets
@@ -14,6 +14,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 import psutil
 
 from . import runtime
+from .loopback import LoopbackHTTPServer
 from .sandbox import ROOT, SandboxError, _diagnostic, _launch_lock, _private_file, _read, _worker_alive, _write, dispatch
 
 
@@ -136,7 +137,7 @@ def _serve():
             if self.path == "/stop":
                 self.server.shutdown()
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with LoopbackHTTPServer(("127.0.0.1", 0), Handler) as server:
         metadata = _runtime_metadata()
         metadata["launchSource"] = launch_source
         record = {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),

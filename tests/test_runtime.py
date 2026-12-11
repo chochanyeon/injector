@@ -6,11 +6,13 @@ import socket
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import psutil
 
+from injector_core import runtime
 from injector_core.registry import RegistryError, partitioned_runtime_directory, runtime_directory
 from injector_core.runtime import (_directory, _podman, _lock, check_requirements, container_status,
                                    ide_tool, prepare, recover, running_containers, select_plan, stop)
@@ -56,7 +58,7 @@ def write_registry(root, data):
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.data = fixture(self.root)
 
     def tearDown(self):
@@ -783,6 +785,20 @@ class RuntimeTests(unittest.TestCase):
                 stop(self.root)
         finally:
             manifest.unlink()
+
+    def test_darwin_stop_only_ignores_permission_error_for_exited_group(self):
+        resource = {"pid": 1234, "runner": "process"}
+        zombie = SimpleNamespace(pid=1234, info={"status": psutil.STATUS_ZOMBIE})
+        live = SimpleNamespace(pid=1235, info={"status": psutil.STATUS_RUNNING})
+        with (patch.object(runtime.os, "name", "posix"), patch.object(runtime.sys, "platform", "darwin"),
+              patch.object(runtime, "_owned_process") as owned,
+              patch.object(runtime.os, "killpg", create=True, side_effect=PermissionError),
+              patch.object(runtime.os, "getpgid", create=True, return_value=1234),
+              patch.object(psutil, "process_iter", side_effect=[[zombie], [zombie, live]])):
+            owned.return_value.children.return_value = []
+            runtime._stop_process(resource)
+            with self.assertRaises(PermissionError):
+                runtime._stop_process(resource)
 
     def test_mode_ambiguity_requires_profile(self):
         self.data['profiles']['mock'] = self.data['profiles']['dummy']
