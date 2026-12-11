@@ -89,7 +89,7 @@ In schema 1.1, use an alias when a node exposes endpoints backed by selected pro
 
 For a stack that just groups dependencies, use `"execution": {"type": "group"}`, `"endpoints": {}`, and `"readiness": {"type": "dependencies"}`. An application group can be the launch target. RESET owns the actual workloads. Keep `external` for unmanaged services in regular `prepare` with read-only readiness probes. Sandbox preflight reports those as `unmanaged_external`.
 
-For headless Spring Boot, register a process whose command begins with `java`, for example `"command": ["java", "-jar", "build/libs/app.jar"]`. Relative arguments and `workingDirectory` use the selected checkout. Build the JAR with the project's build command before launch. Injector resolves `springProperties` and scenario URL injections together, writes a private YAML file in runtime storage, and passes its URI with `-Dspring.config.additional-location`. Sandbox process logs mask resolved Spring environment references and secret-like keys. Stop, startup rollback and RESET remove the process configuration file.
+For headless Spring Boot, register a process whose command begins with `java`, for example `"command": ["java", "-jar", "build/libs/app.jar"]`. Relative arguments and `workingDirectory` use the selected checkout. Build the JAR with the project's build command before launch. Injector resolves `springProperties` and scenario URL injections together, writes a private YAML file in runtime storage, and passes its URI with `-Dspring.config.additional-location`. Sandbox process logs mask resolved Spring environment references and secret-like keys. Confirmed RESET removes the sandbox's generated YAML.
 
 ## Connect an MCP client
 
@@ -101,6 +101,10 @@ python injector.py sandbox mcp --registry <file> --project <checkout> --project-
 ```
 
 Use the setup script's [generated Devin configuration](devin.md) to select the virtual environment Python. An MCP client can send `project` to choose a checkout within the approved roots. Session operations resolve the checkout from the session ID and check its scope. Repeat `--scenario <file>` and `--baseline <observation.json>` to approve selectable inputs for `sandbox_verify`. Refresh an existing broker after updating Injector. RESET previews by default in both interfaces. Review the listed scope, then use CLI `--confirm` or MCP `confirm=true` to apply.
+
+For an authorized launch, call `sandbox_capabilities(compact=true)`, then `sandbox_start` with the target, profile when needed, and a request ID. The launch performs preflight before changing workloads. Use `sandbox_check` for an explicit dry run. Add a target to capabilities to inspect its expanded plan. Use the full reply when you need the registry-wide variant catalog.
+
+Use `sandbox_status(session, wait_ms=10000)` for startup. For verification, call `sandbox_verify` and then `sandbox_verifications(session, run, wait_ms=10000)` with the returned run ID. A wait can return the current state on timeout. Both tools accept up to 20,000 ms. CLI uses `--compact` on capabilities and `--wait-ms` on status and verifications.
 
 ## Establish the run context
 

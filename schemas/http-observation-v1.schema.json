@@ -170,7 +170,7 @@
         "scenario": {"$ref": "#/$defs/name"},
         "scenarioDigest": {"$ref": "#/$defs/observation/properties/scenarioDigest"},
         "profile": {"$ref": "#/$defs/name"},
-        "variants": {"$ref": "#/$defs/observation/properties/variants"},
+        "variants": {"$ref": "#/$defs/variantSelections"},
         "targetNode": {"$ref": "#/$defs/name"},
         "coverage": {"enum": ["observed", "incomplete"]},
         "events": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/traceEvent"}},
@@ -222,6 +222,12 @@
         "targetFields": {"$ref": "#/$defs/pointers"}
       }
     },
+    "variantSelections": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {"$ref": "#/$defs/name"}
+    },
     "observation": {
       "type": "object",
       "additionalProperties": false,
@@ -231,12 +237,7 @@
         "scenario": {"$ref": "#/$defs/name"},
         "scenarioDigest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
         "profile": {"$ref": "#/$defs/name"},
-        "variants": {
-          "type": "object",
-          "minProperties": 2,
-          "propertyNames": {"$ref": "#/$defs/name"},
-          "additionalProperties": {"$ref": "#/$defs/name"}
-        },
+        "variants": {"$ref": "#/$defs/variantSelections", "minProperties": 2},
         "edge": {
           "type": "object",
           "additionalProperties": false,

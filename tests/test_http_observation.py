@@ -6,7 +6,6 @@ import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import time
 import unittest
 from unittest.mock import patch
 
@@ -82,15 +81,6 @@ class HTTPObservationTests(unittest.TestCase):
             "stateChecks": [{"id": "initial", "when": "before", "node": "orders", "endpoint": "http",
                 "path": "/health", "expect": {"status": 404}}]}), encoding="utf-8")
 
-        def terminal(operation, **kwargs):
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                status = dispatch(operation, session=session, **kwargs)
-                if status["status"] not in ("queued", "running", "starting"):
-                    return status
-                time.sleep(0.1)
-            self.fail(status)
-
         configuration = json.loads(Path(registry).read_bytes())
         order_settings = configuration["nodes"][0]["variants"]["local"]["env"]
         order_settings.update(DEMO_WAREHOUSE="seoul", DEMO_SKIP_LOOKUP="0")
@@ -98,22 +88,23 @@ class HTTPObservationTests(unittest.TestCase):
 
         session = dispatch("start", registry=registry, target="orders")["sessionId"]
         try:
-            status = terminal("status")
+            status = dispatch("status", session=session, wait_ms=15000)
             self.assertEqual(status["status"], "ready", status)
             rejected = dispatch("verify", session=session, scenario=scenario)
             self.assertEqual(rejected["error"]["code"], "scenario_rewire_required", rejected)
             queued = dispatch("verify", session=session, scenario=trace)
             self.assertEqual(queued["status"], "queued", queued)
-            report = terminal("verifications", run=queued["runId"])
+            report = dispatch("verifications", session=session, run=queued["runId"], wait_ms=15000)
             self.assertEqual(report["status"], "complete", report)
             self.assertEqual(json.loads(Path(report["observation"]).read_bytes())["reason"], "initial-check-not-met")
 
             restarted = dispatch("restart-target", session=session, scenario=scenario)
             self.assertEqual(restarted["attempt"], 2, restarted)
-            self.assertEqual(terminal("status")["status"], "ready")
+            self.assertEqual(dispatch("status", session=session, wait_ms=15000)["status"], "ready")
             requests = [dispatch("verify", session=session, scenario=path, request_id=label)
                         for label, path in [("first", scenario), ("second", alternate)]]
-            outputs = [terminal("verifications", run=entry["runId"]) for entry in requests]
+            outputs = [dispatch("verifications", session=session, run=entry["runId"], wait_ms=15000)
+                       for entry in requests]
             self.assertTrue(all(entry["status"] == "complete" for entry in outputs), outputs)
             observations = [json.loads(Path(entry["observation"]).read_bytes()) for entry in outputs]
             self.assertEqual([entry["coverage"] for entry in observations], ["observed", "observed"])
@@ -124,6 +115,7 @@ class HTTPObservationTests(unittest.TestCase):
             history = dispatch("verifications", session=session)
             self.assertEqual([entry["attempt"] for entry in history["runs"]], [1, 2, 2])
             self.assertEqual(history["latest"], outputs[1]["runId"])
+            self.assertEqual(dispatch("verifications", session=session, run=queued["runId"]), report)
         finally:
             dispatch("reset", session=session, confirm=True)
 

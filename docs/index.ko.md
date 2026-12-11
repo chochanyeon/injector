@@ -82,6 +82,7 @@
 | [T-670](work-items/T-670.ko.md) | Sandbox 통합 회귀 검증 | 네이티브 경로 처리, Compose 생명주기와 MCP 재접속 | 구현 · [로컬 테스트 명령](work-items/T-670.ko.md#로컬-실행) | macOS·Windows 스위트와 Ubuntu Podman·MCP 통과 |
 | [T-680](work-items/T-680.ko.md) | Dual-stack 재시작 포트 소유권 | 실행 중인 앱 교체, 외부 리스너 보호, 실행 시도 상태 | 구현 | 실제 소켓 회귀와 매핑 주소 검사 |
 | [T-690](work-items/T-690.ko.md) | Sandbox 증거와 호스트 진단 | 시도별 Spring 증거, 포트 하니스, 선택한 Java 진단 | 구현 | Windows·Ubuntu 통과 · [Wing·macOS 현장 검증](work-items/T-690.ko.md#재개-지점) |
+| [T-700](work-items/T-700.ko.md) | MCP 사용성과 샌드박스 성능 | 간결한 탐색, 제한된 대기, 중복 조회·명령 제거 | 구현 · [에이전트 흐름](agent-runtime.ko.md#mcp-클라이언트-연결) | 계약과 실제 STDIO 검증 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

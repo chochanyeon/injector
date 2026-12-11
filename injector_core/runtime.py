@@ -82,6 +82,10 @@ def select_plan(project, target, profile=None, mode=None, *, variants=None, regi
         raise RegistryError("choose either profile or mode")
     project = source_project(project, registry=registry)
     data = load_registry(project, profile, registry=registry)
+    return _plan_from_registry(data, project, target, profile, mode, variants=variants)
+
+
+def _plan_from_registry(data, project, target, profile=None, mode=None, *, variants=None):
     if mode:
         aliases = {"dummy": ("dummy", "local-mock", "mock"), "real": ("real", "local-real")}
         candidates = [name for name in aliases.get(mode, ()) if name in data["profiles"]]
@@ -772,6 +776,7 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
     compose_keys = set()
     compose_dependencies = {}
     compose_environment_resets = {}
+    compose_configs = {}
     artifact = write_config = None
     for node, variant in selected:
         if sandbox is not None:
@@ -858,13 +863,17 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                         if env_file.is_file():
                             command.extend(["--env-file", str(env_file)])
                     command.extend(["-f", str(compose_file)])
-                    config_text = _podman([*command, "config"], env=environment, cwd=working)
+                    key_config = (working, tuple(command), frozenset(environment.items()))
+                    if key_config not in compose_configs:
+                        config_text = _podman([*command, "config"], env=environment, cwd=working)
+                        try:
+                            config = yaml.safe_load(config_text)
+                        except yaml.YAMLError as error:
+                            raise RegistryError("Compose provider returned an invalid configuration") from error
+                        compose_configs[key_config] = (config, config_text)
+                    config, config_text = compose_configs[key_config]
                     if compose_fingerprints is not None:
                         compose_fingerprints[node] = sha256(config_text.encode("utf-8")).hexdigest()
-                    try:
-                        config = yaml.safe_load(config_text)
-                    except yaml.YAMLError as error:
-                        raise RegistryError("Compose provider returned an invalid configuration") from error
                     services = config.get("services") if isinstance(config, dict) else None
                     if not isinstance(services, dict):
                         raise RegistryError("Compose provider did not report services")

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "injector-sandbox",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Run, diagnose, verify, and reset an Injector sandbox from Devin.",
   "repository": "https://github.com/chochanyeon/injector"
 }

@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "restart", "restart-target", "cancel", "list", "doctor",
               "status", "logs", "verify", "verifications", "stop", "reset")
 STARTING = ("queued", "starting")
+PENDING_RUN = ("queued", "running")
 REMEDIATIONS = {
     "project_path": "Select an existing checkout and verify the working directory.",
     "invalid_plan": "Review the registry, schema version, profile, target and selected variants.",
@@ -45,6 +46,7 @@ REMEDIATIONS = {
     "compose_ownership": "Use project-owned resources and read-only host bind mounts.",
     "port_in_use": "Use doctor to inspect the listener or select another port.",
     "duplicate_host_port": "Assign separate ports to the managed nodes.",
+    "invalid_wait": "Use wait_ms between 0 and 20000. Verification waits also need a run ID.",
     "scenario_rewire_required": "Restart the target with the intended HTTP observation scenario.",
     "broker_unavailable": "Read the broker diagnostic log and refresh the broker from the intended shell.",
 }
@@ -282,7 +284,7 @@ def _status(session, inspection=None, *, probe=False):
         elif active["id"] != session.id:
             state.update(status="interrupted", issues=[{"code": "manifest_identity_mismatch"}])
         else:
-            resources, issues, _ = inspection or sandbox_inventory.inspect(session.id, active)
+            resources, issues, _ = inspection or sandbox_inventory.inspect(session.id, active, include_children=False)
             expected = {node for node, info in state["nodes"].items() if info["runner"] in ("process", "compose")}
             dead = expected - {resource["node"] for resource in resources if resource["state"] == "running"}
             issues = list(issues)
@@ -378,21 +380,27 @@ def _variant_info(variant):
         for name, endpoint in variant["endpoints"].items()}}
 
 
-def capabilities(registry=None, project=None, target=None, profile=None, variant=None):
-    result = {"operations": OPERATIONS, "variantSyntax": "NODE=VARIANT", "remediations": REMEDIATIONS}
+def capabilities(registry=None, project=None, target=None, profile=None, variant=None, compact=False):
+    result = {"variantSyntax": "NODE=VARIANT"}
+    if not compact or registry is None and project is None and target is None:
+        result.update(operations=OPERATIONS, remediations=REMEDIATIONS)
     if registry is None and project is None and target is None and profile is None and not variant:
         return result
     root = source_project(project, registry=registry)
     path = registry_path(root, registry)
     data = load_registry(root, profile, registry=path)
-    profiles = {name: {"targets": runtime._applications(data, selection), "recommendedVariants": selection["selections"]}
+    profiles = {name: {"targets": runtime._applications(data, selection),
+                       **({} if compact else {"recommendedVariants": selection["selections"]})}
                 for name, selection in data["profiles"].items() if profile is None or profile == name}
     result.update(status="ready", project=str(root), registry=str(path), registryVersion=data["schemaVersion"],
                   defaultProfile=data.get("defaultProfile") or (next(iter(data["profiles"])) if len(data["profiles"]) == 1 else None),
-                  profiles=profiles, nodes={node["id"]: {"kind": node["kind"], "variants": {
-                      name: _variant_info(choice) for name, choice in node["variants"].items()}} for node in data["nodes"]})
+                  profiles=profiles)
+    if not compact:
+        result["nodes"] = {node["id"]: {"kind": node["kind"], "variants": {
+            name: _variant_info(choice) for name, choice in node["variants"].items()}} for node in data["nodes"]}
     if target is not None:
-        expanded, plan = runtime.select_plan(root, target, profile, registry=path, variants=runtime.parse_variants(variant or []))
+        expanded, plan = runtime._plan_from_registry(data, root, target, profile,
+                                                     variants=runtime.parse_variants(variant or []))
         nodes = {node["id"]: node for node in expanded["nodes"]}
         for step in plan["steps"]:
             choice = nodes[step["node"]]["variants"][step["variant"]]
@@ -633,11 +641,11 @@ def _port_locks(session, target):
         time.sleep(0.2)
 
 
-def _run_directories(directory):
+def _run_directories(directory, excluding=()):
     parent = directory / "verifications"
     runtime._artifact_path(directory, parent)
     for run in parent.glob("*"):
-        if re.fullmatch(r"[0-9a-f]{32}", run.name):
+        if run.name not in excluding and re.fullmatch(r"[0-9a-f]{32}", run.name):
             runtime._artifact_path(directory, run)
             yield run
 
@@ -648,32 +656,85 @@ def _run_record(run, pending):
             **(_read(run / "result.json") or {"status": "queued"})}
 
 
-def _attempt_verifications(session, directory, attempt):
+def _attempt_verifications(session, directory, attempt, only=None):
     results = []
-    for run in _run_directories(directory):
+    if only is None:
+        runs = _run_directories(directory)
+    elif only.startswith("legacy-"):
+        runs = ()
+    else:
+        run = directory / "verifications" / only
+        runtime._artifact_path(directory, run)
+        runs = (run,)
+    for run in runs:
         if pending := _read(run / "request.json"):
             record = _run_record(run, pending)
-            if record["status"] in ("queued", "running") and (
+            if record["status"] in PENDING_RUN and (
                     attempt != session.attempt or not _worker_alive(session.state) or session.state["status"] != "ready"):
                 record.update(status="interrupted", error={"code": "attempt_ended", "message": "the verification attempt ended"})
             results.append(record)
     # Keep results written by the single-run session contract readable.
-    previous = session.state if attempt == session.attempt else _read(directory / "outcome.json") or {}
-    if legacy := previous.get("verification"):
-        results.append({"runId": f"legacy-{attempt}", "attempt": attempt, "createdAt": previous.get("createdAt", 0), **legacy})
+    if only is None or only == f"legacy-{attempt}":
+        previous = session.state if attempt == session.attempt else _read(directory / "outcome.json") or {}
+        if legacy := previous.get("verification"):
+            results.append({"runId": f"legacy-{attempt}", "attempt": attempt, "createdAt": previous.get("createdAt", 0), **legacy})
     return sorted(results, key=lambda item: (item["createdAt"], item["runId"]))
 
 
-def verifications(session, run=None):
-    records = []
-    for attempt in range(1, session.attempt + 1):
-        records.extend(_attempt_verifications(session, session.directory_for_attempt(attempt), attempt))
+def _wait_for(session, wait_ms, read, pending):
+    if not 0 <= wait_ms <= 20000:
+        raise SandboxError("invalid_wait", "use a wait of 0–20000 ms")
+    deadline = time.monotonic() + wait_ms / 1000
+    while True:
+        result = read(session)
+        remaining = deadline - time.monotonic()
+        if result["status"] not in pending or remaining <= 0:
+            return session, result
+        time.sleep(min(0.2, remaining))
+        session = _session(session.id)
+
+
+def verifications(session, run=None, wait_ms=0):
     if run:
-        for record in records:
-            if record["runId"] == run:
-                return record
-        raise SandboxError("unknown_verification", "verification run not found in this session")
+        if not re.fullmatch(r"[0-9a-f]{32}|legacy-[1-9][0-9]*", run):
+            raise SandboxError("unknown_verification", "verification run not found in this session")
+
+        def selected(current):
+            for attempt in range(current.attempt, 0, -1):
+                records = _attempt_verifications(current, current.directory_for_attempt(attempt), attempt, only=run)
+                if records:
+                    return records[0]
+            raise SandboxError("unknown_verification", "verification run not found in this session")
+
+        return _wait_for(session, wait_ms, selected, PENDING_RUN)[1]
+    if wait_ms:
+        raise SandboxError("invalid_wait", "select a verification run ID to wait for its result")
+    records = [record for attempt in range(1, session.attempt + 1)
+               for record in _attempt_verifications(session, session.directory_for_attempt(attempt), attempt)]
     return {"status": "ok", "runs": records, "latest": records[-1]["runId"] if records else None}
+
+
+def status(session, wait_ms=0):
+    if wait_ms:
+        def startup(current):
+            if current.state["status"] in STARTING:
+                return _status(current)
+            return current.state
+
+        session, _ = _wait_for(session, wait_ms, startup, (*STARTING, "cancelling"))
+    with ExitStack() as locks:
+        try:
+            locks.enter_context(runtime._lock(session.health_directory, create=False))
+        except RegistryError:
+            result = {**_status(session), "healthProbeDeferred": True}
+        else:
+            result = _status(session, probe=True)
+    runs = _attempt_verifications(session, session.attempt_directory, session.attempt)
+    if runs:
+        result["verification"] = runs[-1]
+    result["nodes"] = {node: {key: value for key, value in info.items() if key != "readiness"}
+                       for node, info in result["nodes"].items()}
+    return result
 
 
 def _capture_run(observation, data, plan, run, pending):
@@ -705,8 +766,8 @@ def _await_verifications(session, observation, data, plan):
     directory = session.attempt_directory
     completed = set()
     while (manifest := runtime._session(session.directory)) and manifest.get("attempt", 1) == session.attempt:
-        queued = [(pending["createdAt"], run, pending) for run in _run_directories(directory)
-                  if run not in completed and (pending := _read(run / "request.json"))]
+        queued = [(pending["createdAt"], run, pending) for run in _run_directories(directory, excluding=completed)
+                  if (pending := _read(run / "request.json"))]
         if not queued or _session(session.id).attempt != session.attempt:
             time.sleep(0.2)
             continue
@@ -727,7 +788,7 @@ def _await_verifications(session, observation, data, plan):
                     traceback.print_exc()
                     outcome = {"status": "failed", "error": {"code": "verification_exception", "message": "inspect the worker log"}}
                 _write(run / "result.json", outcome)
-                completed.add(run)
+                completed.add(run.name)
         except SandboxError as error:
             if error.code != "busy":
                 raise
@@ -897,12 +958,12 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
         # A stopped or reset session can still be inspected explicitly for leftovers.
         engine = state.get("engine") if doctor or (manifest and manifest.get("containerIdentity")) else None
         inspection = (([], [{"code": "manifest_identity_mismatch"}], set()) if mismatched
-                      else sandbox_inventory.inspect(session.id, manifest, engine))
+                      else sandbox_inventory.inspect(session.id, manifest, engine, include_children=doctor))
         resources, issues, processes = inspection
         status = _status(session, inspection)["status"]
         if state["status"] in ("ready", "debug-ready") and manifest is None:
             issues.append({"code": "missing_manifest"})
-        if not _worker_alive(state) and state["status"] in STARTING:
+        if state["status"] in STARTING and not _worker_alive(state):
             issues.append({"code": "worker_exited"})
         expected = {node for node, entry in state["nodes"].items() if entry["runner"] in ("process", "compose")}
         if state["status"] in ("ready", "debug-ready") and manifest and not mismatched:
@@ -1033,18 +1094,7 @@ def dispatch(operation, *, scope=None, **options):
         else:
             session = _session(session_id, scope)
             if operation == "status":
-                with ExitStack() as locks:
-                    try:
-                        locks.enter_context(runtime._lock(session.health_directory, create=False))
-                    except RegistryError:
-                        result = {**_status(session), "healthProbeDeferred": True}
-                    else:
-                        result = _status(session, probe=True)
-                runs = _attempt_verifications(session, session.attempt_directory, session.attempt)
-                if runs:
-                    result["verification"] = runs[-1]
-                result["nodes"] = {node: {key: value for key, value in info.items() if key != "readiness"}
-                                   for node, info in result["nodes"].items()}
+                result = status(session, **options)
             elif operation == "logs":
                 result = logs(session, **options)
             elif operation == "verify":
@@ -1082,6 +1132,7 @@ def argument_parser():
     for flag in ("registry", "project", "target", "profile"):
         catalog.add_argument("--" + flag)
     catalog.add_argument("--variant", action="append")
+    catalog.add_argument("--compact", action="store_true", help="show profiles and targets with an optional selected plan")
     for operation in ("check", "start"):
         begin = sub.add_parser(operation)
         begin.add_argument("--registry", required=True)
@@ -1107,6 +1158,8 @@ def argument_parser():
     for operation in ("status", "logs", "verify", "verifications", "stop", "reset", "cancel", "restart", "restart-target"):
         command = sub.add_parser(operation)
         command.add_argument("--session", required=True)
+        if operation in ("status", "verifications"):
+            command.add_argument("--wait-ms", type=int, default=0, help="wait up to 20000 ms for startup or a selected run")
         if operation == "logs":
             command.add_argument("--node")
             command.add_argument("--cursor")

@@ -84,9 +84,10 @@ def mcp_launch(operation, scope, **options):
                 except SandboxError:
                     pass
             return dispatch(operation, scope=scope, **options)
-        if _record() is None:
+        record = _record()
+        if record is None:
             _manage("start", automatic=True)
-        return _request(operation, {**options, "scope": scope})
+        return _request(operation, {**options, "scope": scope}, record=record)
     except (OSError, ValueError) as error:
         return {"schemaVersion": 1, "operation": operation, "status": "error",
                 "error": _diagnostic(error, "broker_unavailable"), "diagnostics": {"brokerLog": str(DIAGNOSTICS)}}

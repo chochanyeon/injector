@@ -212,6 +212,15 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             + command[-1]
         )
         self.write_nodes(main=target)
+        scenario = self.project / "trace.json"
+        scenario.write_text(json.dumps({"schemaVersion": 2, "name": "trace-probe", "targetEndpoint": "http",
+                                        "request": {"method": "GET", "path": "/"},
+                                        "trace": {"node": "main", "endpoint": "http", "app": "main",
+                                                  "timeoutSeconds": 2,
+                                                  "requiredEvents": [{"service": "main", "event": "http_request"}]},
+                                        "stateChecks": [{"id": "initial", "when": "before", "node": "main",
+                                                         "endpoint": "http", "path": "/", "expect": {"status": 404}}]}),
+                            encoding="utf-8")
         self.assertEqual((await asyncio.to_thread(self.cli, "broker", "status"))["status"], "stopped")
         self.addCleanup(self.stop_broker)
         if os.name == "nt":
@@ -219,7 +228,8 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             broker = await asyncio.to_thread(self.cli, "broker", "start")
             self.assertEqual(broker["status"], "running", broker)
         params = StdioServerParameters(command=sys.executable, cwd=self.checkout, env=dict(os.environ),
-                                       args=[str(self.entry), "sandbox", "mcp", "--registry", str(self.registry)])
+                                       args=[str(self.entry), "sandbox", "mcp", "--registry", str(self.registry),
+                                             "--scenario", str(scenario)])
 
         async def call(client, name, **arguments):
             result = await asyncio.wait_for(client.call_tool("sandbox_" + name, arguments), timeout=25)
@@ -228,7 +238,14 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             return result.structured_content
 
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
-            await asyncio.wait_for(client.initialize(), timeout=15)
+            initialized = await asyncio.wait_for(client.initialize(), timeout=15)
+            self.assertIn("sandbox_capabilities(compact=true)", initialized.instructions)
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            self.assertTrue(tools["sandbox_status"].annotations.read_only_hint)
+            self.assertIsNone(tools["sandbox_reset"].annotations)
+            catalog = await call(client, "capabilities", compact=True)
+            self.assertEqual(catalog["profiles"], {"local": {"targets": ["main"]}})
+            self.assertNotIn("nodes", catalog)
             started = await call(client, "start", target="main", request_id=uuid4().hex)
             self.assertIn(started["status"], ACTIVE_START, started)
             session = started["sessionId"]
@@ -242,17 +259,27 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(broker["runtime"]["launchSource"], "cli" if os.name == "nt" else "mcp", broker)
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await asyncio.wait_for(client.initialize(), timeout=15)
-            pending = await call(client, "status", session=session)
+            pending = await call(client, "status", session=session, wait_ms=50)
             self.assertIn(pending["status"], ACTIVE_START, pending)
-            (self.project / "allow-ready").touch()
-            async with asyncio.timeout(30):
-                while True:
-                    status = await call(client, "status", session=session)
-                    if status["status"] not in ACTIVE_START:
-                        break
-                    await asyncio.sleep(0.25)
+            waiting = asyncio.create_task(call(client, "status", session=session, wait_ms=15000))
+            try:
+                await asyncio.sleep(0.1)
+                catalog = await asyncio.wait_for(call(client, "capabilities", compact=True), timeout=5)
+                self.assertEqual(catalog["status"], "ready", catalog)
+                self.assertFalse(waiting.done())
+            finally:
+                (self.project / "allow-ready").touch()
+                status = await waiting
             self.assertEqual((status["sessionId"], status["attempt"], status["status"]),
                              (session, started["attempt"], "ready"), status)
             self.assertEqual(status["health"]["main"]["status"], "ready", status)
+            rejected = await call(client, "verify", session=session, scenario=str(self.project / "unapproved.json"))
+            self.assertEqual(rejected["error"]["code"], "scenario_not_approved", rejected)
+            verification = await call(client, "verify", session=session)
+            report = await call(client, "verifications", session=session, run=verification["runId"], wait_ms=10000)
+            self.assertEqual(report["status"], "complete", report)
+            self.assertTrue(Path(report["report"]).is_file(), report)
+            self.assertEqual(json.loads(Path(report["observation"]).read_bytes())["variants"], {"main": "local"})
+            self.assertEqual((await call(client, "reset", session=session))["status"], "preview")
             self.assertEqual((await call(client, "reset", session=session, confirm=True))["status"], "reset")
         self.assertEqual((await asyncio.to_thread(self.cli, "broker", "status"))["pid"], broker["pid"])

@@ -89,7 +89,7 @@ Stop은 소유 컨테이너와 쓰기 레이어를 제거한다. 프로젝트 �
 
 의존성을 묶는 스택은 `"execution": {"type": "group"}`, `"endpoints": {}`, `"readiness": {"type": "dependencies"}`로 정의한다. 애플리케이션 그룹을 실행 대상으로 선택할 수 있다. RESET의 소유 대상은 실제 워크로드다. 일반 `prepare`에서 읽기 전용으로 준비 상태를 확인할 외부 서비스는 `external`로 정의한다. 샌드박스 사전 검사에서는 이를 `unmanaged_external`로 표시한다.
 
-IDE 없이 Spring Boot를 실행하려면 `"command": ["java", "-jar", "build/libs/app.jar"]`처럼 `java`로 시작하는 프로세스를 등록한다. 상대 인자와 `workingDirectory`는 선택한 체크아웃을 기준으로 한다. 실행 전에 프로젝트 빌드 명령으로 JAR을 준비한다. Injector는 `springProperties`와 시나리오 URL 주입을 함께 해석하고, 런타임 저장소에 비공개 YAML을 만든 뒤 URI를 `-Dspring.config.additional-location`으로 전달한다. 프로세스 로그는 해석된 Spring 환경변수 참조와 비밀값 키를 마스킹한다. 종료, 시작 실패 롤백, RESET 시 프로세스 설정 파일을 제거한다.
+IDE 없이 Spring Boot를 실행하려면 `"command": ["java", "-jar", "build/libs/app.jar"]`처럼 `java`로 시작하는 프로세스를 등록한다. 상대 인자와 `workingDirectory`는 선택한 체크아웃을 기준으로 한다. 실행 전에 프로젝트 빌드 명령으로 JAR을 준비한다. Injector는 `springProperties`와 시나리오 URL 주입을 함께 해석하고, 런타임 저장소에 비공개 YAML을 만든 뒤 URI를 `-Dspring.config.additional-location`으로 전달한다. 프로세스 로그는 해석된 Spring 환경변수 참조와 비밀값 키를 마스킹한다. RESET을 확인하면 샌드박스가 생성한 YAML을 제거한다.
 
 ## MCP 클라이언트 연결
 
@@ -101,6 +101,10 @@ python injector.py sandbox mcp --registry <file> --project <checkout> --project-
 ```
 
 [Devin 설정 생성기](devin.ko.md)로 가상 환경 Python을 지정한다. MCP 호출의 `project` 인자로 승인 루트에 속한 체크아웃을 선택한다. 세션 명령은 세션 ID에서 체크아웃을 찾아 범위를 다시 검사한다. `--scenario <file>`과 `--baseline <observation.json>`을 반복해 `sandbox_verify`에서 선택할 입력을 승인한다. Injector 업데이트 후 기존 브로커를 새로고침한다. CLI와 MCP 모두 RESET의 기본 동작은 미리보기다. 목록을 확인한 뒤 CLI `--confirm` 또는 MCP `confirm=true`로 적용한다.
+
+실행이 승인되면 `sandbox_capabilities(compact=true)`로 대상을 찾고, 대상과 필요한 경우 프로필, 요청 ID를 `sandbox_start`에 전달한다. 시작 과정에서 워크로드를 변경하기 전에 사전 검사를 수행한다. 사전 검사만 실행하려면 `sandbox_check`를 쓴다. capabilities에 대상을 지정하면 펼친 계획을 볼 수 있다. 전체 registry의 variant 목록이 필요하면 전체 응답을 쓴다.
+
+시작한 뒤 `sandbox_status(session, wait_ms=10000)`을 사용한다. 검증은 `sandbox_verify`를 호출한 뒤 반환된 실행 ID로 `sandbox_verifications(session, run, wait_ms=10000)`을 호출한다. 대기 시간이 지나면 현재 상태를 반환할 수 있다. 두 도구의 최대 대기 시간은 20,000ms다. CLI에서는 capabilities에 `--compact`, status와 verifications에 `--wait-ms`를 사용한다.
 
 ## 실행 범위 확인
 

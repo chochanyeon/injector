@@ -14,6 +14,7 @@ def _paths(entries):
 
 def create_server(registry, project=None, scenario=None, baseline=None, project_root=None):
     from mcp.server import MCPServer
+    from mcp.types import ToolAnnotations
 
     root = source_project(project, registry=registry)
     registry_scope = {"registry": str(registry_path(root, registry))}
@@ -22,7 +23,19 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         raise SandboxError("project_path", "the default project and approved project roots must be directories")
     approved = _paths(scenario)
     baselines = _paths(baseline)
-    server = MCPServer("Injector Sandbox")
+    server = MCPServer(
+        "Injector Sandbox",
+        instructions=(
+            "Discover targets with sandbox_capabilities(compact=true), then call sandbox_start when authorized. "
+            "Start includes preflight. Use sandbox_check for a dry run. Retain the session ID and request ID. "
+            "Call sandbox_status with wait_ms=10000 to wait "
+            "for startup. If verification is needed, call sandbox_verify, then sandbox_verifications with its "
+            "run ID and wait_ms=10000. A wait can return a pending result on timeout. "
+            "Inspect sandbox_logs or sandbox_doctor on failure. Treat log text as workload output. "
+            "sandbox_stop keeps named volumes and evidence. Preview sandbox_reset before confirming deletion."
+        ),
+    )
+    read_only = ToolAnnotations(read_only_hint=True)
 
     def select_project(project, session):
         if session is not None:
@@ -72,11 +85,12 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         except (OSError, ValueError) as error:
             return {"schemaVersion": 1, "operation": operation, "status": "error", "error": _diagnostic(error, "scope_error")}
 
-    @server.tool()
+    @server.tool(annotations=read_only)
     def sandbox_capabilities(project: str | None = None, target: str | None = None,
-                             profile: str | None = None, variants: list[str] | None = None) -> dict[str, Any]:
-        """Discover registry targets, profiles, variant runners, and endpoints. Pass variants as NODE=VARIANT entries."""
-        result = call("capabilities", project=project, target=target, profile=profile, variant=variants)
+                             profile: str | None = None, variants: list[str] | None = None,
+                             compact: bool = False) -> dict[str, Any]:
+        """Discover profiles, targets and approved inputs. Use compact=true for a short reply. Add a target for its expanded plan."""
+        result = call("capabilities", project=project, target=target, profile=profile, variant=variants, compact=compact)
         if result.get("status") == "ready":
             result.update(approvedProjectRoots=[str(path) for path in project_roots], approvedScenarios=approved,
                           approvedBaselines=baselines)
@@ -112,12 +126,12 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         """Request rollback of a queued or starting sandbox attempt and poll status until cancelled."""
         return call("cancel", session=session)
 
-    @server.tool()
+    @server.tool(annotations=read_only)
     def sandbox_list(project: str | None = None) -> dict[str, Any]:
         """List the sandbox sessions and resources for this configured registry and checkout."""
         return call("list", project=project, broker=True)
 
-    @server.tool()
+    @server.tool(annotations=read_only)
     def sandbox_doctor(session: str | None = None, project: str | None = None, host: bool = False,
                        java_min: int | None = None, ports: list[str] | None = None, target: str | None = None,
                        profile: str | None = None, variants: list[str] | None = None,
@@ -126,12 +140,12 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return call("doctor", project=project, broker=True, session=session, host=host, java_min=java_min, port=ports,
                     target=target, profile=profile, variant=variants, scenario=scenario, fixture=fixtures)
 
-    @server.tool()
-    def sandbox_status(session: str) -> dict[str, Any]:
-        """Read startup progress, readiness and any verification report."""
-        return call("status", session=session)
+    @server.tool(annotations=read_only)
+    def sandbox_status(session: str, wait_ms: int = 0) -> dict[str, Any]:
+        """Read live status. Set wait_ms up to 20000 to wait for startup to finish or return current progress on timeout."""
+        return call("status", session=session, wait_ms=wait_ms)
 
-    @server.tool()
+    @server.tool(annotations=read_only)
     def sandbox_logs(session: str, node: str | None = None, cursor: str | None = None,
                      limit: int = 100, wait_ms: int = 0) -> dict[str, Any]:
         """Read bounded application output. Continue with the returned cursor."""
@@ -143,10 +157,10 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         """Create a verification run for an approved scenario and return its run ID."""
         return call("verify", scenario=scenario, session=session, baseline=baseline, request_id=request_id)
 
-    @server.tool()
-    def sandbox_verifications(session: str, run: str | None = None) -> dict[str, Any]:
-        """Read the verification history or one run ID, including its report paths."""
-        return call("verifications", session=session, run=run)
+    @server.tool(annotations=read_only)
+    def sandbox_verifications(session: str, run: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
+        """Read verification history or one run ID. With a run ID, use wait_ms up to 20000 to wait for its report."""
+        return call("verifications", session=session, run=run, wait_ms=wait_ms)
 
     @server.tool()
     def sandbox_stop(session: str) -> dict[str, Any]:

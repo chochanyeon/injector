@@ -10,7 +10,7 @@ from . import runtime
 from .registry import RegistryError
 
 
-def inspect(session_id, manifest, engine=None):
+def inspect(session_id, manifest, engine=None, *, include_children=True):
     manifest = manifest or {}
     recorded = manifest.get("resources", [])
     expected = {item["node"] for item in recorded if item["type"] == "compose"}
@@ -52,7 +52,8 @@ def inspect(session_id, manifest, engine=None):
                 state = "running" if process and process.status() != psutil.STATUS_ZOMBIE else "missing"
                 if state == "running":
                     process_ids.add(process.pid)
-                    process_ids.update(child.pid for child in process.children(recursive=True))
+                    if include_children:
+                        process_ids.update(child.pid for child in process.children(recursive=True))
             except psutil.Error:
                 state = "unknown"
             except RegistryError:

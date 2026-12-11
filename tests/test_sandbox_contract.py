@@ -1,5 +1,6 @@
 """Keep documented commands synchronized with the sandbox entry points."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -91,6 +92,37 @@ class SandboxContractTests(unittest.TestCase):
             endpoint = result["plan"]["steps"][-1]["endpoints"]["http"]
             self.assertEqual(endpoint["addresses"]["host"]["port"], 23456)
             self.assertNotIn(secret, repr(result))
+
+            with patch.object(sandbox, "load_registry", wraps=sandbox.load_registry) as load, \
+                    patch.object(runtime, "load_registry", side_effect=AssertionError("redundant registry load")):
+                short = sandbox.dispatch("capabilities", registry=str(root / "registry.json"), target="main",
+                                         variant=["main=alternate"], compact=True)
+            load.assert_called_once()
+            self.assertEqual(short["plan"], result["plan"])
+            self.assertEqual(short["profiles"], {"dummy": {"targets": ["main"]}})
+            self.assertNotIn("nodes", short)
+
+    def test_selected_verification_skips_unrelated_history_and_rejects_invalid_ids(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"attempt": 3, "status": "ready"}
+            parent = session.attempt_directory / "verifications"
+            for number in range(20):
+                run = parent / f"{number:032x}"
+                run.mkdir(parents=True)
+                (run / "request.json").write_text(json.dumps({"attempt": 3, "scenario": "test", "baseline": None,
+                                                              "createdAt": number}), encoding="utf-8")
+                (run / "result.json").write_text('{"status":"complete"}', encoding="utf-8")
+            previous = session.directory_for_attempt(2)
+            previous.mkdir()
+            (previous / "outcome.json").write_text('{"verification":{"status":"complete"}}', encoding="utf-8")
+            with patch.object(sandbox, "_read", wraps=sandbox._read) as read, \
+                    patch.object(sandbox, "_run_directories", side_effect=AssertionError("history scanned")):
+                self.assertEqual(sandbox.verifications(session, run=run.name, wait_ms=3)["status"], "complete")
+                self.assertEqual(read.call_count, 2)
+                self.assertEqual(sandbox.verifications(session, run="legacy-2")["attempt"], 2)
+                with self.assertRaisesRegex(RegistryError, "not found"):
+                    sandbox.verifications(session, run="../status.json")
 
     def test_doctor_without_registry_reports_selected_host_inputs(self):
         with TemporaryDirectory() as folder, socket.socket() as listener:

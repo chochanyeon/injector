@@ -208,6 +208,12 @@ class RuntimeTests(unittest.TestCase):
                 with patch('injector_core.runtime._containers', return_value=[]):
                     stop(self.root)
 
+        self.data['nodes'][1]['variants']['local']['env'] = self.data['nodes'][0]['variants']['local']['env']
+        write_registry(self.root, self.data)
+        with patch('injector_core.runtime._podman', return_value=json.dumps({'services': services})) as podman:
+            self.assertEqual(check_requirements(self.root, 'main', 'dummy')['order'], ['dependency', 'main'])
+            podman.assert_called_once()
+
     def test_cleanup_is_pinned_to_podman_connection_and_resumes_after_failure(self):
         directory = _directory(self.root)
         session = directory / 'session.json'
