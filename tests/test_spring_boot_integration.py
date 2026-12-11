@@ -3,16 +3,21 @@ import copy
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import URLError
+from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 from injector_core.registry import load_registry
 from injector_core.rendering import render_node
+from injector_core.sandbox import Session, dispatch
+from test_runtime import free_port, process_variant
 
 ROOT = Path(__file__).resolve().parents[1]
 JAR = os.environ.get("INJECTOR_TEST_SPRING_JAR")
@@ -60,6 +65,75 @@ class SpringBootIntegrationTest(unittest.TestCase):
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait(timeout=5)
+
+    def test_sandbox_java_uses_worktree_verifier_url_and_masks_applied_secret(self):
+        with tempfile.TemporaryDirectory(prefix="sandbox Spring ") as directory:
+            root = Path(directory).resolve()
+            checkout = root / "selected checkout"
+            checkout.mkdir()
+            (checkout / "banner.txt").write_text("secret-redaction-probe ${probe.secret}\n", encoding="utf-8")
+            data = load_registry(ROOT / "examples/spring-config", "local")
+            data["projectRoot"] = "missing-default-checkout"
+            target = data["nodes"][0]["variants"]["real"]
+            target["execution"] = {"type": "process", "workingDirectory": ".", "command": [JAVA, "-jar", "app.jar"]}
+            port = free_port()
+            target["endpoints"]["http"]["bind"]["port"] = target["endpoints"]["http"]["addresses"]["host"]["port"] = port
+            target["springProperties"].pop("probe.message")
+            target["springProperties"].update({"server.port": port, "spring.banner.location": "file:banner.txt"})
+            target["dependencies"] = ["facade"]
+            target["injections"] = [{"channel": "springProperty", "key": "probe.message",
+                                     "source": {"node": "facade", "endpoint": "http", "context": "host", "component": "url"}}]
+            provider_port = free_port()
+            provider = process_variant(provider_port)
+            facade = {"execution": {"type": "alias", "targets": {"http": {"node": "backend", "endpoint": "http"}}},
+                      "dependencies": ["backend"], "endpoints": provider["endpoints"],
+                      "readiness": {"type": "dependencies"}}
+            for name, variant in [("backend", provider), ("facade", facade)]:
+                data["nodes"].append({"id": name, "kind": "infrastructure", "variants": {"real": variant}})
+                data["profiles"]["local"]["selections"][name] = "real"
+            data["nodes"][0]["variants"]["real"]["vmOptions"] = data.pop("defaults")["vmOptions"]
+            registry = root / "run-settings.json"
+            registry.write_text(json.dumps(data), encoding="utf-8")
+            scenario = root / "probe.json"
+            scenario.write_text(json.dumps({"schemaVersion": 1, "name": "probe", "targetEndpoint": "http",
+                                            "dependency": "facade", "dependencyEndpoint": "http",
+                                            "request": {"method": "GET", "path": "/probe"}, "requestFields": [],
+                                            "responseFields": [], "targetFields": ["/message"]}), encoding="utf-8")
+            inputs = {"registry": str(registry), "target": "spring-probe", "project": str(checkout),
+                      "scenario": str(scenario)}
+            secret = "runtime-only-test-secret"
+            with patch.dict(os.environ, {"PROBE_SECRET": secret}):
+                check = dispatch("check", **inputs)
+                self.assertEqual(check["error"]["code"], "launch_artifact_missing", check)
+                shutil.copyfile(JAR, checkout / "app.jar")
+                check = dispatch("check", **inputs)
+                self.assertEqual(check["status"], "ready", check)
+                result = dispatch("start", **inputs)
+            session = result["sessionId"]
+            config = Session(session).directory / "spring-spring-probe.yml"
+            try:
+                deadline = time.monotonic() + 40
+                while time.monotonic() < deadline:
+                    status = dispatch("status", session=session)
+                    if status["status"] not in ("starting", "queued"):
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(status["status"], "ready", status)
+                self.assertEqual(status["result"]["project"], str(checkout))
+                with urlopen(f"http://127.0.0.1:{port}/probe", timeout=3) as response:
+                    report = json.load(response)
+                self.assertTrue(report["secretMatchesEnvironment"] and report["yamlIsNotSystemProperty"])
+                self.assertEqual(report["vmOnly"], "value-from-vm-property")
+                self.assertNotEqual(urlsplit(report["message"]).port, provider_port)
+                with urlopen(report["message"], timeout=3) as response:
+                    self.assertEqual(response.read(), b"ready")
+                self.assertTrue(config.is_file())
+                logs = dispatch("logs", session=session, node="spring-probe")
+                self.assertIn("secret-redaction-probe <redacted>", [entry["text"] for entry in logs["events"]])
+                self.assertNotIn(secret, json.dumps(logs))
+            finally:
+                self.assertEqual(dispatch("reset", session=session)["status"], "reset")
+            self.assertFalse(config.exists())
 
 
 if __name__ == "__main__":

@@ -17,14 +17,14 @@ import uuid
 import psutil
 
 from . import runtime
-from .observation import _observation_for, _plan_observation, _write_artifact
+from .observation import _plan_observation, _write_artifact
 from .observation_contract import MAX_OBSERVATION_BYTES, read_document
-from .registry import RegistryError, registry_path, source_project
+from .registry import RegistryError, SourceProjectError, registry_path, source_project
 from .sandbox_logs import container_logger, read as read_logs
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OPERATIONS = ("capabilities", "start", "status", "logs", "verify", "stop", "reset")
+OPERATIONS = ("capabilities", "check", "start", "status", "logs", "verify", "stop", "reset")
 
 
 def _now():
@@ -55,6 +55,16 @@ class SandboxError(RegistryError):
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
+
+
+def _diagnostic(error, default):
+    result = {"code": getattr(error, "code", default), "message": str(error)}
+    if isinstance(error, runtime.ExecutionRequirementError):
+        if error.node is not None:
+            result["node"] = error.node
+        if error.port is not None:
+            result["port"] = error.port
+    return result
 
 
 class Session:
@@ -113,11 +123,25 @@ class Session:
 
     @staticmethod
     def masks(settings):
+        secret_key = re.compile(r"password|secret|token|credential", re.I)
         values = {value for channel, entries in (("env", settings.env), ("vmProperties", settings.vm_properties))
                   for key, value in entries.items()
                   if value and (" via environment/" in settings.origins[channel][key]
-                                or re.search(r"password|secret|token|credential", key, re.I))}
-        return sorted(values, key=len, reverse=True)
+                                or secret_key.search(key))}
+
+        def spring_values(value, key, sensitive):
+            if isinstance(value, dict):
+                for name, child in value.items():
+                    spring_values(child, f"{key}.{name}", sensitive)
+            elif isinstance(value, list):
+                for child in value:
+                    spring_values(child, key, sensitive)
+            elif value is not None and (sensitive or secret_key.search(key)):
+                values.add(value if isinstance(value, str) else json.dumps(value))
+
+        for key, value in settings.spring_properties.items():
+            spring_values(value, key, " via environment/" in settings.origins["springProperties"][key])
+        return sorted({line for value in values for line in value.splitlines() if line}, key=len, reverse=True)
 
     def process_environment(self, node, settings, environment):
         data = self.directory / "data" / node
@@ -185,12 +209,67 @@ def _status(session):
     return state
 
 
+def _inputs(registry, target, profile, project, scenario, variant):
+    try:
+        root = source_project(project, registry=registry)
+        if not root.is_dir():
+            raise SourceProjectError("source project folder does not exist")
+    except SourceProjectError as error:
+        raise SandboxError("project_path", str(error)) from error
+    return {"project": str(root), "registry": str(registry_path(root, registry)), "target": target, "profile": profile,
+            "variants": runtime.parse_variants(variant or []), "scenario": str(Path(scenario).resolve()) if scenario else None}
+
+
+def _launch_plan(session, spec):
+    target = spec["target"]
+    data, plan = runtime.select_plan(spec["project"], target, spec["profile"],
+                                     registry=spec["registry"], variants=spec["variants"])
+    nodes = {item["id"]: item for item in data["nodes"]}
+    projects, state = set(), {}
+    for step in plan["steps"]:
+        node, runner = step["node"], step["runner"]
+        if runner == "external":
+            raise runtime.ExecutionRequirementError(node, "sandbox requires an owned workload, alias or group",
+                                                     code="unmanaged_external")
+        if runner == "intellij":
+            if node != target:
+                raise runtime.ExecutionRequirementError(node, "an IntelliJ dependency needs a process or Compose variant",
+                                                         code="unsupported_runner")
+            if spec["scenario"]:
+                raise runtime.ExecutionRequirementError(node, "running a scenario requires a headless target variant",
+                                                         code="unsupported_runner")
+        variant = nodes[node]["variants"][step["variant"]]
+        if runner == "compose":
+            execution = variant["execution"]
+            key = sha256(execution["projectName"].encode()).hexdigest()[:8]
+            execution["projectName"] = f"injector-sbx-{session.id}-{key}"
+            projects.add(execution["projectName"])
+        state[node] = {"runner": runner, "variant": step["variant"], "phase": "pending",
+                       "endpoints": {key: value["addresses"]["host"] for key, value in variant["endpoints"].items()
+                                     if "host" in value["addresses"]}}
+    try:
+        observation = (_plan_observation(read_document(Path(spec["scenario"]), "scenario"), data, plan)
+                       if spec["scenario"] else None)
+    except (OSError, RegistryError, ValueError) as error:
+        raise SandboxError("invalid_scenario", str(error)) from error
+    session.plan = (data, plan)
+    return state, sorted(projects), observation
+
+
+def check(registry, target, profile=None, project=None, scenario=None, variant=None):
+    spec = _inputs(registry, target, profile, project, scenario, variant)
+    session = Session(uuid.uuid4().hex)
+    _launch_plan(session, spec)
+    data, plan = session.plan
+    root = Path(spec["project"])
+    prepared, _, _, _ = runtime._preflight(data, plan, root, target, spec["registry"], check_hosts=True, sandbox=session)
+    runtime._compose_conflicts(prepared, None, root)
+    runtime._check_launch_ports(prepared, None, session)
+    return {"status": "ready", "project": str(root), "plan": plan}
+
+
 def start(registry, target, profile=None, project=None, request_id=None, scenario=None, variant=None):
-    root = source_project(project, registry=registry)
-    path = registry_path(root, registry)
-    spec = {"project": str(root), "registry": str(path), "target": target, "profile": profile,
-            "variants": runtime.parse_variants(variant or []),
-            "scenario": str(Path(scenario).resolve()) if scenario else None}
+    spec = _inputs(registry, target, profile, project, scenario, variant)
     session_id = sha256(request_id.encode("utf-8")).hexdigest()[:32] if request_id else uuid.uuid4().hex
     session = Session(session_id)
     session.directory.mkdir(parents=True, exist_ok=True)
@@ -225,33 +304,9 @@ def _worker(session_id):
     try:
         with _launch_lock(session.directory, timeout=5):
             session.update(status="starting")
-        data, plan = session.plan = runtime.select_plan(spec["project"], spec["target"], spec["profile"],
-                                                       registry=spec["registry"], variants=spec["variants"])
-        projects = set()
-        nodes = {item["id"]: item for item in data["nodes"]}
-        for step in plan["steps"]:
-            node = step["node"]
-            intellij_target = step["runner"] == "intellij" and node == spec["target"]
-            if step["runner"] not in ("process", "compose") and not intellij_target:
-                raise RegistryError(f"{node}: sandbox requires a headless process or Compose variant")
-            if intellij_target and spec["scenario"]:
-                raise RegistryError("running a scenario requires a headless target variant")
-            variant = nodes[node]["variants"][step["variant"]]
-            session.state["nodes"][node] = {"runner": step["runner"], "variant": step["variant"], "phase": "pending",
-                                            "endpoints": {key: value["addresses"]["host"]
-                                                          for key, value in variant["endpoints"].items()
-                                                          if "host" in value["addresses"]}}
-        for node in data["nodes"]:
-            for variant in node["variants"].values():
-                execution = variant["execution"]
-                if execution["type"] == "compose":
-                    key = sha256(execution["projectName"].encode()).hexdigest()[:8]
-                    execution["projectName"] = f"injector-sbx-{session.id}-{key}"
-                    projects.add(execution["projectName"])
-        session.update(projects=sorted(projects), order=plan["order"])
-        observation = _observation_for(read_document(Path(spec["scenario"]), "scenario")) if spec["scenario"] else None
-        if observation is not None:
-            _plan_observation(observation.scenario, data, plan)
+        nodes, projects, observation = _launch_plan(session, spec)
+        data, plan = session.plan
+        session.update(nodes=nodes, projects=projects, order=plan["order"])
         with (observation.proxy(data, plan) if observation is not None else nullcontext()) as urls:
             session.injection_urls = urls
             with _launch_lock(session.directory.parent, timeout=300):
@@ -263,12 +318,7 @@ def _worker(session_id):
         for logger in session.loggers:
             logger.wait()
     except (RegistryError, OSError, ValueError, psutil.Error) as error:
-        diagnostic = {"code": getattr(error, "code", "startup_failed"), "message": str(error)}
-        if isinstance(error, runtime.ExecutionRequirementError):
-            diagnostic["node"] = error.node
-            if error.port is not None:
-                diagnostic.update(port=error.port, code="port_in_use")
-        session.update(status="failed", error=diagnostic)
+        session.update(status="failed", error=_diagnostic(error, "startup_failed"))
 
 
 @contextmanager
@@ -439,6 +489,9 @@ def cleanup(session, *, reset=False, preview=False):
             if any(remaining.values()) and not failures:
                 failures.append({"code": "resources_remain", **remaining})
         state = "cleanup_failed" if failures else "reset" if reset else "stopped"
+        for node in session.state["nodes"].values():
+            if node["runner"] in ("alias", "group"):
+                node["phase"] = "stopped"
         session.update(status=state, cleanupErrors=failures)
         return {"status": state, "errors": failures}
 
@@ -451,6 +504,8 @@ def dispatch(operation, *, scope=None, **options):
     try:
         if operation == "capabilities":
             result = {"operations": OPERATIONS}
+        elif operation == "check":
+            result = check(**{**options, **(scope or {})})
         elif operation == "start":
             result = start(**{**options, **(scope or {})})
         else:
@@ -465,8 +520,7 @@ def dispatch(operation, *, scope=None, **options):
                 result = cleanup(session, reset=operation == "reset", **options)
         return {**reply, **result}
     except (OSError, RegistryError, ValueError, sqlite3.Error, psutil.Error) as error:
-        return {**reply, "status": "error", "error": {
-            "code": getattr(error, "code", "runtime_error"), "message": str(error)}}
+        return {**reply, "status": "error", "error": _diagnostic(error, "invalid_plan" if operation == "check" else "runtime_error")}
 
 
 def main(argv):
@@ -482,12 +536,15 @@ def main(argv):
                                      epilog="MCP setup: sandbox broker --help and sandbox mcp --help")
     sub = parser.add_subparsers(dest="operation", required=True)
     sub.add_parser("capabilities")
-    begin = sub.add_parser("start")
-    begin.add_argument("--registry", required=True)
-    begin.add_argument("--target", required=True)
-    for argument in ("--project", "--profile", "--request-id", "--scenario"):
-        begin.add_argument(argument)
-    begin.add_argument("--variant", action="append")
+    for operation in ("check", "start"):
+        begin = sub.add_parser(operation)
+        begin.add_argument("--registry", required=True)
+        begin.add_argument("--target", required=True)
+        for argument in ("--project", "--profile", "--scenario"):
+            begin.add_argument(argument)
+        begin.add_argument("--variant", action="append")
+        if operation == "start":
+            begin.add_argument("--request-id")
     for operation in ("status", "logs", "verify", "stop", "reset"):
         command = sub.add_parser(operation)
         command.add_argument("--session", required=True)

@@ -5,7 +5,7 @@ from typing import Any
 
 from .registry import registry_path, source_project
 from .sandbox import dispatch
-from .sandbox_broker import mcp_start
+from .sandbox_broker import mcp_launch
 
 
 def create_server(registry, project=None, scenario=None, baseline=None):
@@ -23,11 +23,17 @@ def create_server(registry, project=None, scenario=None, baseline=None):
         return dispatch("capabilities")
 
     @server.tool()
+    def sandbox_check(target: str, profile: str | None = None,
+                      variants: list[str] | None = None) -> dict[str, Any]:
+        """Check the plan and launch requirements in the broker environment without starting a session."""
+        return mcp_launch("check", scope, target=target, profile=profile, variant=variants, scenario=scenario)
+
+    @server.tool()
     def sandbox_start(target: str, profile: str | None = None, request_id: str | None = None,
                       variants: list[str] | None = None) -> dict[str, Any]:
         """Prepare a session in the configured registry. Reuse request_id for retries."""
-        return mcp_start(scope, target=target, profile=profile, request_id=request_id,
-                         variant=variants, scenario=scenario)
+        return mcp_launch("start", scope, target=target, profile=profile, request_id=request_id,
+                          variant=variants, scenario=scenario)
 
     @server.tool()
     def sandbox_status(session: str) -> dict[str, Any]:

@@ -10,6 +10,7 @@ Injector 가상 환경의 Python으로 CLI를 실행한다. 다른 체크아웃�
 
 ```text
 python <injector>/injector.py sandbox capabilities
+python <injector>/injector.py sandbox check --registry <file> --project <checkout> --target <app> --profile <profile>
 python <injector>/injector.py sandbox start --registry <file> --project <checkout> --target <app> --profile <profile> --request-id <request-id>
 python <injector>/injector.py sandbox status --session <id>
 python <injector>/injector.py sandbox logs --session <id> --node <node> --limit 50 --wait-ms 2000
@@ -17,11 +18,19 @@ python <injector>/injector.py sandbox reset --session <id> --preview
 python <injector>/injector.py sandbox reset --session <id>
 ```
 
-stdout의 JSON 응답 한 개를 읽는다. `queued` 또는 `starting` 동안 상태를 조회한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. 로그는 같은 세션과 노드 선택에 대해 커서로 이어 읽는다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
+stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로필, `--variant` 선택, 필요한 경우 `--scenario`를 전달한다. 사전 검사는 세션을 시작하지 않고 `plan`을 반환한다. 실패 시 종료 코드와 `error.code`, 해당하는 경우 `error.node`와 `error.port`를 반환한다. 대표 코드는 `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, `port_in_use`다. 현재 설정과 등록한 호스트 포트를 검사하며, 빌드·readiness probe·포트 확보는 실행할 때 이루어진다. `queued` 또는 `starting` 동안 상태를 조회한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. 로그는 같은 세션과 노드 선택에 대해 커서로 이어 읽는다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
 
 IDE 없이 Verifier를 실행할 때는 start에 `--scenario <file>`을 넘긴다. 준비가 끝나면 `sandbox verify --session <id>`를 호출하고 상태에서 `verification.report`를 확인한다. 버전 1 HTTP 기록을 비교하려면 verify에 `--baseline <observation.json>`을 추가한다. 버전 2 기록은 시나리오에 선언한 기대 결과를 검사할 수 있다. 각 세션은 요청한 관측을 한 번 실행한다.
 
 Stop은 데이터를 보존한다. RESET은 세션 소유 컨테이너, 전용 볼륨과 네트워크, 로컬 프로세스의 관리 대상 임시 데이터를 제거한다. process variant는 `INJECTOR_SANDBOX_DATA`에 테스트 상태를 저장할 수 있다. 로그와 증거는 조회할 수 있다. IDE 없는 실행에는 process 또는 Compose variant를 쓴다. Compose 실행에서 프로젝트 전용 기본 저장소와 읽기 전용 호스트 마운트를 지원하며, 쓰기 가능한 호스트 마운트와 공유 자원 설정은 사전 검사에서 표시한다. 선택한 프로필의 고정 포트가 비어 있어야 한다.
+
+## 별칭, 그룹, Spring 프로세스 등록
+
+스키마 1.1에서 process 또는 Compose 의존성이 제공하는 엔드포인트를 공개할 때는 `alias`를 쓴다. façade의 `api` 엔드포인트는 `"execution": {"type": "alias", "targets": {"api": {"node": "backend", "endpoint": "http"}}}`와 같이 정의한다. `backend`가 registry import여도 `dependencies`에 추가한다. `api` 엔드포인트는 공개할 주소 유형별로 실제 제공자의 프로토콜, bind, 주소를 사용한다. 같은 주소로 매핑을 선언한 호스트 이름과 별도 엔드포인트 경로도 사용할 수 있다. façade 자체를 확인하려면 HTTP 또는 TCP readiness를 쓰고, 제공자의 준비 상태를 사용하려면 `"readiness": {"type": "dependencies"}`를 쓴다. 다른 노드는 façade 엔드포인트를 일반 엔드포인트처럼 주입할 수 있다.
+
+의존성을 묶는 스택은 `"execution": {"type": "group"}`, `"endpoints": {}`, `"readiness": {"type": "dependencies"}`로 정의한다. 애플리케이션 그룹을 실행 대상으로 선택할 수 있다. RESET의 소유 대상은 실제 워크로드다. 일반 `prepare`에서 읽기 전용으로 준비 상태를 확인할 외부 서비스는 `external`로 정의한다. 샌드박스 사전 검사에서는 이를 `unmanaged_external`로 표시한다.
+
+IDE 없이 Spring Boot를 실행하려면 `"command": ["java", "-jar", "build/libs/app.jar"]`처럼 `java`로 시작하는 프로세스를 등록한다. 상대 인자와 `workingDirectory`는 선택한 체크아웃을 기준으로 한다. 실행 전에 프로젝트 빌드 명령으로 JAR을 준비한다. Injector는 `springProperties`와 시나리오 URL 주입을 함께 해석하고, 런타임 저장소에 비공개 YAML을 만든 뒤 URI를 `-Dspring.config.additional-location`으로 전달한다. 프로세스 로그는 해석된 Spring 환경변수 참조와 비밀값 키를 마스킹한다. 종료, 시작 실패 롤백, RESET 시 프로세스 설정 파일을 제거한다.
 
 ## MCP 클라이언트 연결
 
@@ -33,7 +42,7 @@ python injector.py sandbox broker start
 python injector.py sandbox mcp --registry <file> --project <checkout>
 ```
 
-마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. 검토된 검증을 연결할 때는 `--scenario <file>`을 추가하고, HTTP 기록 비교에는 `--baseline <observation.json>`을 추가한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. MCP 명령 이름에는 `sandbox_` 접두사가 붙는다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
+마지막 줄을 클라이언트의 stdio 실행 명령으로 설정한다. 검토된 검증을 연결할 때는 `--scenario <file>`을 추가하고, HTTP 기록 비교에는 `--baseline <observation.json>`을 추가한다. 연결은 설정한 registry와 체크아웃의 세션을 다룬다. `sandbox_start` 전에 `sandbox_check`를 호출한다. 두 도구는 같은 브로커 환경을 사용한다. MCP에서는 RESET이 기본적으로 미리보기이며, 목록을 확인한 뒤 `preview=false`로 적용한다.
 
 ## 실행 범위 확인
 

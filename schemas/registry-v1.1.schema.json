@@ -276,6 +276,33 @@
             "type"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "alias" },
+            "targets": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "node": { "$ref": "#/$defs/id" },
+                  "endpoint": { "$ref": "#/$defs/id" }
+                },
+                "required": ["node", "endpoint"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["type", "targets"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "type": { "const": "group" } },
+          "required": ["type"],
+          "additionalProperties": false
         }
       ]
     },
@@ -485,6 +512,12 @@
             "type",
             "timeoutSeconds"
           ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "type": { "const": "dependencies" } },
+          "required": ["type"],
           "additionalProperties": false
         }
       ]

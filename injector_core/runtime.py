@@ -1,6 +1,7 @@
 """Execute a validated dependency plan. Persist identities, never resolved values."""
 from contextlib import contextmanager, ExitStack
 from copy import deepcopy
+import errno
 from hashlib import sha256
 import json
 import os
@@ -25,8 +26,8 @@ from .planning import build_plan
 from .process_runner import terminate_job
 from .registry import (RegistryError, _project_path, _validate_references, load_registry,
                        partitioned_runtime_directory, registry_path, registry_profile, runtime_directory, source_project)
-from .rendering import _artifact_path, plan_render
-from .resolution import resolve_node, selected_variant
+from .rendering import SPRING_LOCATION, _artifact_path, _replace_file, plan_render, spring_yaml, validate_spring_config
+from .resolution import MissingEnvironmentReference, resolve_node, selected_variant
 
 _processes = {}
 _active_observation_error = "stop the active Injector session before recording an observation"
@@ -36,9 +37,10 @@ _podman_connection_keys = ("CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_
 
 
 class ExecutionRequirementError(RegistryError):
-    def __init__(self, node, message, *, port=None):
-        super().__init__(f"{node}: {message}")
+    def __init__(self, node, message, *, code="launch_requirement", port=None):
+        super().__init__(f"{node}: {message}" if node else message)
         self.node = node
+        self.code = code
         self.port = port
 
 
@@ -379,6 +381,10 @@ def _stop(directory, emit):
         session["resources"].pop()
         _save(directory, session)
         emit({"node": resource["node"], "phase": "stopped"})
+    for node in session.get("springConfigs", []):
+        config = directory / f"spring-{node}.yml"
+        _artifact_path(directory, config)
+        config.unlink(missing_ok=True)
     _state_io((directory / "session.json").unlink)
 
 
@@ -440,7 +446,7 @@ def check_observation_idle(project, *, registry=None):
 
 def _endpoint(variant):
     ready = variant["readiness"]
-    if ready["type"] == "compose":
+    if ready["type"] in ("compose", "dependencies"):
         return None
     endpoint = variant["endpoints"][ready["endpoint"]]
     address = endpoint["addresses"].get("host")
@@ -455,6 +461,25 @@ def _occupied(address):
             return connection.getpeername()[:2]
     except (ConnectionError, TimeoutError, socket.gaierror):
         return None
+
+
+def _sandbox_udp_occupied(address):
+    try:
+        addresses = socket.getaddrinfo(address["host"], address["port"], type=socket.SOCK_DGRAM)
+    except socket.gaierror:
+        return False
+    for family, kind, protocol, _, bound in addresses:
+        with socket.socket(family, kind, protocol) as probe:
+            if os.name == "nt":
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                probe.bind(bound)
+            except OSError as error:
+                if error.errno in (errno.EADDRINUSE, errno.EACCES) or getattr(error, "winerror", None) in (10048, 10013):
+                    return True
+                if error.errno != errno.EADDRNOTAVAIL and getattr(error, "winerror", None) != 10049:
+                    raise
+    return False
 
 
 def _owned_listeners(session):
@@ -548,6 +573,8 @@ def _ready(variant, healthy):
     address = _endpoint(variant)
     if ready["type"] == "compose":
         return healthy()
+    if ready["type"] == "dependencies":
+        return True
     try:
         if ready["type"] == "tcp":
             with socket.create_connection((address["host"], address["port"]), timeout=0.4):
@@ -642,6 +669,8 @@ def container_status(project, target, profile, *, variants=None, registry=None):
 
 
 def _wait(variant, alive, healthy):
+    if variant["readiness"]["type"] == "dependencies":
+        return
     deadline = time.monotonic() + variant["readiness"]["timeoutSeconds"]
     while time.monotonic() < deadline:
         if not alive():
@@ -702,13 +731,15 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
     compose_environment_resets = {}
     artifact = write_config = None
     for node, variant in selected:
+        code = "launch_requirement"
         try:
             execution = variant["execution"]
             kind = execution["type"]
             project = Path(contexts[node]["project"]) if node in contexts else root
-            settings = resolve_node(data, profile, node, defer_spring_env=kind == "intellij",
-                                    injection_urls=injection_urls)
-            environment = {**os.environ, **settings.env}
+            settings = (None if kind in ("alias", "group") else
+                        resolve_node(data, profile, node, defer_spring_env=kind == "intellij",
+                                     injection_urls=injection_urls))
+            environment = {**os.environ, **(settings.env if settings else {})}
             dependencies = {key for dependency in variant["dependencies"] for key in compose_dependencies[dependency]}
             _endpoint(variant)
             command = working = None
@@ -719,14 +750,25 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                                                      run_config_path=run_config_path,
                                                      storage_directory=sandbox.directory if sandbox is not None else None)
             else:
-                if settings.spring_properties:
-                    raise RegistryError("runtime Spring YAML currently requires an IntelliJ target")
+                if kind in ("compose", "external") and settings.spring_properties:
+                    raise RegistryError("runtime Spring YAML requires a Java process or IntelliJ target")
                 if kind == "process":
+                    code = "project_path"
                     working = _project_path(project, execution["workingDirectory"], "process workingDirectory")
+                    if not working.is_dir():
+                        raise RegistryError("process command or working directory is unavailable")
+                    code = "executable_unavailable"
                     command = _process_command(execution, working, environment)
-                    if settings.jvm_arguments() and Path(command[0]).stem.lower() != "java":
-                        raise RegistryError("VM settings on a process require a java executable")
+                    java = Path(command[0]).stem.lower() == "java"
+                    if java and command[1:2] == ["-jar"] and (len(command) < 3 or not (working / command[2]).is_file()):
+                        code = "launch_artifact_missing"
+                        raise RegistryError("Java launch JAR is missing in the selected checkout")
+                    code = "jvm_configuration"
+                    if (settings.jvm_arguments() or settings.spring_properties) and not java:
+                        raise RegistryError("VM settings and Spring YAML on a process require a java executable")
+                    validate_spring_config(settings, environment, command[1:])
                 elif kind == "compose":
+                    code = "compose_configuration"
                     if settings.jvm_arguments():
                         raise RegistryError("Compose VM settings need an explicit JVM command in the Compose service")
                     key = (execution["projectName"], execution["service"])
@@ -770,7 +812,9 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     if service is None:
                         raise RegistryError("selected Compose service does not exist")
                     if sandbox is not None:
+                        code = "compose_ownership"
                         sandbox.check_compose(config, service)
+                        code = "compose_configuration"
                     base_environment = service.get("environment") or {}
                     compose_environment_resets[node] = [
                         key for key in settings.env
@@ -800,10 +844,13 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     if variant["readiness"]["type"] == "compose" and (
                             not health or health.get("disable") or health.get("test") == ["NONE"]):
                         raise RegistryError("compose readiness requires a healthcheck")
-                elif kind != "external":
+                elif kind not in ("external", "alias", "group"):
                     raise RegistryError("unsupported runner")
+        except MissingEnvironmentReference as error:
+            raise ExecutionRequirementError(node, f"required environment variable {error.variable} is unavailable",
+                                            code="missing_environment") from error
         except RegistryError as error:
-            raise ExecutionRequirementError(node, str(error)) from error
+            raise ExecutionRequirementError(node, str(error), code=getattr(error, "code", code)) from error
         compose_dependencies[node] = dependencies
         prepared.append((node, variant, settings, command, working, environment))
     return prepared, artifact, write_config, compose_environment_resets
@@ -826,21 +873,45 @@ def check_requirements(project, target, profile, *, variants=None, registry=None
     return result
 
 
-def _check_host_ports(prepared, previous):
+def _check_host_ports(prepared, previous, *, sandbox=False):
     occupied = {}
     for node, variant, _, _, _, _ in prepared:
         if variant["execution"]["type"] not in ("process", "compose"):
             continue
         for endpoint in variant["endpoints"].values():
             address = endpoint["addresses"].get("host")
-            if address and (peer := _occupied(address)) is not None:
+            if not address:
+                continue
+            if sandbox and endpoint["protocol"] == "udp":
+                if _sandbox_udp_occupied(address):
+                    port = address["port"]
+                    raise ExecutionRequirementError(node, f"registered UDP port is already in use ({port})",
+                                                    code="port_in_use", port=port)
+            elif (peer := _occupied(address)) is not None:
                 occupied[peer] = node
     if occupied:
         listeners = _owned_listeners(previous)
         for (host, port), node in occupied.items():
             wildcard = "::" if ":" in host else "0.0.0.0"
             if (host, port) not in listeners and (wildcard, port) not in listeners:
-                raise ExecutionRequirementError(node, f"registered host port is already in use ({port})", port=port)
+                raise ExecutionRequirementError(node, f"registered host port is already in use ({port})",
+                                                code="port_in_use", port=port)
+
+
+def _check_launch_ports(prepared, previous, sandbox):
+    if sandbox is not None:
+        claims = {}
+        for node, variant, _, _, _, _ in prepared:
+            if variant["execution"]["type"] not in ("process", "compose"):
+                continue
+            for endpoint in variant["endpoints"].values():
+                if address := endpoint["addresses"].get("host"):
+                    key = (address["host"].rstrip(".").lower(), address["port"], endpoint["protocol"] == "udp")
+                    owner = claims.setdefault(key, node)
+                    if owner != node:
+                        raise ExecutionRequirementError(node, f"registered host port also belongs to {owner}",
+                                                        code="duplicate_host_port", port=address["port"])
+    _check_host_ports(prepared, previous, sandbox=sandbox is not None)
 
 
 def check_recording_requirements(project, target, data, plan, *, registry=None):
@@ -933,8 +1004,10 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             if artifact.yaml_path and (not artifact.yaml_path.is_file()
                     or sha256(artifact.yaml_path.read_bytes()).hexdigest() != artifact.spring_fingerprint):
                 raise RegistryError("generated Spring YAML is missing or changed; regenerate the IDE task")
-            dynamic_env = any(" via environment/" in source for _, _, settings, _, _, _ in prepared
-                              for channel in ("env", "vmProperties") for source in settings.origins[channel].values())
+            dynamic_env = any(" via environment/" in source for _, variant, settings, _, _, _ in prepared
+                              if settings for channel in ("env", "vmProperties", "springProperties")
+                              if channel != "springProperties" or variant["execution"]["type"] == "process"
+                              for source in settings.origins[channel].values())
             if not dynamic_env:
                 commands = [command for _, variant, _, command, _, _ in prepared if variant["execution"]["type"] == "process"]
                 snapshot = json.dumps([data, compose_fingerprints, commands], sort_keys=True)
@@ -942,7 +1015,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                 if _ide_session_ready(previous, prepared, ide_key):
                     emit({"phase": "reused", "order": plan["order"]})
                     return {"status": "ready", "profile": profile, "target": target, "order": plan["order"], "reused": True}
-        _check_host_ports(prepared, previous)
+        _check_launch_ports(prepared, previous, sandbox)
         emit({"phase": "planned", "order": plan["order"]})
         _stop(directory, emit)
         session = {"id": sandbox.id if sandbox is not None else uuid.uuid4().hex,
@@ -963,18 +1036,29 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                         write_config()
                     emit({"node": node, "phase": "debug-ready"})
                     continue
-                if kind != "external":
+                if kind in ("process", "compose"):
                     for endpoint in variant["endpoints"].values():
                         address = endpoint["addresses"].get("host")
-                        if address and _occupied(address):
-                            raise RegistryError("registered host port is already in use")
+                        if address and (_sandbox_udp_occupied(address) if sandbox is not None and endpoint["protocol"] == "udp"
+                                        else _occupied(address)):
+                            port = address["port"]
+                            raise ExecutionRequirementError(node, f"registered host port is already in use ({port})",
+                                                            code="port_in_use", port=port)
                 diagnostics = None
                 if kind == "process":
                     diagnostics = directory / f"process-{node}.log"
+                    arguments = settings.jvm_arguments()
+                    if settings.spring_properties:
+                        config = directory / f"spring-{node}.yml"
+                        _artifact_path(directory, config)
+                        session.setdefault("springConfigs", []).append(node)
+                        _save(directory, session)
+                        _replace_file(config, spring_yaml(settings))
+                        arguments.append(f"-D{SPRING_LOCATION}={config.as_uri()}")
                     if sandbox is not None:
                         environment = sandbox.process_environment(node, settings, environment)
                     process = _start_process(directory, session, node,
-                        [command[0], *settings.jvm_arguments(), *command[1:]], working, environment, diagnostics,
+                        [command[0], *arguments, *command[1:]], working, environment, diagnostics,
                         live_log=sandbox.log_path(node) if sandbox is not None else None)
                     alive = lambda: process.poll() is None
                     healthy = lambda: False

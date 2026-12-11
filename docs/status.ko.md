@@ -55,6 +55,7 @@
 | 에이전트 자동화 | 부분 구현 | `check-suite`와 `verify-suite`가 상태를 변경하지 않는 사전 점검과 구조화된 진단을 공유한다. 대상 프로젝트의 전체 자동화는 진행 중이다. | T-380 |
 | 에이전트 세션용 로컬 실행 환경 | Windows 검증 | 세션 CLI, 실시간 로그, 소유 인프라 RESET, 재접속 가능한 로컬 MCP 실행을 지원한다. | [T-600](work-items/T-600.ko.md), [가이드](agent-runtime.ko.md) |
 | Devin 연동 | Windows에서 설정과 로컬 STDIO 검증 | 가이드에 Cloud VM의 CLI, Cloud와 Devin CLI의 플러그인 설치, 선택 STDIO MCP 등록을 정리했다. | [T-610](work-items/T-610.ko.md), [Devin 가이드](devin.ko.md) |
+| 샌드박스 도그푸딩 | 로컬 Podman과 Spring Boot 검증 | registry 간 엔드포인트 별칭, 의존성 그룹, 읽기 전용 CLI·MCP 검사, Spring YAML을 통한 직접 Java 프로세스 실행을 지원한다. | [T-620](work-items/T-620.ko.md) |
 | 전체 테스트 환경 | Windows 검증 | 새 체크아웃에서 13단계를 모두 통과했다. Python 테스트 150개를 건너뛰지 않고 실행했으며 실제 쇼핑몰 스위트와 JVM 검증도 통과했다. | T-390 |
 | 웹 대시보드 | Windows Chrome 검증 | 프로젝트, 실행 현황, 의존성 그래프, 워크트리 검증을 웹에서 확인할 수 있다. | T-400 |
 | 저장된 검증 기록 | 구현 | 프로젝트별 웹 실행 기록을 다시 열어 시나리오별 판정, 차이, 관측 기록을 확인한다. | T-410 |

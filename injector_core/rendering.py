@@ -12,6 +12,35 @@ from .registry import RegistryError, _project_path, partitioned_runtime_director
 from .resolution import ResolvedSettings, _spring_leaves, resolve_node, selected_variant
 
 
+SPRING_LOCATION = "spring.config.additional-location"
+
+
+def validate_spring_config(settings, environment, arguments=()):
+    if not settings.spring_properties:
+        return
+    managed = (SPRING_LOCATION, "spring.application.json")
+    active = {argument.split("=", 1)[0] for argument in arguments}
+
+    def shadows(key):
+        env_key = key.replace(".", "_").upper()
+        return (key in settings.vm_properties or env_key.replace("-", "") in environment
+                or env_key.replace("-", "_") in environment or "-D" + key in active or "--" + key in active)
+
+    if any(shadows(key) for key in managed):
+        raise RegistryError("generated Spring YAML conflicts with an existing location or application JSON setting")
+    spring_names = [name for key, value in settings.spring_properties.items() for name in _spring_leaves(value, key)]
+    if any(name.startswith("spring.config.") or name in ("spring.profiles.active", "spring.profiles.default", "spring.profiles.include")
+           for name in spring_names):
+        raise RegistryError("Spring bootstrap settings must use VM properties or environment")
+    injected = (key for key in settings.spring_properties if "/injections/" in settings.origins["springProperties"][key])
+    if any("-D" + key in active or "--" + key in active for key in spring_names) or any(shadows(key) for key in injected):
+        raise RegistryError("generated Spring YAML conflicts with a command argument or injected environment property")
+
+
+def spring_yaml(settings):
+    return yaml.safe_dump(settings.spring_properties, allow_unicode=True, sort_keys=False).encode("utf-8")
+
+
 @dataclass
 class RenderedConfig:
     yaml_path: Path | None
@@ -104,15 +133,7 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
     if any(" via environment/" in source for channel in ("env", "vmProperties")
            for source in settings.origins[channel].values()):
         raise RegistryError("render cannot persist environment references in env or VM properties; use runtime injection")
-    managed = "spring.config.additional-location"
-    if settings.spring_properties and (managed in settings.vm_properties or "SPRING_CONFIG_ADDITIONAL_LOCATION" in settings.env):
-        raise RegistryError("generated Spring location conflicts with an existing setting")
-    spring_names = [name for key, value in settings.spring_properties.items() for name in _spring_leaves(value, key)]
-    if any(name.startswith("spring.config.") or name in ("spring.profiles.active", "spring.profiles.default", "spring.profiles.include")
-           for name in spring_names):
-        raise RegistryError("Spring bootstrap settings must use VM properties or environment")
-    if settings.spring_properties and ("spring.application.json" in settings.vm_properties or "SPRING_APPLICATION_JSON" in settings.env):
-        raise RegistryError("Spring rendering cannot combine an opaque application JSON override")
+    validate_spring_config(settings, settings.env)
 
     root = Path(project).resolve()
     application = intellij_project_directory(root, execution)
@@ -144,8 +165,8 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
     if run_config_path is None:
         _artifact_path(storage, run_path)
     if settings.spring_properties:
-        settings.vm_properties[managed] = yaml_path.as_uri()
-        settings.origins["vmProperties"][managed] = "generated/spring-overrides.yml"
+        settings.vm_properties[SPRING_LOCATION] = yaml_path.as_uri()
+        settings.origins["vmProperties"][SPRING_LOCATION] = "generated/spring-overrides.yml"
     else:
         yaml_path = None
 
@@ -165,7 +186,7 @@ def plan_render(data, project, profile_name, node_id, environ=None, *, allow_pla
     ET.SubElement(method, "option", name="Make", enabled="true")
     ET.indent(component)
     xml = ET.tostring(component, encoding="utf-8", xml_declaration=True)
-    content = yaml.safe_dump(settings.spring_properties, allow_unicode=True, sort_keys=False).encode("utf-8")
+    content = spring_yaml(settings)
 
     def write():
         try:

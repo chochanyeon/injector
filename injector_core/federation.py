@@ -79,6 +79,8 @@ def expand_registry(data, profile, *, extra_nodes=()):
             source["node"] = dependencies[source["node"]]
         for discovery in variant.get("discoveryDependencies", []):
             discovery["node"] = dependencies[discovery["node"]]
+        for target in variant["execution"].get("targets", {}).values():
+            target["node"] = dependencies[target["node"]]
 
         node = owner.nodes[name]
         nodes[node_id] = {"id": node_id, "kind": node["kind"], "variants": {variant_name: variant}}

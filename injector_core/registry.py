@@ -16,6 +16,10 @@ class RegistryError(ValueError):
     """Invalid registration, with diagnostics that omit configuration values."""
 
 
+class SourceProjectError(RegistryError):
+    """The registry's source checkout path is invalid or unavailable."""
+
+
 def _object(pairs):
     result = {}
     for key, value in pairs:
@@ -50,6 +54,34 @@ def node_file_path(registry, filename):
     if path == registry or path.suffix.lower() != ".json":
         raise RegistryError(f"{field}: expected a separate JSON file")
     return path
+
+
+def _alias_address(data, node, address, context):
+    host = address["host"].rstrip(".").lower()
+    if context == "host":
+        owner = data.get("_nodeContexts", {}).get(node, data)
+        host = next((entry["address"] for entry in owner.get("nameMappings", [])
+                     if entry["hostname"].rstrip(".").lower() == host), host)
+    return host, address["port"], address.get("scheme")
+
+
+def _validate_alias(data, nodes, selections, node, variant, profile):
+    for key, reference in variant["execution"]["targets"].items():
+        provider = reference["node"]
+        if provider in data.get("imports", {}):
+            continue
+        provider_variant = nodes[provider]["variants"].get(selections.get(provider))
+        field = f"profiles/{profile}/{node}: alias endpoint {key}"
+        if not provider_variant or provider_variant["execution"]["type"] not in ("process", "compose"):
+            raise RegistryError(f"{field} needs a selected process or Compose provider")
+        endpoint = variant["endpoints"][key]
+        backing = provider_variant["endpoints"].get(reference["endpoint"])
+        if (not backing or endpoint["protocol"] != backing["protocol"] or endpoint["bind"] != backing["bind"]
+                or any(context not in backing["addresses"] or
+                       _alias_address(data, node, address, context) !=
+                       _alias_address(data, provider, backing["addresses"][context], context)
+                       for context, address in endpoint["addresses"].items())):
+            raise RegistryError(f"{field} must use its provider's bind and addresses")
 
 
 def _validate_references(data, root, profile):
@@ -87,13 +119,24 @@ def _validate_references(data, root, profile):
             for dependency in variant["dependencies"]:
                 if dependency not in nodes and dependency not in imports:
                     raise RegistryError(f"{field}: unknown dependency {dependency}")
+            if execution["type"] == "alias":
+                if execution["targets"].keys() != variant["endpoints"].keys():
+                    raise RegistryError(f"{field}: alias targets must map every declared endpoint")
+                if any(target["node"] not in variant["dependencies"] for target in execution["targets"].values()):
+                    raise RegistryError(f"{field}: alias targets must be declared dependencies")
             for rule in variant.get("injections", []):
                 if rule["source"]["node"] not in variant["dependencies"]:
                     raise RegistryError(f"{field}: injection source must be a declared dependency")
                 if rule["channel"] == "environment" and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", rule["key"]):
                     raise RegistryError(f"{field}: invalid environment injection key")
             readiness = variant["readiness"]
-            if readiness["type"] == "compose":
+            if execution["type"] == "group":
+                if not variant["dependencies"] or variant["endpoints"] or readiness["type"] != "dependencies":
+                    raise RegistryError(f"{field}: groups need dependencies, empty endpoints and dependencies readiness")
+            elif readiness["type"] == "dependencies":
+                if execution["type"] != "alias":
+                    raise RegistryError(f"{field}: dependencies readiness requires alias or group execution")
+            elif readiness["type"] == "compose":
                 if execution["type"] != "compose":
                     raise RegistryError(f"{field}: Compose readiness requires Compose execution")
             else:
@@ -135,6 +178,8 @@ def _validate_references(data, root, profile):
             if node_id not in selections:
                 raise RegistryError(f"profiles/{name}: missing selection for {node_id}")
             variant = nodes[node_id]["variants"][selections[node_id]]
+            if variant["execution"]["type"] == "alias":
+                _validate_alias(data, nodes, selections, node_id, variant, name)
             if variant.get("injections"):
                 try:
                     validate_injection_keys(node_id, variant, settings_layers(data, name, nodes[node_id], selections[node_id]))
@@ -211,13 +256,13 @@ def source_project(project=None, *, registry=None, prefer_registry=False):
         return explicit if explicit is not None else path.parent
     value = data["projectRoot"]
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
-        raise RegistryError("projectRoot: expected a source folder path")
+        raise SourceProjectError("projectRoot: expected a source folder path")
     configured = Path(value.replace("\\", "/"))
     if PureWindowsPath(value).drive and not configured.is_absolute():
-        raise RegistryError("projectRoot: use a native absolute path or a path relative to the registry")
+        raise SourceProjectError("projectRoot: use a native absolute path or a path relative to the registry")
     root = (path.parent / configured).resolve()
     if not root.is_dir():
-        raise RegistryError("projectRoot: source project folder does not exist; select a checkout to override it")
+        raise SourceProjectError("projectRoot: source project folder does not exist; select a checkout to override it")
     return root
 
 

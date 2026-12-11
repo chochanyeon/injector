@@ -114,7 +114,7 @@ The **Per-node execution** panel (**노드별 실행 방식**) updates the execu
 
 Use `--profile local-dev` for an explicit profile. `--mode dummy` resolves to one of `dummy`, `local-mock`, and `mock`, while `--mode real` resolves to `real` or `local-real`. Use `--profile` if more than one alias exists.
 
-Dependencies can use process, Compose, or external runners. Targets can use IntelliJ, process, or Compose. Process-based JVM injection requires the `java` executable. Generated Spring YAML is available for IntelliJ targets. Compose accepts environment injection, while JVM options belong in the service's own command. An IntelliJ app used as a dependency needs a process or Compose variant for automatic startup. Injector rejects secret values that would be persisted as XML environment variables or VM properties.
+Process and Compose variants launch workloads. Registry schema 1.1 adds aliases for owned endpoints and groups for dependency-only targets. Regular `prepare` can probe unmanaged `external` dependencies. JVM and Spring YAML injection work on IntelliJ targets and processes using the `java` executable. Compose accepts environment injection, while JVM options belong in the service's own command. An IntelliJ app used as a dependency needs a process or Compose variant for automatic startup. Injector rejects secret values that would be persisted as XML environment variables or VM properties.
 
 ## Edit registry files
 
@@ -382,7 +382,7 @@ python injector.py render --project examples/spring-config --profile local --nod
 
 For this IntelliJ example, `render` writes `.local/injector/<profile>/<node>/spring-overrides.yml` and the app's `.run/Injector-<profile>-<node>.run.xml`. The XML combines VM-only settings with `spring.config.additional-location`, which points to the generated YAML. The command leaves the original YAML untouched. Start the app separately.
 
-For values in Spring YAML, `fromEnv` is emitted as `${ENV_NAME}` for Spring to resolve in the app environment. Injector rejects configurations that would write an environment or VM property secret to XML and checks for key conflicts and an existing additional location. [T-140](docs/work-items/T-140.md) · [Spring configuration example](examples/spring-config/README.md)
+For IntelliJ YAML, `fromEnv` is emitted as `${ENV_NAME}` for Spring to resolve in the app environment. Java process variants resolve Spring settings at launch, use runtime storage for the generated YAML, and remove that file on stop. Injector checks for key conflicts and an existing additional location. [Spring configuration example](examples/spring-config/README.md) · [Sandbox runtime guide](docs/agent-runtime.md)
 
 ## Use an LLM for monorepo onboarding
 
@@ -401,7 +401,7 @@ Produce a registration draft and a report of open questions.
 
 Drafts and findings go in `registries/<repo-id>/onboarding/`. Put reviewed runtime files in the same repository's registry directory and select the source with `--project`. Injector reads the reviewed `registry.json` at runtime.
 
-Use `python injector.py sandbox` or connect the local MCP adapter to start an agent session, read live application logs, run Verifier, and reset session-owned infrastructure. [Devin setup and plugin](docs/devin.md) · [Agent operating guide](docs/agent-runtime.md) · [Session contract](docs/work-items/T-600.md)
+Use `python injector.py sandbox check` or `sandbox_check` in MCP to validate the agent's launch inputs. Then start a session, read live application logs, run Verifier, and reset session-owned infrastructure. [Devin setup and plugin](docs/devin.md) · [Agent operating guide](docs/agent-runtime.md) · [Session contract](docs/work-items/T-600.md)
 
 ## Save verified work
 

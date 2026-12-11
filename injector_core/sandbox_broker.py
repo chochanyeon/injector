@@ -35,17 +35,17 @@ def _request(operation, body=None):
     request = Request(url, json.dumps(body or {}).encode("utf-8"),
                       headers={"Authorization": "Bearer " + record["token"], "Content-Type": "application/json"})
     try:
-        with build_opener(ProxyHandler({})).open(request, timeout=6) as response:
+        with build_opener(ProxyHandler({})).open(request, timeout=300 if operation == "check" else 6) as response:
             return json.load(response)
     except (URLError, TimeoutError) as error:
         raise SandboxError("broker_unavailable", "could not reach the local sandbox broker") from error
 
 
-def mcp_start(scope, **options):
+def mcp_launch(operation, scope, **options):
     try:
-        return _request("start", {**options, **scope})
+        return _request(operation, {**options, **scope})
     except SandboxError as error:
-        return {"schemaVersion": 1, "operation": "start", "status": "error",
+        return {"schemaVersion": 1, "operation": operation, "status": "error",
                 "error": {"code": error.code, "message": str(error)}}
 
 
@@ -70,13 +70,13 @@ def _serve():
             if self.path == "/stop":
                 closed = True
                 result = {"status": "stopped"}
-            elif self.path == "/start":
+            elif self.path in ("/start", "/check"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 0 < size <= 16384:
                         raise ValueError
                     data = json.loads(self.rfile.read(size))
-                    result = dispatch("start", **data)
+                    result = dispatch(self.path[1:], **data)
                 except (TypeError, ValueError):
                     self.send_error(400)
                     return

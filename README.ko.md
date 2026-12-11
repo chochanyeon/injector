@@ -116,7 +116,7 @@ python injector.py serve --open
 
 업무 프로젝트는 `--profile local-dev`처럼 등록된 프로필을 명시할 수도 있다. `--mode dummy`는 `dummy/local-mock/mock`, `real`은 `real/local-real` 중 **하나만 존재할 때** 해당 프로필을 선택한다. 프로필의 variant 선택이 실제 앱·대역·하위 의존성을 결정한다. 여러 별칭이 있으면 `--profile`을 사용한다.
 
-현재 일반 실행 경로는 process·Compose·external 의존성, IntelliJ·process·Compose 대상을 지원한다. process의 VM 설정은 `java` 실행 파일에만 주입한다. Spring 외부 YAML 생성은 IntelliJ 대상에 한정한다. Compose는 env 주입을 지원하며 VM 설정은 서비스 자체 JVM 명령으로 정의해야 한다. IntelliJ 의존성은 자동 실행할 수 없으므로 process/Compose variant가 필요하다. 실제 비밀값을 env/vmProperties에서 XML로 저장하는 경로는 거부한다.
+Process와 Compose variant는 워크로드를 실행한다. 스키마 1.1은 관리 대상 엔드포인트의 별칭과 의존성 전용 그룹을 지원한다. 일반 `prepare`는 관리 대상 밖의 `external` 서비스도 검사할 수 있다. JVM과 Spring YAML은 IntelliJ 대상과 `java` 실행 파일을 쓰는 프로세스에 주입한다. Compose는 env 주입을 지원하며 VM 설정은 서비스 자체 JVM 명령으로 정의해야 한다. IntelliJ 의존성을 자동 실행하려면 process 또는 Compose variant가 필요하다. 실제 비밀값을 env/vmProperties에서 XML로 저장하는 경로는 거부한다.
 
 ## 화면에서 registry.json 확인·수정하기
 
@@ -397,7 +397,7 @@ python injector.py render --project examples/spring-config --profile local --nod
 
 원본 YAML을 수정하지 않고 `.local/injector/<profile>/<node>/spring-overrides.yml`과 해당 앱의 `.run/Injector-<profile>-<node>.run.xml`을 생성한다. XML에는 기존 VM 전용 값과 생성 파일을 가리키는 `spring.config.additional-location`을 함께 넣는다. render는 앱을 실행하지 않는다.
 
-현재 IntelliJ 타입만 지원한다. Spring의 fromEnv 참조는 `${ENV_NAME}`으로 남겨 앱 환경에서 읽고, env/VM 속성의 비밀값 참조를 XML에 복사하는 작업은 거부한다. 등록된 YAML·VM·env 키 충돌과 기존 additional-location도 확인한다. 자세한 범위는 [T-140](docs/work-items/T-140.ko.md), 실제 예제는 [Spring 설정 검증 앱](examples/spring-config/README.ko.md)에 있다.
+IntelliJ YAML의 `fromEnv` 참조는 `${ENV_NAME}`으로 남겨 앱 환경에서 읽는다. Java process variant는 시작할 때 Spring 값을 해석해 런타임 저장소에 YAML을 쓰고 종료 시 지운다. 등록된 키와 기존 additional-location 충돌도 검사한다. [Spring 설정 검증 앱](examples/spring-config/README.ko.md) · [샌드박스 운영 가이드](docs/agent-runtime.ko.md)
 
 ## LLM으로 모노레포 등록 준비
 
@@ -418,7 +418,7 @@ skills/injector-register-monorepo/SKILL.md를 읽고,
 
 기본 산출물은 Injector의 `registries/<레포-ID>/onboarding/registration-draft.json`과 `findings.md`다. 등록용 파일도 같은 레포 폴더에 두고 소스는 `--project`로 지정한다. 초안 작성 단계는 조사 자료를 생성하며 실행에는 검토된 `registry.json`을 사용한다.
 
-`python injector.py sandbox` 또는 로컬 MCP에서 에이전트 세션을 시작하고, 실시간 로그 조회, Verifier 실행, 세션 소유 인프라 RESET을 수행한다. [Devin 설정과 플러그인](docs/devin.ko.md) · [에이전트 운영 가이드](docs/agent-runtime.ko.md) · [세션 계약](docs/work-items/T-600.ko.md)
+`python injector.py sandbox check` 또는 MCP의 `sandbox_check`로 실행 조건을 미리 검증한다. 세션을 시작한 뒤 실시간 로그 조회, Verifier 실행, 세션 소유 인프라 RESET을 수행할 수 있다. [Devin 설정과 플러그인](docs/devin.ko.md) · [에이전트 운영 가이드](docs/agent-runtime.ko.md) · [세션 계약](docs/work-items/T-600.ko.md)
 
 ## 작업 저장
 

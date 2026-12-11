@@ -74,6 +74,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-590](work-items/T-590.md) | Injector and Verifier self-check on Podman | Complete | Complete | Windows Podman integration and regression checks |
 | [T-600](work-items/T-600.md) | Local runtime for agent sessions | CLI, logs, reset, and MCP contract | Implemented · [Operating guide](agent-runtime.md) | Windows Podman and MCP verified |
 | [T-610](work-items/T-610.md) | Devin session and CLI integration | VM CLI, optional MCP and portable plugin | Implemented · [Devin guide](devin.md) | Windows setup checked, Devin Cloud account verification pending |
+| [T-620](work-items/T-620.md) | Sandbox runtime dogfood fixes | Workload ownership, preflight, Spring launch | Implemented · [Runtime guide](agent-runtime.md) | Local Podman and Spring Boot, company registry pending |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

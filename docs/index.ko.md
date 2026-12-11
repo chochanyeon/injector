@@ -74,6 +74,7 @@
 | [T-590](work-items/T-590.ko.md) | Podman에서 Injector와 Verifier 자체 점검 | 완료 | 완료 | Windows Podman 통합·회귀 검증 |
 | [T-600](work-items/T-600.ko.md) | 에이전트 세션용 로컬 실행 환경 | CLI·로그·RESET·MCP 계약 | 구현 · [운영 가이드](agent-runtime.ko.md) | Windows Podman 및 MCP 검증 |
 | [T-610](work-items/T-610.ko.md) | Devin 세션과 CLI 연동 | VM CLI, 선택 MCP와 플러그인 | 구현 · [Devin 가이드](devin.ko.md) | Windows 설정 검증, Devin Cloud 계정 실기 검증 대기 |
+| [T-620](work-items/T-620.ko.md) | 샌드박스 도그푸딩 수정 | 워크로드 소유권, 사전 검사, Spring 기동 | 구현 · [운영 가이드](agent-runtime.ko.md) | 로컬 Podman과 Spring Boot 검증, 회사 registry 확인 대기 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 
