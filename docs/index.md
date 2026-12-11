@@ -79,7 +79,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-640](work-items/T-640.md) | Sandbox health, diagnostics and verification runs | Readiness, output archives, repeatable verification | Implemented · [Runtime guide](agent-runtime.md) | Local Windows and Podman checks, Wing pending |
 | [T-650](work-items/T-650.md) | Devin setup, worktree scope, and RESET contract | Generated MCP configuration, broker lifecycle, explicit confirmation | Implemented · [Devin guide](devin.md) | CLI and STDIO checks, Wing pending |
 | [T-660](work-items/T-660.md) | Host diagnostics, discovery, and settings evidence | Registry-free host probe, scoped catalog, provenance and secret masks | Implemented · [Runtime guide](agent-runtime.md) | Windows, Podman and STDIO checks, Wing pending |
-| [T-670](work-items/T-670.md) | Sandbox integration regression | Native path handling, Compose lifecycle and MCP reconnection | Implemented · [Local test commands](work-items/T-670.md#run-locally) | Windows local checks passed, CI configured |
+| [T-670](work-items/T-670.md) | Sandbox integration regression | Native path handling, Compose lifecycle and MCP reconnection | Implemented · [Local test commands](work-items/T-670.md#run-locally) | macOS and Windows suites, Ubuntu Podman and MCP passed |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

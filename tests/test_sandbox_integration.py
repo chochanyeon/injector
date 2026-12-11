@@ -197,11 +197,23 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
         from mcp.client.stdio import StdioServerParameters, stdio_client
 
         port = free_port()
-        target = process_variant(port, delay=2)
-        target["readiness"]["timeoutSeconds"] = 15
+        target = process_variant(port)
+        target["readiness"]["timeoutSeconds"] = 30
+        command = target["execution"]["command"]
+        command[-1] = (
+            "from pathlib import Path\n"
+            "import time\n"
+            "while not Path('allow-ready').exists():\n"
+            "    time.sleep(0.05)\n"
+            + command[-1]
+        )
         self.write_nodes(main=target)
-        self.assertEqual(self.cli("broker", "status")["status"], "stopped")
+        self.assertEqual((await asyncio.to_thread(self.cli, "broker", "status"))["status"], "stopped")
         self.addCleanup(self.stop_broker)
+        if os.name == "nt":
+            # The Windows SDK can close the server's Job Object with the connection.
+            broker = await asyncio.to_thread(self.cli, "broker", "start")
+            self.assertEqual(broker["status"], "running", broker)
         params = StdioServerParameters(command=sys.executable, cwd=self.checkout, env=dict(os.environ),
                                        args=[str(self.entry), "sandbox", "mcp", "--registry", str(self.registry)])
 
@@ -217,12 +229,18 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertIn(started["status"], ACTIVE_START, started)
             session = started["sessionId"]
             self.addCleanup(self.reset, session)
+            initial_broker = await asyncio.to_thread(self.cli, "broker", "status")
+            self.assertEqual(initial_broker["status"], "running", initial_broker)
 
         broker = await asyncio.to_thread(self.cli, "broker", "status")
-        self.assertEqual(broker["status"], "running", broker)
-        self.assertEqual(broker["runtime"]["launchSource"], "mcp", broker)
+        self.assertEqual(broker["status"], "running", (broker, initial_broker))
+        self.assertEqual(broker["pid"], initial_broker["pid"], broker)
+        self.assertEqual(broker["runtime"]["launchSource"], "cli" if os.name == "nt" else "mcp", broker)
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await asyncio.wait_for(client.initialize(), timeout=15)
+            pending = await call(client, "status", session=session)
+            self.assertIn(pending["status"], ACTIVE_START, pending)
+            (self.project / "allow-ready").touch()
             async with asyncio.timeout(30):
                 while True:
                     status = await call(client, "status", session=session)
