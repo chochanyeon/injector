@@ -50,3 +50,5 @@ jobs:
           podman info
           podman pull docker.io/library/busybox:1.37.0
       - run: python -m unittest discover -s tests -p test_sandbox_integration.py -v
+      - name: Verify dual-stack restart
+        run: python -m unittest discover -s tests -p test_sandbox.py -k live_dual_stack -k ipv6_only -v

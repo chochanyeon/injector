@@ -256,6 +256,12 @@ def _status(session, inspection=None, *, probe=False):
             state.update(status="interrupted", error={"code": "worker_exited", "message": "startup worker exited"})
         elif session.cancel_path.is_file():
             state["status"] = "cancelling"
+    if state["status"] == "failed":
+        active = runtime._session(session.directory)
+        if active and active["id"] == session.id and active.get("resources"):
+            attempt = active.get("attempt", 1)
+            if attempt < state["attempt"]:
+                state["runtimeAttempt"] = attempt
     if state["status"] in ("ready", "debug-ready"):
         active = runtime._session(session.directory)
         if active is None:

@@ -754,6 +754,32 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), old_config)
         self.assertTrue(all(psutil.pid_exists(resource['pid']) for resource in json.loads(old_session)['resources']))
 
+    def test_preflight_normalizes_mapped_listeners_and_checks_cross_family_ownership(self):
+        port = 10001
+        prepared = [('main', process_variant(port), None, None, None, None)]
+        with (patch.object(runtime, "_occupied") as occupied,
+              patch.object(runtime, "_owned_listeners") as owned,
+              patch("injector_core.sandbox_inventory.port_listeners") as inventory):
+            occupied.return_value = ("127.0.0.1", port)
+            owned.return_value = {("::ffff:127.0.0.1", port)}
+            runtime._check_host_ports(prepared, {})
+            occupied.return_value = ("::ffff:127.0.0.1", port)
+            owned.return_value = {("0.0.0.0", port)}
+            runtime._check_host_ports(prepared, {})
+            inventory.assert_not_called()
+
+            owned.return_value = {("::", port)}
+            inventory.return_value = ([], True)
+            runtime._check_host_ports(prepared, {})
+            inventory.return_value = ([], False)
+            with self.assertRaisesRegex(RegistryError, "port is already in use"):
+                runtime._check_host_ports(prepared, {})
+
+            occupied.return_value = ("::1", port)
+            owned.return_value = {("0.0.0.0", port)}
+            with self.assertRaisesRegex(RegistryError, "port is already in use"):
+                runtime._check_host_ports(prepared, {})
+
     def test_failed_start_does_not_publish_ide_settings(self):
         self.data['schemaVersion'] = '1.1'
         main = self.data['nodes'][0]['variants']['local']

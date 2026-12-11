@@ -3,6 +3,7 @@ from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 import errno
 from hashlib import sha256
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
@@ -506,7 +507,7 @@ def _sandbox_udp_occupied(address):
     return None
 
 
-def _owned_listeners(session, transport="tcp"):
+def _owned_listeners(session, transport="tcp", *, process_ids=None):
     listeners = set()
     if session is None:
         return listeners
@@ -527,6 +528,8 @@ def _owned_listeners(session, transport="tcp"):
             except psutil.NoSuchProcess:
                 continue
             for member in members:
+                if process_ids is not None:
+                    process_ids.add(member.pid)
                 try:
                     listeners.update((conn.laddr.ip, conn.laddr.port) for conn in member.net_connections(transport)
                                      if conn.laddr and (transport == "udp" or conn.status == psutil.CONN_LISTEN))
@@ -906,6 +909,30 @@ def check_requirements(project, target, profile, *, variants=None, registry=None
     return result
 
 
+def _listener_host(value):
+    try:
+        address = ip_address(value)
+    except ValueError:
+        return value
+    return str(getattr(address, "ipv4_mapped", None) or address)
+
+
+def _owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids):
+    from .sandbox_inventory import port_listeners
+
+    # An IPv6-only wildcard can coexist with an unrelated IPv4 listener.
+    listeners, complete = port_listeners({(transport, port)}, process_ids)
+    for listener in listeners:
+        if listener["ownedProcess"]:
+            continue
+        address = listener["address"]
+        if sys.platform == "darwin":
+            address = address.rsplit(":", 1)[0].strip("[]")
+        if _listener_host(address) in (host, "0.0.0.0", "*"):
+            return False
+    return complete
+
+
 def _check_host_ports(prepared, previous, *, sandbox=False):
     occupied = {"tcp": {}, "udp": {}}
     for node, variant, _, _, _, _ in prepared:
@@ -922,12 +949,20 @@ def _check_host_ports(prepared, previous, *, sandbox=False):
     for transport, claims in occupied.items():
         if not claims:
             continue
-        listeners = _owned_listeners(previous, transport)
+        process_ids = set()
+        listeners = {(_listener_host(host), port)
+                     for host, port in _owned_listeners(previous, transport, process_ids=process_ids)}
         for (host, port), node in claims.items():
-            wildcard = "::" if ":" in host else "0.0.0.0"
-            if (host, port) not in listeners and (wildcard, port) not in listeners:
-                raise ExecutionRequirementError(node, f"registered host port is already in use ({port})",
-                                                code="port_in_use", port=port)
+            host = _listener_host(host)
+            ipv4 = ":" not in host
+            wildcard = "0.0.0.0" if ipv4 else "::"
+            if (host, port) in listeners or (wildcard, port) in listeners:
+                continue
+            if (ipv4 and ("::", port) in listeners
+                    and _owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids)):
+                continue
+            raise ExecutionRequirementError(node, f"registered host port is already in use ({port})",
+                                            code="port_in_use", port=port)
 
 
 def _check_launch_ports(prepared, previous, sandbox):

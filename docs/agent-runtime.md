@@ -71,6 +71,8 @@ python <injector>/injector.py sandbox doctor --session <id>
 
 Use `restart` to recreate all workloads under the same session ID and Compose project names. Use `restart-target` to recreate only a process or Compose target when the recorded plan still matches and its dependencies are ready. Rebuild the app artifact before restarting it when needed. An older session without a recorded plan supports a full restart first.
 
+If restart fails while an older workload manifest remains, `status` returns the failed `attempt` alongside the manifest's `runtimeAttempt`. Use `doctor --session` to inspect the resources still running.
+
 Stop removes owned containers and their writable layers. It keeps project-owned named volumes, managed process scratch under `INJECTOR_SANDBOX_DATA`, and evidence. Mount state that must survive a restart in a named volume. Anonymous volumes may remain for RESET and are not reused by a recreated container. RESET removes session-owned containers, disposable volumes and networks, and scratch. Logs and reports stay available, and log cursors remain valid across attempts in the same session.
 
 Cancel queues a cooperative rollback and status becomes `cancelling`. Wait for `cancelled`, or use `doctor` if rollback reports `cleanup_failed`. Readiness waits and port waits are interruptible. An in-flight Podman command reaches its normal timeout or completes before rollback proceeds. Cancel before the new attempt changes workloads can leave the preceding attempt's workloads intact. Use `stop` or RESET if the task also needs those workloads removed.

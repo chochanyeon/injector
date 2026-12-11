@@ -284,6 +284,96 @@ class SandboxTests(unittest.TestCase):
             finally:
                 dispatch("reset", session=session, confirm=True)
 
+    def test_live_dual_stack_target_and_full_restart(self):
+        try:
+            with socket.socket(socket.AF_INET6) as listener:
+                listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                listener.bind(("::", 0))
+                port = listener.getsockname()[1]
+        except OSError as error:
+            self.skipTest(f"dual-stack socket unavailable: {error}")
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            main = process_variant(port, ["dependency"])
+            command = main["execution"]["command"]
+            command[-1] = command[-1].replace(
+                f"http.server.HTTPServer(('127.0.0.1',{port}),handler).serve_forever()",
+                "\nclass DualStackServer(http.server.HTTPServer):\n"
+                "    address_family = socket.AF_INET6\n"
+                "    def server_bind(self):\n"
+                "        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)\n"
+                "        super().server_bind()\n"
+                f"DualStackServer(('::', {port}), handler).serve_forever()\n")
+            data["nodes"][0]["variants"]["local"] = main
+            write_registry(root, data)
+            session = dispatch("start", registry=str(root / "registry.json"), target="main")["sessionId"]
+            directory = Session(session).directory
+            try:
+                status = self.wait_for_start(session)
+                self.assertEqual(status["status"], "ready", status)
+                manifest = runtime._session(directory)
+                resources = {item["node"]: item for item in manifest["resources"]}
+                self.assertIn(("::", port), runtime._owned_listeners(manifest))
+                for operation, attempt in (("restart-target", 2), ("restart", 3)):
+                    with self.subTest(operation=operation):
+                        reply = dispatch(operation, session=session)
+                        self.assertEqual((reply["sessionId"], reply["attempt"]), (session, attempt), reply)
+                        status = self.wait_for_start(session)
+                        self.assertEqual(status["status"], "ready", status)
+                        current = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                        self.assertNotEqual(current["main"], resources["main"])
+                        if operation == "restart-target":
+                            self.assertEqual(current["dependency"], resources["dependency"])
+                        else:
+                            self.assertNotEqual(current["dependency"], resources["dependency"])
+                        resources = current
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
+    def test_ipv6_only_listener_does_not_hide_foreign_ipv4_port_on_restart(self):
+        try:
+            with socket.socket(socket.AF_INET6) as listener:
+                listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                listener.bind(("::", 0))
+                port = listener.getsockname()[1]
+        except OSError as error:
+            self.skipTest(f"IPv6 socket unavailable: {error}")
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            main = data["nodes"][0]["variants"]["local"]
+            address = {"host": "127.0.0.1", "port": port}
+            main["endpoints"]["extra"] = {"protocol": "tcp", "bind": address, "addresses": {"host": address}}
+            command = main["execution"]["command"]
+            command[-1] = ("import socket; extra = socket.socket(socket.AF_INET6); "
+                           "extra.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1); "
+                           f"extra.bind(('::',{port})); extra.listen(); " + command[-1])
+            write_registry(root, data)
+            session = dispatch("start", registry=str(root / "registry.json"), target="main")["sessionId"]
+            directory = Session(session).directory
+            try:
+                status = self.wait_for_start(session)
+                self.assertEqual(status["status"], "ready", status)
+                manifest = runtime._session(directory)
+                self.assertIn(("::", port), runtime._owned_listeners(manifest))
+                with socket.socket() as foreign:
+                    foreign.bind(("127.0.0.1", port))
+                    foreign.listen()
+                    dispatch("restart-target", session=session)
+                    failed = self.wait_for_start(session)
+                    self.assertEqual(failed["status"], "failed", failed)
+                    self.assertEqual((failed["error"]["code"], failed["error"]["port"]), ("port_in_use", port))
+                    self.assertEqual(failed["runtimeAttempt"], 1)
+                    self.assertEqual(runtime._session(directory), manifest)
+                    self.assertTrue(foreign.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
+                dispatch("restart", session=session)
+                status = self.wait_for_start(session)
+                self.assertEqual((status["attempt"], status["status"]), (3, "ready"), status)
+                self.assertNotIn("runtimeAttempt", status)
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
     def test_status_probes_a_live_process_and_recovers_after_http_error(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

@@ -61,6 +61,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Devin configuration and scope | Implemented | Generated absolute Python configuration, approved worktree selection, broker diagnostics and automatic startup, and preview-first RESET. | [T-650](work-items/T-650.md) |
 | Agent diagnostics and settings evidence | Verified on Windows | Host and launch diagnostics, scoped capabilities, redacted environment provenance, and explicit file and setting masks. | [T-660](work-items/T-660.md) |
 | Sandbox regression | macOS, Windows, and Ubuntu CI passed | Covers native path handling, Podman ownership and cleanup, startup cancellation, port conflicts, health degradation, and MCP reconnection. | [T-670](work-items/T-670.md) |
+| Sandbox dual-stack restart | Implemented | Matches owned dual-stack listeners during restart, protects unrelated listeners, and reports an earlier runtime attempt when its workload manifest remains. | [T-680](work-items/T-680.md) |
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |

@@ -71,6 +71,8 @@ python <injector>/injector.py sandbox doctor --session <id>
 
 `restart`는 같은 세션 ID와 Compose 프로젝트 이름으로 워크로드를 다시 만든다. 기록한 계획이 그대로이고 의존성이 준비된 경우 `restart-target`으로 process 또는 Compose 대상만 다시 만든다. 소스가 바뀌면 필요한 앱 산출물을 먼저 빌드한다. 계획 기록이 없는 이전 세션은 전체 재시작으로 시작한다.
 
+재시작에 실패하고 이전 워크로드 기록이 남으면 `status`에 실패한 시도 `attempt`와 기록에 남은 시도 `runtimeAttempt`가 함께 표시된다. 실제 실행 중인 리소스는 `doctor --session`에서 확인한다.
+
 Stop은 소유 컨테이너와 쓰기 레이어를 제거한다. 프로젝트 소유의 이름 있는 볼륨, `INJECTOR_SANDBOX_DATA`의 프로세스 스크래치, 증거는 보존한다. 재시작 후에도 필요한 상태는 이름 있는 볼륨에 저장한다. 익명 볼륨이 RESET까지 남을 수 있지만 새 컨테이너에서는 재사용되지 않는다. RESET은 세션 소유 컨테이너와 폐기 대상 볼륨·네트워크·스크래치를 제거한다. 로그와 보고서는 보존하고 같은 세션의 로그 커서는 재시작 후에도 사용할 수 있다.
 
 `cancel`은 롤백을 요청하고 상태를 `cancelling`으로 표시한다. `cancelled`를 기다리고, 롤백이 `cleanup_failed`를 반환하면 `doctor`를 확인한다. readiness 대기와 포트 대기는 취소할 수 있다. 실행 중인 Podman 명령은 종료되거나 자체 제한 시간에 도달한 뒤 롤백한다. 새 시도가 워크로드를 변경하기 전에 취소하면 이전 시도의 워크로드가 남을 수 있다. 남은 워크로드도 정리하려면 `stop` 또는 RESET을 사용한다.
