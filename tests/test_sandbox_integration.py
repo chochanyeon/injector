@@ -134,6 +134,10 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         status = self.finished(session)
         self.assertEqual(status["status"], "ready", status)
         self.assertEqual(status["order"], ["probe", "main"])
+        blocked = self.cli("check", "--registry", str(self.registry), "--target", "main")
+        self.assertEqual(blocked["error"]["code"], "port_in_use", blocked)
+        self.assertEqual(blocked["error"]["portOwnership"]["owners"],
+                         [{"sessionId": session, "node": "probe", "runner": "compose"}], blocked)
         container, project = self.owned_project(session)
         volumes, networks = self.objects("volume", project), self.objects("network", project)
         self.assertIn(project + "_data", volumes)
@@ -273,6 +277,10 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual((status["sessionId"], status["attempt"], status["status"]),
                              (session, started["attempt"], "ready"), status)
             self.assertEqual(status["health"]["main"]["status"], "ready", status)
+            blocked = await call(client, "check", target="main")
+            self.assertEqual(blocked["error"]["code"], "port_in_use", blocked)
+            self.assertEqual(blocked["error"]["portOwnership"]["owners"],
+                             [{"sessionId": session, "node": "main", "runner": "process"}], blocked)
             rejected = await call(client, "verify", session=session, scenario=str(self.project / "unapproved.json"))
             self.assertEqual(rejected["error"]["code"], "scenario_not_approved", rejected)
             verification = await call(client, "verify", session=session)

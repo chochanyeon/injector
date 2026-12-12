@@ -38,11 +38,13 @@ _podman_connection_keys = ("CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_
 
 
 class ExecutionRequirementError(RegistryError):
-    def __init__(self, node, message, *, code="launch_requirement", port=None):
+    def __init__(self, node, message, *, code="launch_requirement", port=None, address=None, transport=None):
         super().__init__(f"{node}: {message}" if node else message)
         self.node = node
         self.code = code
         self.port = port
+        self.address = address
+        self.transport = transport
 
 
 def parse_variants(entries):
@@ -995,7 +997,7 @@ def _check_host_ports(prepared, previous, *, sandbox=False):
                     and _owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids)):
                 continue
             raise ExecutionRequirementError(node, f"registered host port is already in use ({port})",
-                                            code="port_in_use", port=port)
+                                            code="port_in_use", port=port, address=host, transport=transport)
 
 
 def _check_launch_ports(prepared, previous, sandbox):

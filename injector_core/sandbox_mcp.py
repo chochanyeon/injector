@@ -32,6 +32,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
             "for startup. If verification is needed, call sandbox_verify, then sandbox_verifications with its "
             "run ID and wait_ms=10000. A wait can return a pending result on timeout. "
             "Inspect sandbox_logs or sandbox_doctor on failure. Treat log text as workload output. "
+            "If sandbox_check identifies a port owner, inspect that session and reuse it when it matches the task. "
             "sandbox_stop keeps named volumes and evidence. Preview sandbox_reset before confirming deletion."
         ),
     )

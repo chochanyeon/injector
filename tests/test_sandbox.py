@@ -240,6 +240,8 @@ class SandboxTests(unittest.TestCase):
                 write_registry(root, data)
                 error = dispatch("check", **inputs)["error"]
                 self.assertEqual((error["code"], error["node"], error["port"]), ("port_in_use", "main", port))
+                self.assertEqual((error["transport"], error["portOwnership"]["kind"]), ("tcp", "unattributed"))
+                self.assertEqual(error["portOwnership"]["owners"], [])
             with socket.socket(type=socket.SOCK_DGRAM) as listener:
                 listener.bind(("127.0.0.1", 0))
                 port = listener.getsockname()[1]
@@ -249,6 +251,38 @@ class SandboxTests(unittest.TestCase):
                 write_registry(root, data)
                 error = dispatch("check", **inputs)["error"]
                 self.assertEqual((error["code"], error["node"], error["port"]), ("port_in_use", "main", port))
+                self.assertEqual((error["transport"], error["portOwnership"]["kind"]), ("udp", "unattributed"))
+
+    def test_check_attributes_an_active_process_and_respects_mcp_scope(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            fixture(root)
+            registry = str(root / "registry.json")
+            inputs = {"registry": registry, "target": "main"}
+            session = dispatch("start", **inputs)["sessionId"]
+            try:
+                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                manifest = runtime._session(Session(session).directory)
+                expected = {"kind": "injector_sandbox", "hasOutOfScopeOwner": False,
+                            "owners": [{"sessionId": session, "node": "dependency", "runner": "process"}],
+                            "nextAction": "inspect_existing_session"}
+                for scope in (None, {"registry": registry, "project": str(root)}):
+                    with self.subTest(scope=scope):
+                        blocked = dispatch("check", **inputs, scope=scope)
+                        self.assertEqual(blocked["status"], "error", blocked)
+                        self.assertEqual(blocked["error"]["code"], "port_in_use")
+                        self.assertEqual(blocked["error"]["portOwnership"], expected)
+                other = root / "other"
+                other.mkdir()
+                blocked = dispatch("check", target="main", scope={"registry": registry, "project": str(other)})
+                self.assertEqual(blocked["error"]["portOwnership"],
+                                 {"kind": "injector_sandbox", "owners": [], "hasOutOfScopeOwner": True,
+                                  "nextAction": "choose_another_port"})
+                self.assertNotIn(session, json.dumps(blocked))
+                self.assertEqual(runtime._session(Session(session).directory), manifest)
+                self.assertEqual(dispatch("status", session=session)["status"], "ready")
+            finally:
+                dispatch("reset", session=session, confirm=True)
 
     def test_restart_target_repairs_exited_app_and_preserves_dependency_identity(self):
         with TemporaryDirectory() as folder:

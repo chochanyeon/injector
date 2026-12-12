@@ -39,6 +39,8 @@ Read the single JSON response from stdout. Use the same profile, `--variant` sel
 
 ## Read live health and diagnose failures
 
+For `port_in_use` from `sandbox check`, read `error.portOwnership`. If `owners` contains a session ID, check its target and live status and reuse the session when it matches the task. `hasOutOfScopeOwner` means a sandbox owns a matching binding outside the MCP scope. For an unattributed port, select another port or inspect listeners in doctor.
+
 `sandbox status` rechecks the readiness selected at launch for every managed node. Use `health` and `issues` to distinguish an HTTP response code, a TCP connection failure, Compose health, and a missing workload. A failed probe returns `degraded` and can return to `ready` after recovery. When `healthProbeDeferred` is true, check again after the current probe or capture completes. This keeps status requests from adding traffic to a verification. An older running session can require a restart to record its readiness settings. `diagnostics.workerLog` points to the current attempt's worker output and tracebacks. `sandbox broker status` gives the broker log path and its startup version, revision, Python, and Podman availability. It omits the broker token and environment values.
 
 `sandbox logs` returns a bounded live cursor plus `artifacts` with local paths to masked UTF-8 output. The files retain rotated lines and lines omitted from the cursor for length. They survive stop, restart and RESET, and grow as applications log. Use `expiredNodes` to decide when to read the archive. The archives strip terminal controls and use the same masking rules as the live view.

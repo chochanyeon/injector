@@ -44,7 +44,7 @@ REMEDIATIONS = {
     "fixture_path": "Restore the declared fixture or correct its path in the selected checkout.",
     "compose_configuration": "Check the Podman Compose provider and the declared service configuration.",
     "compose_ownership": "Use project-owned resources and read-only host bind mounts.",
-    "port_in_use": "Use doctor to inspect the listener or select another port.",
+    "port_in_use": "Inspect any attributed sandbox and reuse it when it matches the task. Otherwise select another port.",
     "duplicate_host_port": "Assign separate ports to the managed nodes.",
     "invalid_wait": "Use wait_ms between 0 and 20000. Verification waits also need a run ID.",
     "scenario_rewire_required": "Restart the target with the intended HTTP observation scenario.",
@@ -93,6 +93,10 @@ def _diagnostic(error, default):
             result["node"] = error.node
         if error.port is not None:
             result["port"] = error.port
+        if error.transport is not None:
+            result.update(address=error.address, transport=error.transport)
+        if ownership := getattr(error, "port_ownership", None):
+            result["portOwnership"] = ownership
     return result
 
 
@@ -359,7 +363,7 @@ def _launch_plan(session, spec):
     return state, sorted(projects), observation
 
 
-def check(registry, target, profile=None, project=None, scenario=None, variant=None, *, java_runtimes=None):
+def check(registry, target, profile=None, project=None, scenario=None, variant=None, *, java_runtimes=None, owner_scope=None):
     spec = _inputs(registry, target, profile, project, scenario, variant)
     session = Session(uuid.uuid4().hex)
     _launch_plan(session, spec)
@@ -367,8 +371,13 @@ def check(registry, target, profile=None, project=None, scenario=None, variant=N
     root = Path(spec["project"])
     prepared, _, _, _ = runtime._preflight(data, plan, root, target, spec["registry"], check_hosts=True,
                                            sandbox=session, java_runtimes=java_runtimes)
-    runtime._compose_conflicts(prepared, None, root)
-    runtime._check_launch_ports(prepared, None, session)
+    engine = runtime._compose_conflicts(prepared, None, root)
+    try:
+        runtime._check_launch_ports(prepared, None, session)
+    except runtime.ExecutionRequirementError as error:
+        if error.code == "port_in_use" and error.transport:
+            error.port_ownership = _port_ownership(error, owner_scope, engine)
+        raise
     return {"status": "ready", "project": str(root), "plan": plan}
 
 
@@ -437,7 +446,7 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
         try:
             if target:
                 report = check(**parameters, target=target, profile=profile, variant=variant, scenario=scenario,
-                               java_runtimes=java_runtimes)
+                               java_runtimes=java_runtimes, owner_scope=scope)
             else:
                 root = source_project(parameters["project"], registry=parameters["registry"])
                 data = load_registry(root, profile, registry=parameters["registry"])
@@ -917,6 +926,37 @@ def _inventory_sessions(filters, session_id):
             yield session
 
 
+def _port_ownership(error, scope, engine):
+    candidates, visible = [], set()
+    try:
+        for session in _inventory_sessions({}, None):
+            nodes = {node for node, info in session.state["nodes"].items()
+                     if any(entry["port"] == error.port and entry["protocol"] == error.transport
+                            for entry in _recorded_ports(info))}
+            if not nodes:
+                continue
+            manifest = runtime._session(session.directory)
+            if manifest and manifest.get("id") == session.id:
+                candidates.append((manifest, nodes))
+                if not scope or all(session.state["input"].get(key) == value for key, value in scope.items()):
+                    visible.add(session.id)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        # A broken inventory entry must not replace the port conflict diagnosis.
+        pass
+    matches = set(sandbox_inventory.port_owners(candidates, error.address, error.port, error.transport, engine))
+    owners = [{"sessionId": session_id, "node": node, "runner": runner}
+              for session_id, node, runner in sorted(matches) if session_id in visible]
+    return {"kind": "injector_sandbox" if matches else "unattributed", "owners": owners,
+            "hasOutOfScopeOwner": any(session_id not in visible for session_id, _, _ in matches),
+            "nextAction": "inspect_existing_session" if owners else "choose_another_port"}
+
+
+def _recorded_ports(info):
+    if "ports" in info:
+        return info["ports"]
+    return [{"protocol": "tcp", **address} for address in info["endpoints"].values()]
+
+
 def _legacy_inventory(locations):
     seen = set()
     for project, registry in sorted(locations):
@@ -969,8 +1009,7 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
         if state["status"] in ("ready", "debug-ready") and manifest and not mismatched:
             for node in sorted(expected - {item["node"] for item in resources}):
                 issues.append({"code": "missing_resource_record", "node": node})
-        ports = [port for node in sorted(expected) for port in state["nodes"][node].get("ports", [
-            {"protocol": "tcp", **address} for address in state["nodes"][node]["endpoints"].values()])]
+        ports = [port for node in sorted(expected) for port in _recorded_ports(state["nodes"][node])]
         records.append({"sessionId": session.id, "attempt": session.attempt, "status": status,
                         "recordedStatus": state["status"], "input": spec, "resources": resources, "issues": issues,
                         "endpoints": {node: entry["endpoints"] for node, entry in state["nodes"].items()}, "ports": ports})
@@ -1084,7 +1123,7 @@ def dispatch(operation, *, scope=None, **options):
         if operation == "capabilities":
             result = capabilities(**{**options, **(scope or {})})
         elif operation == "check":
-            result = check(**{**options, **(scope or {})})
+            result = check(**{**options, **(scope or {})}, owner_scope=scope)
         elif operation == "start":
             result = start(**{**options, **(scope or {})})
         elif operation == "list":

@@ -65,6 +65,59 @@ def inspect(session_id, manifest, engine=None, *, include_children=True):
     return resources, issues, process_ids
 
 
+def port_owners(candidates, host, port, transport, engine=None):
+    """Yield verified bindings. Candidates are only a filter for the live inspection."""
+    wildcard = "::" if ":" in host else "0.0.0.0"
+
+    def matches(bindings):
+        return any(number == port and runtime._listener_host(address) in (host, wildcard)
+                   for address, number in bindings)
+
+    for manifest, nodes in candidates:
+        session_id = manifest["id"]
+        compose = set()
+        for resource in manifest.get("resources", ()):
+            node = resource["node"]
+            if node not in nodes:
+                continue
+            if resource["type"] == "compose":
+                compose.add(node)
+                continue
+            process_ids = set()
+            try:
+                bindings = runtime._owned_listeners({"id": session_id, "resources": [resource]}, transport,
+                                                    process_ids=process_ids)
+                dual_candidate = ":" not in host and any(number == port and runtime._listener_host(address) == "::"
+                                                          for address, number in bindings)
+                if matches(bindings) or (dual_candidate and
+                        runtime._owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids)):
+                    yield session_id, node, "process"
+            except (OSError, RegistryError, psutil.Error):
+                continue
+        expected_engine = manifest.get("containerIdentity")
+        if compose and expected_engine:
+            try:
+                if engine is None:
+                    engine = runtime._podman_identity()
+                if engine != expected_engine:
+                    continue
+                ids = runtime._containers("io.injector.session=" + session_id)
+                for container in runtime._podman_inspect(ids):
+                    labels = container["Config"]["Labels"]
+                    node = labels.get("io.injector.node")
+                    if (node not in compose or labels.get("io.injector.session") != session_id
+                            or not container["State"]["Running"]):
+                        continue
+                    ports = container["NetworkSettings"].get("Ports") or {}
+                    bindings = [(binding["HostIp"], int(binding["HostPort"]))
+                                for key, values in ports.items() if key.endswith("/" + transport)
+                                for binding in values or ()]
+                    if matches(bindings):
+                        yield session_id, node, "compose"
+            except (OSError, RegistryError, KeyError, TypeError, ValueError):
+                continue
+
+
 def probe_health(nodes, resources):
     actual = {resource["node"]: resource for resource in resources}
 
