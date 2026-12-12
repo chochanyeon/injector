@@ -87,8 +87,11 @@ class ChangeVerificationTest(unittest.TestCase):
         return self.check("order-fix", "regression", mode, testFiles=["regression_test.py"],
                           test="OrderTest#unique", failureContains="expected one order, got 2")
 
-    def configure(self, *checks):
-        self.policy.write_text(json.dumps({"schemaVersion": 1, "checks": checks}), encoding="utf-8")
+    def configure(self, *checks, claims=()):
+        self.policy.write_text(json.dumps({"schemaVersion": 1, "checks": checks, "claims": claims}), encoding="utf-8")
+
+    def order_claim(self, *checks):
+        return {"id": "order-once", "description": "Each order is created once.", "requiredChecks": list(checks)}
 
     def cli(self, action, *options):
         return [str(INJECTOR), "verify-change", action, "--project", str(self.project),
@@ -105,10 +108,11 @@ class ChangeVerificationTest(unittest.TestCase):
         return result.returncode, json.loads(result.stdout)
 
     def test_regression_uses_the_same_test_in_both_snapshots_and_keeps_the_checkout_intact(self):
-        self.configure(self.regression())
-        status, report = self.run_cli("--claim", "Each order is created once.")
+        self.configure(self.regression(), claims=[self.order_claim("order-fix")])
+        status, report = self.run_cli("--claim-id", "order-once")
         self.assertEqual(status, 0, report)
         self.assertEqual(report["results"][0]["verdict"], "proved")
+        self.assertEqual(report["claimVerdict"], "supported")
         self.assertEqual(report["results"][0]["baseline"]["verdict"], "expected_failure")
         self.assertEqual(report["results"][0]["candidate"]["verdict"], "passed")
         self.assertTrue((Path(report["evidencePath"]) / "order-fix-baseline/report-0.xml").is_file())
@@ -144,6 +148,11 @@ class ChangeVerificationTest(unittest.TestCase):
         runtime.mkdir(parents=True)
         (runtime / "runtime.lock").touch()
         self.assertEqual(self.status_cli(run)[1]["currentness"], "current")
+        evidence = Path(run["evidencePath"]) / "report.json"
+        saved = json.loads(evidence.read_text(encoding="utf-8"))
+        evidence.write_text(json.dumps({**saved, "evidenceVersion": 1}), encoding="utf-8")
+        self.assertIn("earlier evidence contract", self.status_cli(run)[1]["currentnessReason"])
+        evidence.write_text(json.dumps(saved), encoding="utf-8")
         (self.project / "orders.txt").write_text("2", encoding="utf-8")
         status, report = self.status_cli(run)
         self.assertEqual((status, report["currentness"], report["verdict"], report["recordedVerdict"]),
@@ -215,6 +224,26 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(status, 1, report)
         self.assertEqual([check["verdict"] for check in report["results"]], ["inconclusive", "flaky"])
 
+    def test_unrelated_or_partial_checks_do_not_support_a_claim(self):
+        self.configure(self.check("other", "test", "dummy"), self.check("orders", "test", "dummy"),
+                       self.check("mutation", "mutation", "mutation"),
+                       claims=[self.order_claim("orders", "mutation")])
+        status, report = self.run_cli("--check", "other", "--claim", "Each order is created once.")
+        self.assertEqual(status, 1, report)
+        self.assertEqual((report["checksVerdict"], report["claimVerdict"], report["policyVerdict"]),
+                         ("supported", "unmapped", "incomplete"))
+        status, report = self.run_cli("--check", "other")
+        self.assertEqual(status, 1, report)
+        self.assertEqual(report["verdict"], "incomplete")
+        status, report = self.run_cli("--claim-id", "order-once", "--check", "orders")
+        self.assertEqual(status, 1, report)
+        self.assertEqual(report["claims"][0]["missingChecks"], ["mutation"])
+        self.assertEqual(report["claimVerdict"], "inconclusive")
+        status, report = self.run_cli("--claim-id", "order-once")
+        self.assertEqual(status, 1, report)
+        self.assertEqual(report["claims"][0]["unsuccessfulChecks"], ["mutation"])
+        self.assertEqual(report["claimVerdict"], "needs_attention")
+
     def test_pit_separates_timeout_from_uncovered_mutation(self):
         self.replace_runner('<mutations><mutation status="TIMED_OUT"/><mutation status="NO_COVERAGE"/></mutations>', 0)
         self.configure(self.check("mutation", "mutation", "dummy"))
@@ -271,7 +300,8 @@ class ChangeVerificationTest(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "Install requirements-mcp.txt for STDIO coverage")
     def test_stdio_instructions_run_reconnect_and_cancel(self):
-        self.configure(self.regression(), self.check("slow", "test", "slow"))
+        self.configure(self.regression(), self.check("slow", "test", "slow"),
+                       claims=[self.order_claim("order-fix")])
         asyncio.run(self.exercise_stdio())
 
     async def exercise_stdio(self):
@@ -310,7 +340,7 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertIn("user need not request verification", initialized.instructions)
             refused = await call(client, "change_plan", {"project": str(self.root)})
             self.assertEqual(refused["state"], "blocked", refused)
-            run = await call(client, "change_run", {"base": self.base, "checks": ["order-fix"],
+            run = await call(client, "change_run", {"base": self.base, "claim_id": "order-once",
                                                      "project": str(self.project)})
             self.assertIn("runId", run)
             active = await call(client, "change_status", {"run_id": run["runId"]})
@@ -323,6 +353,8 @@ class ChangeVerificationTest(unittest.TestCase):
                              (result, (Path(run["evidencePath"]) / "worker.log").read_text(errors="replace")))
             saved = await call(client, "change_evidence", {"run_id": run["runId"]})
             self.assertEqual(saved["candidateSha256"], result["candidateSha256"])
+            self.assertEqual(saved["claimVerdict"], "supported")
+            self.assertEqual(saved["policyVerdict"], "incomplete")
             slow = await call(client, "change_run", {"base": self.base, "checks": ["slow"]})
             await call(client, "change_cancel", {"run_id": slow["runId"]})
             stopped = await call(client, "change_status", {"run_id": slow["runId"], "wait_ms": 10000})

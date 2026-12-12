@@ -22,7 +22,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "regression", "mutation", "resilience", "scenario"}
-EVIDENCE_VERSION = 2
+EVIDENCE_VERSION = 3
 MAX_REPORT_BYTES = 16 * 1024 * 1024
 ASSERTION_TYPES = {"AssertionError", "AssertionFailedError", "ComparisonFailure", "MultipleFailuresError"}
 
@@ -129,16 +129,39 @@ def load_policy(path):
             from .change_faults import validate_fault
 
             validate_fault(check.get("fault"))
-    return checks, hashlib.sha256(body).hexdigest()
+    claims = content.get("claims", [])
+    if not isinstance(claims, list) or len(claims) > 32:
+        raise VerificationError("Configure at most 32 claims")
+    claim_ids = set()
+    for claim in claims:
+        if not isinstance(claim, dict):
+            raise VerificationError("Each claim must be an object")
+        claim_id, required = claim.get("id"), claim.get("requiredChecks")
+        if not isinstance(claim_id, str) or not re.fullmatch("[a-z][a-z0-9-]{0,47}", claim_id) or claim_id in claim_ids:
+            raise VerificationError("Use distinct lowercase claim IDs")
+        description = claim.get("description")
+        if not isinstance(description, str) or not description.strip():
+            raise VerificationError(f"{claim_id}: provide a claim description")
+        if not _strings(required) or len(set(required)) != len(required) or set(required) - identifiers:
+            raise VerificationError(f"{claim_id}: requiredChecks must list distinct configured checks")
+        claim_ids.add(claim_id)
+    return checks, claims, hashlib.sha256(body).hexdigest()
 
 
-def describe(project, policy, base=None, selected=None, claim=None):
+def describe(project, policy, base=None, selected=None, claim=None, claim_id=None):
     project = project.resolve(strict=True)
     policy = policy.resolve(strict=True)
     if Path(os.fsdecode(git(project, "rev-parse", "--show-toplevel").strip())).resolve() != project:
         raise VerificationError("Select a Git checkout root")
-    checks, digest = load_policy(policy)
-    if selected and (unknown := set(selected) - {check["id"] for check in checks}):
+    checks, claims, digest = load_policy(policy)
+    if claim_id is not None:
+        claims = [item for item in claims if item["id"] == claim_id]
+        if not claims:
+            raise VerificationError(f"Unknown claim: {claim_id}")
+        if not selected:
+            selected = claims[0]["requiredChecks"]
+    policy_checks = {check["id"] for check in checks}
+    if selected and (unknown := set(selected) - policy_checks):
         raise VerificationError(f"Unknown checks: {', '.join(sorted(unknown))}")
     platform = "windows" if os.name == "nt" else "posix"
     chosen = [check for check in checks if not selected or check["id"] in selected]
@@ -161,7 +184,9 @@ def describe(project, policy, base=None, selected=None, claim=None):
         "schemaVersion": 1, "evidenceVersion": EVIDENCE_VERSION,
         "state": "planned", "project": str(project), "policy": str(policy),
         "policySha256": digest, "base": base, "head": head, "inputSha256": _scenario_inputs(chosen),
-        "claim": claim, "checks": [{"id": check["id"], "kind": check["kind"]} for check in chosen],
+        "claim": claim, "claimId": claim_id, "claims": claims,
+        "checks": [{"id": check["id"], "kind": check["kind"]} for check in chosen],
+        "missingPolicyChecks": sorted(policy_checks - {check["id"] for check in chosen}),
     }
 
 
@@ -248,8 +273,16 @@ def snapshot(plan, destination=None):
 
 def _current_verdict(report):
     def stale(reason, currentness="stale"):
-        return {**report, "recordedVerdict": report["verdict"], "verdict": "inconclusive",
-                "currentness": currentness, "currentnessReason": reason}
+        result = {**report, "recordedVerdict": report["verdict"], "verdict": "inconclusive",
+                  "currentness": currentness, "currentnessReason": reason}
+        for key in ("claimVerdict", "policyVerdict"):
+            if key in result:
+                result["recorded" + key[0].upper() + key[1:]] = result[key]
+                result[key] = "inconclusive"
+        if "claims" in result:
+            result["claims"] = [{**claim, "verdict": "inconclusive", "recordedVerdict": claim["verdict"]}
+                                for claim in result["claims"]]
+        return result
 
     if report.get("state") != "complete":
         return report
@@ -264,7 +297,7 @@ def _current_verdict(report):
             return stale("Verification policy changed")
         if report["inputSha256"]:
             selected = {item["id"] for item in report["checks"]}
-            checks, _ = load_policy(policy)
+            checks, _, _ = load_policy(policy)
             if _scenario_inputs([check for check in checks if check["id"] in selected]) != report["inputSha256"]:
                 return stale("Scenario configuration changed")
         if snapshot(report)[1] != report["candidateSha256"]:
@@ -562,7 +595,9 @@ def run_checks(run):
     write_json(run / "worker.json", {"pid": os.getpid(), "created": psutil.Process().create_time()})
     write_json(report_path, plan)
     try:
-        checks, digest = load_policy(Path(plan["policy"]))
+        if plan.get("evidenceVersion") != EVIDENCE_VERSION:
+            raise VerificationError("The verifier changed after this run was queued. Start a new run.")
+        checks, _, digest = load_policy(Path(plan["policy"]))
         if digest != plan["policySha256"]:
             raise VerificationError("Policy changed after planning. Start a new run.")
         by_id = {check["id"]: check for check in checks}
@@ -579,9 +614,7 @@ def run_checks(run):
                         {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}
             plan["results"].append({**item, **result})
             write_json(report_path, plan)
-        plan["state"] = "complete"
-        plan["verdict"] = ("supported" if all(result["verdict"] in {"passed", "proved"} for result in plan["results"])
-                           else "needs_attention")
+        plan.update(state="complete", **_summarize_results(plan))
     except (Cancelled, KeyboardInterrupt):
         plan.update(state="cancelled", verdict="inconclusive")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -590,6 +623,33 @@ def run_checks(run):
         shutil.rmtree(run / "inputs", ignore_errors=True)
     write_json(report_path, plan)
     return _current_verdict(plan)
+
+
+def _summarize_results(plan):
+    results = {item["id"]: item["verdict"] for item in plan["results"]}
+    successful = {name for name, verdict in results.items() if verdict in {"passed", "proved"}}
+    checks_verdict = "supported" if successful == results.keys() else "needs_attention"
+    policy_verdict = "incomplete" if plan["missingPolicyChecks"] else checks_verdict
+    claims = []
+    for claim in plan["claims"]:
+        required = set(claim["requiredChecks"])
+        missing = sorted(required - results.keys())
+        unsuccessful = sorted((required & results.keys()) - successful)
+        verdict = "needs_attention" if unsuccessful else "inconclusive" if missing else "supported"
+        claims.append({**claim, "verdict": verdict, "missingChecks": missing, "unsuccessfulChecks": unsuccessful})
+    summary = {"checksVerdict": checks_verdict, "policyVerdict": policy_verdict, "claims": claims}
+    claim_verdict = None
+    if plan["claimId"] is not None:
+        claim_verdict = claims[0]["verdict"]
+    elif plan["claim"]:
+        claim_verdict = "unmapped"
+    if claim_verdict is not None:
+        summary["claimVerdict"] = claim_verdict
+    if checks_verdict != "supported" or claim_verdict not in {None, "supported"}:
+        summary["verdict"] = "needs_attention"
+    else:
+        summary["verdict"] = "supported" if claim_verdict == "supported" else policy_verdict
+    return summary
 
 
 def prepare_run(storage, plan, *, save_inputs=False):

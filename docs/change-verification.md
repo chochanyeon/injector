@@ -25,6 +25,8 @@ Each check sets a unique `id` and a `kind`. For command-based checks, declare pl
 
 Each report pattern must match at least one fresh XML file. Declare a separate pattern for each required module. A wildcard shared by several modules can match while one module is missing.
 
+Regression fixtures must record the assertion type and message in the JUnit `failure` element. The expected message is matched against the `message` attribute.
+
 | Kind | Evidence |
 | --- | --- |
 | `test` | JUnit XML. JUnit retry failure markers and mixed results across repeated runs show instability. |
@@ -33,10 +35,12 @@ Each report pattern must match at least one fresh XML file. Declare a separate p
 | `resilience` | JUnit XML and the byte counters for the affected Toxiproxy link. Configure `fault` with `controlPort`, `proxy`, `type` (`latency` or `timeout`), `milliseconds`, and optional `stream`. Launch the dedicated loopback test proxy with `-proxy-metrics` and route the app's dependency traffic through it. The runner removes the named fault after the command. [Toxiproxy metrics](https://github.com/Shopify/toxiproxy/blob/v2.12.0/METRICS.md) |
 | `scenario` | Existing paired Verifier suite. Set `suite` and `registry` to reviewed policy-relative or absolute files. Use a registry that supports a checkout override and the existing Podman prerequisites. The active checkout finishes cleanup before cancellation takes effect. |
 
+An optional policy `claims` array declares behaviors with an `id`, `description`, and `requiredChecks` list. Use `--claim-id` in CLI or `claim_id` in MCP to run the required checks for one behavior. When a run selects only some of those checks, the claim remains inconclusive until all required evidence is available. A text-only `--claim` is recorded as unmapped. The report also shows `policyVerdict` and `missingPolicyChecks` for the whole policy.
+
 ## Local and CI
 
 ```sh
-python3 /path/to/injector/injector.py verify-change run --project /path/to/project --policy /path/to/policy.json --base BASE_COMMIT --claim "Each order is created once"
+python3 /path/to/injector/injector.py verify-change run --project /path/to/project --policy /path/to/policy.json --base BASE_COMMIT
 ```
 
 Replace `BASE_COMMIT` with the task baseline or the PR merge base. When omitted, comparison checks use the merge base with the configured upstream. Use `plan` to see selected checks, or repeat `--check CHECK_ID` for focused execution. CI can use the same command and upload the run directory listed in `evidencePath`. Use a reviewed policy version for the merge check.
@@ -45,4 +49,4 @@ When a clean checkout has already been pushed to its tracking branch, specify th
 
 The CLI's optional `--save-inputs` keeps a ZIP of the uncommitted candidate files. For a local reproduction, check out the recorded `head`, extract the files and apply `candidateInputs.deleted`. Keep this source archive local unless it is approved for sharing.
 
-The runner snapshots tracked changes and unignored new files into disposable checkouts. Resolve index conflicts first. Projects containing Git submodules or modified symlinks are unsupported. Reports identify the source commit, candidate fingerprint, policy hash, selected checks, observations, and logs. By default, these files live under the Injector checkout's `.local/cv/`. A supported verdict covers the executed checks. A failed, flaky, missing, or inconclusive check requires attention. The CLI exits with 0 for supported evidence, 1 for an unsuccessful verification, or 2 for a setup or planning error.
+The runner snapshots tracked changes and unignored new files into disposable checkouts. Resolve index conflicts first. Projects containing Git submodules or modified symlinks are unsupported. Reports identify the source commit, candidate fingerprint, policy hash, selected checks, observations, and logs. By default, these files live under the Injector checkout's `.local/cv/`. The CLI exits with 0 for supported evidence, 1 for incomplete or unsuccessful verification, or 2 for a setup or planning error. For a full CI gate, run without `--check` and `--claim-id`.

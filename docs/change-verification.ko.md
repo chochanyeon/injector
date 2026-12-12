@@ -25,6 +25,8 @@ Codex CLI에서는 `codex mcp add verifier -- <command> <args...>`에 생성된 
 
 각 보고서 패턴은 새 XML 파일을 하나 이상 찾아야 한다. 필수 모듈마다 별도 패턴을 지정한다. 여러 모듈을 한 와일드카드로 지정하면 일부 모듈의 보고서가 빠져도 패턴에 일치할 수 있다.
 
+회귀 테스트는 JUnit의 `failure` 요소에 단언 유형과 메시지를 기록해야 한다. 기대한 메시지는 `message` 속성에서 확인한다.
+
 | 종류 | 증거 |
 | --- | --- |
 | `test` | JUnit XML의 재시도 실패 기록과 반복 실행에서 성공·실패가 섞인 결과를 감지한다. |
@@ -33,10 +35,12 @@ Codex CLI에서는 `codex mcp add verifier -- <command> <args...>`에 생성된 
 | `resilience` | JUnit XML과 장애를 적용한 Toxiproxy 링크의 바이트 카운터를 확인한다. `fault`에 `controlPort`, `proxy`, `type`(`latency` 또는 `timeout`), `milliseconds`와 선택 항목인 `stream`을 지정한다. 전용 루프백 프록시를 `-proxy-metrics`로 띄우고 앱의 의존성 호출을 연결한다. 실행이 끝나면 추가한 장애를 제거한다. [Toxiproxy 메트릭](https://github.com/Shopify/toxiproxy/blob/v2.12.0/METRICS.md) |
 | `scenario` | 기존 Verifier 비교 스위트를 실행한다. `suite`와 `registry`에 검토된 절대경로 또는 정책 기준 상대경로를 지정한다. 체크아웃 변경을 지원하는 registry와 기존 Podman 환경이 필요하다. 취소 요청 후 현재 측의 정리를 마치고 중단한다. |
 
+정책의 선택 항목인 `claims` 배열에 동작별 `id`, `description`, `requiredChecks`를 지정한다. CLI의 `--claim-id` 또는 MCP의 `claim_id`로 동작 하나의 필수 검사를 실행할 수 있다. 필수 검사 일부만 선택하면 해당 동작은 판정 불가로 남는다. 자유 형식 `--claim`만 사용하면 연결된 검사가 없는 것으로 기록된다. 전체 정책의 판정과 빠진 검사는 `policyVerdict`와 `missingPolicyChecks`에 표시한다.
+
 ## 로컬과 CI
 
 ```sh
-python3 /path/to/injector/injector.py verify-change run --project /path/to/project --policy /path/to/policy.json --base BASE_COMMIT --claim "주문은 한 번만 생성된다"
+python3 /path/to/injector/injector.py verify-change run --project /path/to/project --policy /path/to/policy.json --base BASE_COMMIT
 ```
 
 `BASE_COMMIT`에는 작업 기준 커밋이나 PR의 병합 기준을 넣는다. 생략하면 비교 검사는 upstream과의 병합 기준을 사용한다. `plan`으로 검사 구성을 확인하고, 검사를 좁힐 때 `--check CHECK_ID`를 반복 지정한다. CI도 같은 명령을 실행하고 `evidencePath`의 실행 기록을 보존할 수 있다. 병합 검사에는 검토된 정책 버전을 사용한다.
@@ -45,4 +49,4 @@ python3 /path/to/injector/injector.py verify-change run --project /path/to/proje
 
 CLI에서 `--save-inputs`를 지정하면 미커밋 파일을 ZIP으로 남긴다. 기록된 `head`를 체크아웃해 파일을 풀고 `candidateInputs.deleted`에 있는 파일을 삭제하면 해당 소스를 로컬에서 복원할 수 있다. 공유 승인을 받은 경우에만 소스 아카이브를 외부에 보낸다.
 
-추적 파일의 변경과 무시되지 않은 새 파일은 임시 체크아웃으로 복사한다. 먼저 Git 인덱스 충돌을 해결한다. Git 서브모듈과 수정된 심볼릭 링크는 지원 범위 밖이다. 보고서는 기준 커밋, 수정본 지문, 정책 해시, 선택한 검사, 관측값과 로그를 남긴다. 기본 저장 위치는 Injector 체크아웃의 `.local/cv/`다. 통과 범위는 실행한 검사까지이며 실패, 간헐적 실패, 미실행 또는 판정 불가 항목은 확인이 필요하다. 종료 코드는 증거 확보 시 0, 검사 실패 시 1, 설정·계획 오류 시 2다.
+추적 파일의 변경과 무시되지 않은 새 파일은 임시 체크아웃으로 복사한다. 먼저 Git 인덱스 충돌을 해결한다. Git 서브모듈과 수정된 심볼릭 링크는 지원 범위 밖이다. 보고서는 기준 커밋, 수정본 지문, 정책 해시, 선택한 검사, 관측값과 로그를 남긴다. 기본 저장 위치는 Injector 체크아웃의 `.local/cv/`다. 종료 코드는 증거 확보 시 0, 불완전하거나 실패한 검증은 1, 설정·계획 오류는 2다. CI에서 전체 정책을 적용하려면 `--check`와 `--claim-id`를 생략한다.

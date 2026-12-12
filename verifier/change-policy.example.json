@@ -1,5 +1,12 @@
 {
   "schemaVersion": 1,
+  "claims": [
+    {
+      "id": "gradle-tests-pass",
+      "description": "The configured Gradle test suite passes consistently.",
+      "requiredChecks": ["gradle-tests"]
+    }
+  ],
   "checks": [
     {
       "id": "gradle-tests",

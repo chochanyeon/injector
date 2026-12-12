@@ -23,6 +23,7 @@ def main(argv):
         if action in {"plan", "run"}:
             command.add_argument("--base")
             command.add_argument("--claim")
+            command.add_argument("--claim-id", help="Behavior claim from the verification policy")
             command.add_argument("--check", action="append")
         if action == "run":
             command.add_argument("--save-inputs", action="store_true", help="Keep a ZIP of the uncommitted candidate files")
@@ -39,7 +40,7 @@ def main(argv):
             return 0
         storage = storage_root()
         if args.action in {"plan", "run"}:
-            report = describe(project, policy, args.base, args.check, args.claim)
+            report = describe(project, policy, args.base, args.check, args.claim, args.claim_id)
             if args.action == "run":
                 report = run_checks(prepare_run(storage, report, save_inputs=args.save_inputs))
         else:
