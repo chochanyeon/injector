@@ -36,6 +36,7 @@ result = unittest.TextTestRunner(verbosity=2).run(tests)
 platform_skips = set()
 if os.name != "nt":
     platform_skips.add("test_sandbox.SandboxTests.test_windows_state_read_retries_plain_permission_error")
+    platform_skips.add("test_change_verification.ChangeVerificationTest.test_report_write_retries_a_transient_sharing_failure")
 if os.name != "nt" and sys.platform != "darwin":
     platform_skips.add("test_hostnames.HostsTests.test_preview_apply_and_remove_preserve_original_bytes")
 unexpected = [test.id() for test, _ in result.skipped if test.id() not in platform_skips]
