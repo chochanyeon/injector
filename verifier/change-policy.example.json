@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "gradle-tests",
+      "kind": "test",
+      "command": {
+        "posix": ["./gradlew", "test", "--no-daemon", "--rerun-tasks", "--no-build-cache"],
+        "windows": ["gradlew.bat", "test", "--no-daemon", "--rerun-tasks", "--no-build-cache"]
+      },
+      "reports": ["**/build/test-results/test/TEST-*.xml"],
+      "timeoutSeconds": 600,
+      "repeat": 2
+    },
+    {
+      "id": "gradle-mutations",
+      "kind": "mutation",
+      "command": {
+        "posix": ["./gradlew", "pitest", "--no-daemon", "--rerun-tasks"],
+        "windows": ["gradlew.bat", "pitest", "--no-daemon", "--rerun-tasks"]
+      },
+      "reports": ["**/build/reports/pitest/**/mutations.xml"],
+      "timeoutSeconds": 900
+    }
+  ]
+}

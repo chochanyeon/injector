@@ -2,6 +2,8 @@
 
 [English](README.md) · **한국어** · [Injector](../README.ko.md)
 
+일반 코드 수정에서는 [Verifier 변경 검증](../docs/change-verification.ko.md)을 사용한다. MCP나 CLI로 기준본 비교, 테스트, 변이, 승인된 장애 시나리오의 증거를 모을 수 있다.
+
 Gradle 업그레이드를 읽기 전용으로 검토하려면 Codex에 [업그레이드 리뷰 스킬](../skills/java-upgrade-review/SKILL.ko.md), 좌표나 플러그인 ID, 목표 버전, 모듈 경로를 지정한다. 보조 명령은 카탈로그와 소스 위치, configuration별 잠금 기록을 연결한다. [Gradle 도그푸딩](../docs/work-items/T-530.ko.md)
 
 Injector에서 기록한 HTTP 파일 두 개는 루트에서 `python injector.py compare-http <baseline.json> --candidate <current.json>`으로 비교한다. `compare-worktrees`는 기존 워크트리 두 개에서 같은 시나리오를 실행해 기록과 비교를 한 번에 수행한다. [HTTP 관측 데모](../examples/demo/http-observation/README.ko.md)

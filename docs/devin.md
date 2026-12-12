@@ -2,6 +2,8 @@
 
 **English** · [한국어](devin.ko.md)
 
+For normal code-changing tasks, the plugin also includes the proactive [change verification workflow](change-verification.md). Set up a reviewed policy and register the standalone Verifier MCP or add it to the sandbox MCP.
+
 ## Devin Cloud
 
 Put an Injector checkout next to the application checkout in Devin's environment. Use paths visible inside that session for Injector, the registry and the application. Run Podman on that machine, with a working Linux backend and the app's build prerequisites. Supply environment references from the Devin session environment. A session ID and its local evidence belong to the machine that created them. For handoff to another VM, save the relevant report and log excerpts through the team's evidence workflow and start a new sandbox there. [Devin environment setup](https://docs.devin.ai/onboard-devin/environment)

@@ -1,0 +1,42 @@
+# Verify code changes
+
+**English** · [한국어](change-verification.ko.md)
+
+## Use in ordinary coding tasks
+
+Install the [Injector plugin](devin.md) and enable its `verify-code-changes` skill. In a normal bug fix, refactor, configuration change, or dependency update, the skill and MCP server instructions tell the agent to run verification before reporting completion. The agent describes the expected behavior, checks the result, and follows up on gaps. Team policy for required checks belongs in CI.
+
+For other agents, add this instruction to the target repository's `AGENTS.md`: “For any change to code or runtime behavior, run the configured Verifier before reporting completion. State the result for each relevant claim, any evidence still missing, and the verification run ID.”
+
+Create a reviewed verification policy for the target checkout. Start with the [Gradle example](../verifier/change-policy.example.json). Use the target's wrapper, test tasks, and existing PIT configuration with XML output. Bind the MCP entry to an approved checkout and policy. The project should use reviewed source, commands, and fixtures. Tests run with the executing account's permissions.
+
+```sh
+python3 /path/to/injector/scripts/devin_setup.py --change-only
+python3 /path/to/injector/scripts/devin_setup.py --change-only --mcp-config --project /path/to/project --change-policy /path/to/policy.json
+```
+
+Use the generated STDIO entry on the machine running the agent. If an Injector sandbox MCP already serves that checkout, pass `--change-policy` with its normal setup flags to add `change_*` tools to the same server. On Windows, when the MCP client owns a Job Object, start `injector.py sandbox broker start` once from the session shell before connecting. Refresh a running broker after updating Injector. If using `INJECTOR_VERIFIER_DATA`, set the same value for the broker, CLI, and MCP.
+
+In Codex CLI, register the entry with `codex mcp add verifier -- <command> <args...>`, substituting the generated absolute executable and argument list. Put the skill in the agent's skill directory or use the repository instruction above. [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-the-cli)
+
+## Policy
+
+Each check sets a unique `id` and a `kind`. For command-based checks, declare platform argument arrays under `command.posix` and `command.windows`, checkout-relative XML report patterns under `reports`, and an optional `timeoutSeconds`. Use a clean report location. For repeated Gradle tests, disable cached outcomes and force re-execution.
+
+| Kind | Evidence |
+| --- | --- |
+| `test` | JUnit XML. With `repeat` from 2 to 10, mixed passes and failures show instability. |
+| `regression` | JUnit XML for the named `test` in `Class#method` format. Copy the declared `testFiles` from the candidate to the baseline, then run both. Set `failureContains` to the expected baseline assertion. Include test-only dependencies in the declared files where needed. |
+| `mutation` | PIT `mutations.xml`, with examples of undetected or unsuccessful mutations. Configure scope in the project's PIT task. |
+| `resilience` | JUnit XML and the applied temporary Toxiproxy fault. Configure `fault` with `controlPort`, `proxy`, `type` (`latency` or `timeout`), `milliseconds`, and optional `stream`. Start the dedicated loopback test proxy and route the app's dependency traffic through it. The runner removes the named fault after the command. |
+| `scenario` | Existing paired Verifier suite. Set `suite` and `registry` to reviewed policy-relative or absolute files. Use a registry that supports a checkout override and the existing Podman prerequisites. The active checkout finishes cleanup before cancellation takes effect. |
+
+## Local and CI
+
+```sh
+python3 /path/to/injector/injector.py verify-change run --project /path/to/project --policy /path/to/policy.json --base BASE_COMMIT --claim "Each order is created once"
+```
+
+Replace `BASE_COMMIT` with the task baseline or the PR merge base. When omitted, comparison checks use the merge base with the configured upstream. Use `plan` to see selected checks, or repeat `--check CHECK_ID` for focused execution. CI can use the same command and upload the run directory listed in `evidencePath`. Use a reviewed policy version for the merge check.
+
+The runner snapshots tracked changes and unignored new files into disposable checkouts. Resolve index conflicts first. Projects containing Git submodules or modified symlinks are unsupported. Reports identify the source commit, candidate fingerprint, policy hash, selected checks, observations, and logs. By default, these files live under the Injector checkout's `.local/cv/`. A supported verdict covers the executed checks. A failed, flaky, missing, or inconclusive check requires attention. The CLI exits with 0 for supported evidence, 1 for an unsuccessful verification, or 2 for a setup or planning error.

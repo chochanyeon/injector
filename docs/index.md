@@ -2,7 +2,7 @@
 
 **English** · [한국어](index.ko.md)
 
-Last updated November 23, 2026. Each T-ID groups design, development, verification, and the point at which to resume.
+Last updated December 12, 2026. Each T-ID groups design, development, verification, and the point at which to resume.
 
 ## 1. Work items
 
@@ -85,6 +85,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-700](work-items/T-700.md) | MCP interaction and sandbox performance | Compact discovery, bounded waits and fewer repeated reads and subprocesses | Implemented · [Agent workflow](agent-runtime.md#connect-an-mcp-client) | Contract and live STDIO checks |
 | [T-710](work-items/T-710.md) | Sandbox port conflict attribution | Verified owners, scoped disclosure and a reuse hint | Implemented | Live process, Podman and STDIO checks |
 | [T-720](work-items/T-720.md) | Project check and verify entry points | Shared local and CI commands with evidence | Implemented · [Commands](../README.md#check-and-verify-the-repository) | Local and CI verification |
+| [T-730](work-items/T-730.md) | Proactive verification of code changes | Baseline comparison, mutations, faults and repeated tests | Implemented · [Setup and policy](change-verification.md) | [Verification and limits](work-items/T-730.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

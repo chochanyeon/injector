@@ -57,7 +57,7 @@ def _request(operation, body=None, *, record=None):
     request = Request(url, json.dumps(body or {}).encode("utf-8"),
                       headers={"Authorization": "Bearer " + record["token"], "Content-Type": "application/json"})
     try:
-        timeout = 300 if operation in ("check", "list", "doctor") else 2 if operation == "health" else 6
+        timeout = 300 if operation in ("check", "list", "doctor", "change-start") else 2 if operation == "health" else 6
         with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             return json.load(response)
     except (OSError, ValueError) as error:
@@ -93,6 +93,14 @@ def mcp_launch(operation, scope, **options):
                 "error": _diagnostic(error, "broker_unavailable"), "diagnostics": {"brokerLog": str(DIAGNOSTICS)}}
 
 
+def start_change_in_broker(project, policy, *, base, claim, selected):
+    record = _record()
+    if record is None:
+        _manage("start", automatic=True)
+    return _request("change-start", {"project": str(project), "policy": str(policy), "base": base,
+                                     "claim": claim, "selected": selected}, record=record)
+
+
 def _serve():
     token = secrets.token_urlsafe(32)
     launch_source = os.environ.pop("INJECTOR_INTERNAL_BROKER_SOURCE", "cli")
@@ -114,7 +122,7 @@ def _serve():
                 result = {"status": "stopped"}
             elif self.path == "/health":
                 result = _public_status("running", record)
-            elif self.path in ("/start", "/check", "/restart", "/restart-target", "/list", "/doctor"):
+            elif self.path in ("/start", "/check", "/restart", "/restart-target", "/list", "/doctor", "/change-start"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 0 < size <= 16384:
@@ -122,7 +130,17 @@ def _serve():
                     data = json.loads(self.rfile.read(size))
                     if self.path in ("/start", "/restart", "/restart-target"):
                         data["launch_source"] = "broker"
-                    result = dispatch(self.path[1:], **data)
+                    if self.path == "/change-start":
+                        from pathlib import Path
+                        from verifier.change_verification import describe, start_run, storage_root
+
+                        try:
+                            plan = describe(Path(data.pop("project")), Path(data.pop("policy")), **data)
+                            result = start_run(storage_root(), plan)
+                        except (OSError, ValueError, subprocess.SubprocessError) as error:
+                            result = {"schemaVersion": 1, "state": "blocked", "reason": str(error)}
+                    else:
+                        result = dispatch(self.path[1:], **data)
                 except (TypeError, ValueError):
                     self.send_error(400)
                     return

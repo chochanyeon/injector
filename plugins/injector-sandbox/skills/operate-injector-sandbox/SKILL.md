@@ -5,6 +5,8 @@ description: Use Injector from Devin to start a reviewed app, diagnose its depen
 
 # Operate an Injector sandbox
 
+For a task that changes source code or runtime behavior, also use the bundled `verify-code-changes` skill before reporting completion.
+
 Use the Injector checkout, registry and app checkout on the machine executing this Devin session. Read `docs/devin.md` from the Injector checkout for the setup and host paths. In Devin Cloud, prefer the session shell and use `python <injector>/scripts/devin_setup.py --check` to identify a blocked Python or Podman prerequisite. Use the returned `python` and `entrypoint` to call `sandbox check`, `sandbox start`, `sandbox status`, `sandbox logs`, `sandbox verify` and `sandbox reset`. Use the same registry, checkout, target, profile, variant and scenario for check and start. A session ID only addresses the runtime on the machine that created it.
 
 When the MCP integration is configured for this Devin machine, use the equivalent tools below. If the MCP broker is unavailable, use the session CLI workflow.

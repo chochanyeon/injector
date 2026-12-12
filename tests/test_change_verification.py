@@ -1,0 +1,216 @@
+import asyncio
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+INJECTOR = ROOT / "injector.py"
+FIXTURE = """\
+import os
+from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+
+mode = sys.argv[1]
+report = Path("output.xml")
+if mode == "crash" and Path("orders.txt").read_text().strip() == "2":
+    raise SystemExit(42)
+if mode == "mutation":
+    report.write_text('<mutations><mutation status="SURVIVED"><mutatedClass>Order</mutatedClass>'
+                      '<lineNumber>7</lineNumber><description>changed limit</description></mutation></mutations>')
+    raise SystemExit(0)
+if mode == "slow":
+    from time import sleep
+    sleep(60)
+from regression_test import check
+count = int(Path("orders.txt").read_text())
+if mode == "flaky":
+    counter = Path(os.environ["VERIFIER_TEST_COUNTER"])
+    count = 1 if counter.exists() else 2
+    counter.touch()
+suite = ET.Element("testsuite")
+case = ET.SubElement(suite, "testcase", classname="OrderTest", name="unique")
+try:
+    check(count)
+except AssertionError as error:
+    ET.SubElement(case, "failure", message=str(error))
+ET.ElementTree(suite).write(report)
+raise SystemExit(case.find("failure") is not None)
+"""
+
+
+@unittest.skipUnless(shutil.which("git"), "Git is required")
+class ChangeVerificationTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.project = self.root / "app"
+        self.project.mkdir()
+        self.policy = self.root / "policy.json"
+        self.env = {
+            **os.environ, "INJECTOR_VERIFIER_DATA": str(self.root / "reports"),
+            "VERIFIER_TEST_COUNTER": str(self.root / "counter"),
+        }
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@local")
+        self.git("config", "user.name", "Verifier Test")
+        (self.project / ".gitignore").write_text("output.xml\n__pycache__/\n", encoding="utf-8")
+        (self.project / "orders.txt").write_text("2", encoding="utf-8")
+        (self.project / "runner.py").write_text(FIXTURE, encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Baseline")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        (self.project / "orders.txt").write_text("1", encoding="utf-8")
+        (self.project / "regression_test.py").write_text(
+            'def check(count):\n    assert count == 1, f"expected one order, got {count}"\n', encoding="utf-8")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.project), *args], text=True)
+
+    def check(self, check_id, kind, mode, **fields):
+        command = ["{python}", "runner.py", mode]
+        return {"id": check_id, "kind": kind, "command": {"posix": command, "windows": command},
+                "reports": ["output.xml"], **fields}
+
+    def regression(self, mode="regression"):
+        return self.check("order-fix", "regression", mode, testFiles=["regression_test.py"],
+                          test="OrderTest#unique", failureContains="expected one order, got 2")
+
+    def configure(self, *checks):
+        self.policy.write_text(json.dumps({"schemaVersion": 1, "checks": checks}), encoding="utf-8")
+
+    def cli(self, action, *options):
+        return [str(INJECTOR), "verify-change", action, "--project", str(self.project),
+                "--policy", str(self.policy), *options]
+
+    def run_cli(self, *options):
+        result = subprocess.run([sys.executable, *self.cli("run", "--base", self.base, *options)],
+                                env=self.env, capture_output=True, text=True, timeout=60)
+        return result.returncode, json.loads(result.stdout)
+
+    def test_regression_uses_the_same_test_in_both_snapshots_and_keeps_the_checkout_intact(self):
+        self.configure(self.regression())
+        status, report = self.run_cli("--claim", "Each order is created once.")
+        self.assertEqual(status, 0, report)
+        self.assertEqual(report["results"][0]["verdict"], "proved")
+        self.assertEqual(report["results"][0]["baseline"]["verdict"], "expected_failure")
+        self.assertEqual(report["results"][0]["candidate"]["verdict"], "passed")
+        self.assertTrue((Path(report["evidencePath"]) / "order-fix-baseline/report-0.xml").is_file())
+        self.assertFalse((self.project / "output.xml").exists())
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.base)
+        self.assertEqual(report["changedFiles"], ["orders.txt", "regression_test.py"])
+
+    def test_runner_crash_does_not_prove_reproduction_and_other_checks_keep_their_verdicts(self):
+        self.configure(self.regression("crash"), self.check("mutation", "mutation", "mutation"),
+                       self.check("repeat", "test", "flaky", repeat=2))
+        status, report = self.run_cli()
+        self.assertEqual(status, 1, report)
+        self.assertEqual([check["verdict"] for check in report["results"]],
+                         ["inconclusive", "gaps_found", "flaky"])
+        self.assertEqual(report["results"][1]["attempts"][0]["examples"][0]["line"], "7")
+
+    def test_resilience_removes_only_its_own_fault_after_a_failed_command(self):
+        requests = []
+
+        class ToxiproxyFixture(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append((self.command, self.path, body))
+                self.send_response(201)
+                self.end_headers()
+
+            def do_DELETE(self):
+                requests.append((self.command, self.path, None))
+                self.send_response(204)
+                self.end_headers()
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), ToxiproxyFixture) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(thread.join, 5)
+            self.configure(self.check("timeout", "resilience", "flaky", fault={
+                "controlPort": server.server_port, "proxy": "checkout-fixture",
+                "type": "timeout", "milliseconds": 150,
+            }))
+            try:
+                status, report = self.run_cli()
+            finally:
+                server.shutdown()
+        self.assertEqual(status, 1, report)
+        self.assertEqual(report["results"][0]["verdict"], "failed")
+        name = requests[0][2]["name"]
+        self.assertEqual(name, f"injector-{report['runId']}")
+        self.assertEqual(requests[0][2]["attributes"], {"timeout": 150})
+        self.assertEqual(requests[1], ("DELETE", f"/proxies/checkout-fixture/toxics/{name}", None))
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "Install requirements-mcp.txt for STDIO coverage")
+    def test_stdio_instructions_run_reconnect_and_cancel(self):
+        self.configure(self.regression(), self.check("slow", "test", "slow"))
+        asyncio.run(self.exercise_stdio())
+
+    async def exercise_stdio(self):
+        from mcp.client.session import ClientSession
+        from mcp.client.stdio import StdioServerParameters, stdio_client
+
+        entry = INJECTOR
+        if os.name == "nt":
+            # Start the broker outside the MCP client's Job Object. Keep it separate from user sessions.
+            checkout = self.root / "injector"
+            checkout.mkdir()
+            for package in ("verifier", "injector_core", "plugins", "schemas"):
+                shutil.copytree(ROOT / package, checkout / package,
+                                ignore=shutil.ignore_patterns("__pycache__", ".gradle", "build"))
+            entry = checkout / INJECTOR.name
+            shutil.copyfile(INJECTOR, entry)
+
+            def broker(action):
+                result = subprocess.check_output([sys.executable, str(entry), "sandbox", "broker", action],
+                                                 env=self.env, timeout=25)
+                return json.loads(result)
+
+            started = broker("start")
+            self.assertEqual(started["status"], "running", started)
+            self.addCleanup(broker, "stop")
+        parameters = StdioServerParameters(command=sys.executable, args=[str(entry), *self.cli("mcp")[1:]],
+                                            env=self.env, cwd=str(entry.parent))
+
+        async def call(client, tool, arguments):
+            result = await asyncio.wait_for(client.call_tool(tool, arguments), timeout=25)
+            self.assertFalse(result.is_error, result)
+            return json.loads(result.content[0].text)
+
+        async with stdio_client(parameters) as streams, ClientSession(*streams) as client:
+            initialized = await asyncio.wait_for(client.initialize(), timeout=15)
+            self.assertIn("user need not request verification", initialized.instructions)
+            refused = await call(client, "change_plan", {"project": str(self.root)})
+            self.assertEqual(refused["state"], "blocked", refused)
+            run = await call(client, "change_run", {"base": self.base, "checks": ["order-fix"],
+                                                     "project": str(self.project)})
+            self.assertIn("runId", run)
+            active = await call(client, "change_status", {"run_id": run["runId"]})
+            self.assertIn(active["state"], {"queued", "running", "complete"},
+                          (active, (Path(run["evidencePath"]) / "worker.log").read_text(errors="replace")))
+        async with stdio_client(parameters) as streams, ClientSession(*streams) as client:
+            await asyncio.wait_for(client.initialize(), timeout=15)
+            result = await call(client, "change_status", {"run_id": run["runId"], "wait_ms": 10000})
+            self.assertEqual(result.get("verdict"), "supported",
+                             (result, (Path(run["evidencePath"]) / "worker.log").read_text(errors="replace")))
+            saved = await call(client, "change_evidence", {"run_id": run["runId"]})
+            self.assertEqual(saved["candidateSha256"], result["candidateSha256"])
+            slow = await call(client, "change_run", {"base": self.base, "checks": ["slow"]})
+            await call(client, "change_cancel", {"run_id": slow["runId"]})
+            stopped = await call(client, "change_status", {"run_id": slow["runId"], "wait_ms": 10000})
+            self.assertEqual(stopped["state"], "cancelled", stopped)

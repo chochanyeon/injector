@@ -12,22 +12,25 @@ ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python")
 
 
-def prepare_environment(*, check, mcp):
+def prepare_environment(*, check, mcp, change_only=False):
+    mcp = mcp or change_only
     requirements = "requirements-mcp.txt" if mcp else "requirements.txt"
-    if shutil.which("podman") is None:
-        raise RuntimeError("Add Podman to PATH on the machine running Devin.")
-
-    backend = subprocess.run(["podman", "info", "--format", "{{.Host.OS}}"],
-                             cwd=ROOT, capture_output=True, text=True, timeout=15)
-    if backend.returncode or backend.stdout.strip() != "linux":
-        raise RuntimeError("Devin cannot reach a Linux Podman backend on this machine.")
+    if not change_only:
+        if shutil.which("podman") is None:
+            raise RuntimeError("Add Podman to PATH on the machine running Devin.")
+        backend = subprocess.run(["podman", "info", "--format", "{{.Host.OS}}"],
+                                 cwd=ROOT, capture_output=True, text=True, timeout=15)
+        if backend.returncode or backend.stdout.strip() != "linux":
+            raise RuntimeError("Devin cannot reach a Linux Podman backend on this machine.")
     if not PYTHON.is_file():
         if check:
             raise RuntimeError("The Injector virtual environment is missing. Run setup before checking it.")
         subprocess.run([sys.executable, "-m", "venv", str(ROOT / ".venv")],
                        cwd=ROOT, stdout=sys.stderr, check=True)
 
-    modules = ["jsonschema", "yaml", "psutil", "podman_compose"]
+    modules = ["jsonschema", "yaml", "psutil"]
+    if not change_only:
+        modules.append("podman_compose")
     if mcp:
         modules.append("mcp")
     minimum = (3, 11) if mcp else (3, 10)
@@ -38,15 +41,16 @@ def prepare_environment(*, check, mcp):
         subprocess.run([str(PYTHON), "-m", "pip", "install", "-r", requirements],
                        cwd=ROOT, stdout=sys.stderr, check=True)
 
-    probe = (
-        f"import {', '.join(modules)}\n"
-        "import subprocess\n"
-        "from injector_core.container_cli import compose_environment\n"
-        "subprocess.run(['podman', 'compose', 'version'], env=compose_environment(), check=True)"
-    )
+    probe = f"import {', '.join(modules)}\n"
+    if not change_only:
+        probe += (
+            "import subprocess\n"
+            "from injector_core.container_cli import compose_environment\n"
+            "subprocess.run(['podman', 'compose', 'version'], env=compose_environment(), check=True)"
+        )
     compose = subprocess.run([str(PYTHON), "-c", probe], cwd=ROOT, capture_output=True, text=True, timeout=15)
     if compose.returncode:
-        raise RuntimeError(f"The Injector dependencies or Compose provider are unavailable. Check {requirements}.")
+        raise RuntimeError(f"Check the dependencies in {requirements} and the enabled runtime prerequisites.")
     return {"status": "ready", "python": str(PYTHON), "entrypoint": str(ROOT / "injector.py"),
             "mcp": mcp, "composeVersion": compose.stdout.strip()}
 
@@ -54,11 +58,19 @@ def prepare_environment(*, check, mcp):
 def mcp_config(args):
     if not PYTHON.is_file():
         raise RuntimeError("Set up Injector's virtual environment with --mcp first.")
+    change_policy = getattr(args, "change_policy", None)
+    if getattr(args, "change_only", False):
+        command = [str(ROOT / "injector.py"), "verify-change", "mcp",
+                   "--project", str(Path(args.project).resolve(strict=True)),
+                   "--policy", str(Path(change_policy).resolve(strict=True))]
+        return {"mcpServers": {"verifier": {"command": str(PYTHON), "args": command}}}
     command = [str(ROOT / "injector.py"), "sandbox", "mcp", "--registry", str(Path(args.registry).resolve(strict=True))]
     for option, paths in (("--project", [args.project] if args.project else []), ("--project-root", args.project_root),
                           ("--scenario", args.scenario), ("--baseline", args.baseline)):
         for path in paths:
             command.extend([option, str(Path(path).resolve(strict=True))])
+    if change_policy:
+        command.extend(["--change-policy", str(Path(change_policy).resolve(strict=True))])
     return {"mcpServers": {"injector-sandbox": {"command": str(PYTHON), "args": command}}}
 
 
@@ -67,6 +79,8 @@ def argument_parser():
     parser.add_argument("--check", action="store_true", help="Check prerequisites without installing packages.")
     parser.add_argument("--mcp", action="store_true", help="Include the optional stdio MCP dependencies.")
     parser.add_argument("--mcp-config", action="store_true", help="Print Devin STDIO configuration with an absolute Python path.")
+    parser.add_argument("--change-only", action="store_true", help="Set up change verification without a Podman check.")
+    parser.add_argument("--change-policy", help="Reviewed verification policy path for MCP.")
     parser.add_argument("--registry")
     parser.add_argument("--project")
     parser.add_argument("--target")
@@ -97,7 +111,9 @@ def main():
     parser = argument_parser()
     args = parser.parse_args()
     if args.mcp_config:
-        if not args.registry:
+        if args.change_only and not (args.project and args.change_policy):
+            parser.error("--change-only --mcp-config requires --project and --change-policy")
+        if not args.change_only and not args.registry:
             parser.error("--mcp-config requires --registry")
         try:
             print(json.dumps(mcp_config(args), indent=2))
@@ -106,8 +122,8 @@ def main():
         return 0
     result = {"schemaVersion": 1, "operation": "devin-setup"}
     try:
-        result.update(prepare_environment(check=args.check, mcp=args.mcp))
-        if args.check or args.registry or args.target or args.java_min is not None or args.port or args.fixture:
+        result.update(prepare_environment(check=args.check, mcp=args.mcp, change_only=args.change_only))
+        if not args.change_only and (args.check or args.registry or args.target or args.java_min is not None or args.port or args.fixture):
             report = result["diagnostics"] = diagnose(args)
             if report["status"] != "ready":
                 result.update(status="blocked", reason="Host or registry diagnostics reported a blocker.")

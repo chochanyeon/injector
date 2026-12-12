@@ -2,6 +2,8 @@
 
 **[English](devin.md)** · 한국어
 
+플러그인에는 일반 코드 수정 작업에서 먼저 실행하는 [코드 변경 검증 절차](change-verification.ko.md)도 있다. 검토된 정책을 준비하고 독립 Verifier MCP를 등록하거나 기존 sandbox MCP에 연결한다.
+
 ## Devin Cloud
 
 Devin 환경에 Injector와 앱을 함께 체크아웃한다. Injector, registry, 앱은 그 세션에서 접근할 수 있는 경로로 지정한다. 해당 머신에서 앱 빌드 도구와 Linux Podman 백엔드를 준비하고, registry의 환경변수 참조는 Devin 세션에 공급한다. 세션 ID와 로컬 증거는 실행을 시작한 머신에 속한다. 다른 VM으로 인계할 때는 팀의 증거 저장 경로에 보고서와 필요한 로그를 남기고 새 VM에서 샌드박스를 시작한다. [Devin 환경 설정](https://docs.devin.ai/onboard-devin/environment)

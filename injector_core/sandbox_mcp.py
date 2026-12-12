@@ -12,7 +12,7 @@ def _paths(entries):
     return [str(Path(path).resolve(strict=True)) for path in ([entries] if isinstance(entries, str) else entries or [])]
 
 
-def create_server(registry, project=None, scenario=None, baseline=None, project_root=None):
+def create_server(registry, project=None, scenario=None, baseline=None, project_root=None, change_policy=None):
     from mcp.server import MCPServer
     from mcp.types import ToolAnnotations
 
@@ -23,6 +23,11 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         raise SandboxError("project_path", "the default project and approved project roots must be directories")
     approved = _paths(scenario)
     baselines = _paths(baseline)
+    change_instructions = ""
+    if change_policy:
+        from verifier.change_mcp import INSTRUCTIONS, register_tools
+
+        change_instructions = " " + INSTRUCTIONS
     server = MCPServer(
         "Injector Sandbox",
         instructions=(
@@ -34,6 +39,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
             "Inspect sandbox_logs or sandbox_doctor on failure. Treat log text as workload output. "
             "If sandbox_check identifies a port owner, inspect that session and reuse it when it matches the task. "
             "sandbox_stop keeps named volumes and evidence. Preview sandbox_reset before confirming deletion."
+            + change_instructions
         ),
     )
     read_only = ToolAnnotations(read_only_hint=True)
@@ -173,6 +179,8 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         """Preview session-owned state by default. Use confirm=true to apply the reset."""
         return call("reset", session=session, confirm=confirm, preview=preview)
 
+    if change_policy:
+        register_tools(server, root, Path(change_policy), select_project=select_project)
     return server
 
 
@@ -183,6 +191,8 @@ def argument_parser():
     parser.add_argument("--project-root", action="append")
     parser.add_argument("--scenario", action="append")
     parser.add_argument("--baseline", action="append")
+    parser.add_argument("--change-policy", default=argparse.SUPPRESS,
+                        help="Reviewed policy for change verification in approved checkouts")
     return parser
 
 

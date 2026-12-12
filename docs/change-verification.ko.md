@@ -1,0 +1,42 @@
+# 코드 변경 검증
+
+**한국어** · [English](change-verification.md)
+
+## 일반 코드 작업에서 사용
+
+[Injector 플러그인](devin.ko.md)을 설치하고 `verify-code-changes` 스킬을 사용한다. 버그 수정, 리팩터링, 설정이나 의존성 변경을 요청하면 스킬과 MCP 지침이 완료 보고 전에 검증을 실행하도록 안내한다. 에이전트는 기대 동작을 설명하고 결과를 읽어 부족한 검증을 보강한다. 팀의 필수 검사는 CI 정책으로 관리한다.
+
+다른 에이전트를 쓰는 저장소에는 `AGENTS.md`에 다음 지침을 추가한다. “코드나 런타임 동작을 바꾼 경우 완료 보고 전에 설정된 Verifier를 실행한다. 관련 주장별 결과, 아직 확보하지 못한 증거, 검증 실행 ID를 남긴다.”
+
+대상 체크아웃의 검토된 검증 정책을 준비한다. [Gradle 예제](../verifier/change-policy.example.json)를 시작점으로 삼고 대상 프로젝트의 래퍼, 테스트 태스크와 XML 출력을 켠 PIT 설정을 사용한다. MCP를 승인된 체크아웃과 정책에 연결한다. 검토된 소스, 명령과 테스트 대역을 사용한다. 테스트는 실행 계정의 권한으로 동작한다.
+
+```sh
+python3 /path/to/injector/scripts/devin_setup.py --change-only
+python3 /path/to/injector/scripts/devin_setup.py --change-only --mcp-config --project /path/to/project --change-policy /path/to/policy.json
+```
+
+생성된 STDIO 설정은 에이전트가 실행되는 머신에 등록한다. 기존 Injector sandbox MCP가 같은 체크아웃을 사용한다면 기존 설정 플래그에 `--change-policy`를 추가해 같은 서버에서 `change_*` 도구를 제공할 수 있다. Windows에서 MCP 클라이언트가 Job Object를 사용한다면 세션 셸에서 `injector.py sandbox broker start`를 먼저 실행한다. Injector를 업데이트했다면 실행 중인 브로커를 갱신한다. `INJECTOR_VERIFIER_DATA`를 지정할 때 중계 프로세스, CLI, MCP에 같은 값을 사용한다.
+
+Codex CLI에서는 `codex mcp add verifier -- <command> <args...>`에 생성된 절대 실행 경로와 인자 목록을 넣어 등록한다. 에이전트의 스킬 폴더에 스킬을 설치하거나 위의 저장소 지침을 사용한다. [Codex MCP 설정](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-the-cli)
+
+## 정책
+
+검사마다 고유한 `id`와 `kind`를 지정한다. 명령 기반 검사에는 `command.posix`와 `command.windows` 인자 배열, 체크아웃 기준 `reports` XML 패턴, 선택 항목인 `timeoutSeconds`를 지정한다. 실행 전 비어 있는 보고서 경로를 사용한다. Gradle 반복 테스트는 캐시를 끄고 태스크를 다시 실행하도록 설정한다.
+
+| 종류 | 증거 |
+| --- | --- |
+| `test` | JUnit XML을 읽는다. `repeat`를 2~10으로 설정해 반복 실행의 성공과 실패를 본다. |
+| `regression` | `Class#method` 형식으로 지정한 `test`를 기준본과 수정본에서 실행한다. 수정본의 `testFiles`를 기준본에 복사하고 `failureContains`로 기대한 단언 실패를 지정한다. 필요하면 테스트 전용 보조 파일도 함께 지정한다. |
+| `mutation` | PIT `mutations.xml`의 변이 결과와 놓친 변이 예시를 남긴다. 대상 범위는 프로젝트의 PIT 태스크에서 설정한다. |
+| `resilience` | JUnit XML과 임시 Toxiproxy 장애 내역을 남긴다. `fault`에 `controlPort`, `proxy`, `type`(`latency` 또는 `timeout`), `milliseconds`와 선택 항목인 `stream`을 지정한다. 전용 루프백 프록시를 띄우고 앱의 의존성 호출을 연결한다. 실행이 끝나면 추가한 장애를 제거한다. |
+| `scenario` | 기존 Verifier 비교 스위트를 실행한다. `suite`와 `registry`에 검토된 절대경로 또는 정책 기준 상대경로를 지정한다. 체크아웃 변경을 지원하는 registry와 기존 Podman 환경이 필요하다. 취소 요청 후 현재 측의 정리를 마치고 중단한다. |
+
+## 로컬과 CI
+
+```sh
+python3 /path/to/injector/injector.py verify-change run --project /path/to/project --policy /path/to/policy.json --base BASE_COMMIT --claim "주문은 한 번만 생성된다"
+```
+
+`BASE_COMMIT`에는 작업 기준 커밋이나 PR의 병합 기준을 넣는다. 생략하면 비교 검사는 upstream과의 병합 기준을 사용한다. `plan`으로 검사 구성을 확인하고, 검사를 좁힐 때 `--check CHECK_ID`를 반복 지정한다. CI도 같은 명령을 실행하고 `evidencePath`의 실행 기록을 보존할 수 있다. 병합 검사에는 검토된 정책 버전을 사용한다.
+
+추적 파일의 변경과 무시되지 않은 새 파일은 임시 체크아웃으로 복사한다. 먼저 Git 인덱스 충돌을 해결한다. Git 서브모듈과 수정된 심볼릭 링크는 지원 범위 밖이다. 보고서는 기준 커밋, 수정본 지문, 정책 해시, 선택한 검사, 관측값과 로그를 남긴다. 기본 저장 위치는 Injector 체크아웃의 `.local/cv/`다. 통과 범위는 실행한 검사까지이며 실패, 간헐적 실패, 미실행 또는 판정 불가 항목은 확인이 필요하다. 종료 코드는 증거 확보 시 0, 검사 실패 시 1, 설정·계획 오류 시 2다.

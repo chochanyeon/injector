@@ -1,0 +1,523 @@
+"""Run repository-defined checks against isolated Git snapshots."""
+from collections import defaultdict
+from contextlib import nullcontext
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+import time
+from uuid import uuid4
+import xml.etree.ElementTree as ET
+
+import psutil
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CHECK_TYPES = {"test", "regression", "mutation", "resilience", "scenario"}
+MAX_REPORT_BYTES = 16 * 1024 * 1024
+
+
+class VerificationError(ValueError):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+def write_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
+        temporary = Path(stream.name)
+        json.dump(value, stream, indent=2)
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def read_json(path):
+    if path.stat().st_size > MAX_REPORT_BYTES:
+        raise VerificationError(f"JSON too large: {path.name}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def git(project, *args):
+    proc = subprocess.run(["git", "-C", str(project), *map(str, args)], capture_output=True, timeout=120)
+    if proc.returncode:
+        raise VerificationError(proc.stderr.decode(errors="replace").strip() or f"Git failed: {args[0]}")
+    return proc.stdout
+
+
+def _relative(value):
+    if not isinstance(value, str) or not value or "\\" in value or ":" in value:
+        raise VerificationError("Use checkout-relative paths with forward slashes")
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts or ".git" in value.lower().split("/"):
+        raise VerificationError(f"Path must stay inside the checkout: {value}")
+    return path
+
+
+def _inside(root, name):
+    path = root / _relative(name)
+    if not path.resolve().is_relative_to(root):
+        raise VerificationError(f"Path leaves the checkout: {name}")
+    return path
+
+
+def _strings(values):
+    return isinstance(values, list) and bool(values) and all(isinstance(value, str) and value for value in values)
+
+
+def load_policy(path):
+    body = path.read_bytes()
+    content = json.loads(body)
+    if not isinstance(content, dict) or content.get("schemaVersion") != 1:
+        raise VerificationError("Expected change verification policy schemaVersion 1")
+    checks = content.get("checks")
+    if not isinstance(checks, list) or not checks or len(checks) > 32:
+        raise VerificationError("Configure between one and 32 checks")
+    identifiers = set()
+    for check in checks:
+        if not isinstance(check, dict):
+            raise VerificationError("Each check must be an object")
+        check_id, kind = check.get("id"), check.get("kind")
+        if not isinstance(check_id, str) or not re.fullmatch("[a-z][a-z0-9-]{0,47}", check_id) or check_id in identifiers:
+            raise VerificationError("Use distinct lowercase check IDs")
+        identifiers.add(check_id)
+        if not isinstance(kind, str) or kind not in CHECK_TYPES:
+            raise VerificationError(f"Unknown check kind for {check_id}")
+        timeout = check.get("timeoutSeconds", 300)
+        repeat = check.get("repeat", 1)
+        if type(timeout) is not int or not 1 <= timeout <= 1800:
+            raise VerificationError(f"{check_id}: timeoutSeconds must be between 1 and 1800")
+        if type(repeat) is not int or not 1 <= repeat <= (10 if kind == "test" else 1):
+            raise VerificationError(f"{check_id}: repeat is supported for test checks only")
+        if kind == "scenario":
+            for key in ("suite", "registry"):
+                value = check.get(key)
+                if not isinstance(value, str) or not (path.parent / value).is_file():
+                    raise VerificationError(f"{check_id}: configure an existing {key} file")
+                check[key] = str((path.parent / value).resolve())
+            continue
+        command = check.get("command")
+        if (not isinstance(command, dict) or set(command) - {"windows", "posix"}
+                or not command or not all(_strings(argv) for argv in command.values())):
+            raise VerificationError(f"{check_id}: configure windows or posix command argument arrays")
+        reports = check.get("reports")
+        if not _strings(reports):
+            raise VerificationError(f"{check_id}: configure fresh XML report paths")
+        for pattern in reports:
+            _relative(pattern)
+        if kind == "regression":
+            if not _strings(check.get("testFiles")) or not _strings([check.get("test"), check.get("failureContains")]):
+                raise VerificationError(f"{check_id}: configure testFiles, test and failureContains")
+            for name in check["testFiles"]:
+                _relative(name)
+        if kind == "resilience":
+            from .change_faults import validate_fault
+
+            validate_fault(check.get("fault"))
+    return checks, hashlib.sha256(body).hexdigest()
+
+
+def describe(project, policy, base=None, selected=None, claim=None):
+    project = project.resolve(strict=True)
+    policy = policy.resolve(strict=True)
+    if Path(os.fsdecode(git(project, "rev-parse", "--show-toplevel").strip())).resolve() != project:
+        raise VerificationError("Select a Git checkout root")
+    checks, digest = load_policy(policy)
+    if selected and (unknown := set(selected) - {check["id"] for check in checks}):
+        raise VerificationError(f"Unknown checks: {', '.join(sorted(unknown))}")
+    platform = "windows" if os.name == "nt" else "posix"
+    chosen = [check for check in checks if not selected or check["id"] in selected]
+    for check in chosen:
+        if check["kind"] != "scenario" and platform not in check["command"]:
+            raise VerificationError(f"{check['id']}: no command configured for {platform}")
+    needs_base = any(check["kind"] in {"regression", "scenario"} for check in chosen)
+    if needs_base and not base:
+        upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
+        base = git(project, "merge-base", "HEAD", upstream).decode().strip()
+    if base:
+        base = git(project, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
+    return {
+        "schemaVersion": 1, "state": "planned", "project": str(project), "policy": str(policy),
+        "policySha256": digest, "base": base, "head": git(project, "rev-parse", "HEAD").decode().strip(),
+        "claim": claim, "checks": [{"id": check["id"], "kind": check["kind"]} for check in chosen],
+    }
+
+
+def _paths(output):
+    return {os.fsdecode(name) for name in output.split(b"\0") if name}
+
+
+def snapshot(plan, destination):
+    project = Path(plan["project"])
+    head = plan["head"]
+    if git(project, "ls-files", "-u"):
+        raise VerificationError("Resolve Git index conflicts before verification")
+    changed = _paths(git(project, "diff", "--no-renames", "--name-only", "-z", head)) | _paths(
+        git(project, "ls-files", "--others", "--exclude-standard", "-z"))
+    destination.mkdir()
+    digest = hashlib.sha256(head.encode())
+    for name in sorted(changed):
+        source = _inside(project, name)
+        if source.is_symlink() or (source.exists() and not source.is_file()):
+            raise VerificationError(f"Snapshot requires an ordinary file: {name}")
+        digest.update(os.fsencode(name) + b"\0")
+        if source.is_file():
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            with target.open("rb") as stream:
+                file_digest = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    file_digest.update(chunk)
+            executable = bool(target.stat().st_mode & 0o111)
+            digest.update(bytes([executable]) + file_digest.digest())
+        else:
+            digest.update(b"deleted\0")
+    return sorted(changed), digest.hexdigest()
+
+
+def _checkout(project, revision, path, overlay=None, changes=()):
+    path.mkdir()
+    git(path, "init", "--quiet")
+    objects = git(project, "rev-parse", "--path-format=absolute", "--git-path", "objects").rstrip(b"\r\n")
+    (path / ".git/objects/info/alternates").write_bytes(objects + b"\n")
+    git(path, "-c", "advice.detachedHead=false", "checkout", "--detach", revision)
+    if any(line.startswith(b"160000 ") for line in git(path, "ls-files", "--stage", "-z").split(b"\0")):
+        raise VerificationError("Verification snapshots require a checkout without submodules")
+    added = []
+    for name in changes:
+        if (overlay / name).is_file():
+            added.append(name)
+        else:
+            _inside(path, name).unlink(missing_ok=True)
+    for name in added:
+        _copy_file(overlay, path, name)
+
+
+def _copy_file(source, destination, name):
+    target = _inside(destination, name)
+    original = _inside(source, name)
+    if original.is_symlink() or target.is_symlink() or not original.is_file():
+        raise VerificationError(f"Expected an ordinary file: {name}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(original, target)
+
+
+def _cancelled(run):
+    if (run / "cancel").exists():
+        raise Cancelled()
+
+
+def _stop(process):
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    else:
+        try:
+            parent = psutil.Process(process.pid)
+            children = parent.children(recursive=True)
+            parent.kill()
+            for child in children:
+                try:
+                    child.kill()
+                except psutil.NoSuchProcess:
+                    pass
+        except psutil.NoSuchProcess:
+            pass
+    process.wait(timeout=10)
+
+
+def _execute(command, checkout, step, run, timeout):
+    _cancelled(run)
+    deadline = time.monotonic() + timeout
+    executable, *arguments = command
+    local = checkout / executable
+    if local.is_file():
+        command = [str(local), *arguments]
+    elif executable == "{python}":
+        command = [sys.executable, *arguments]
+    with (step / "output.log").open("wb") as log:
+        with subprocess.Popen(command, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                              start_new_session=os.name == "posix",
+                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0) as proc:
+            try:
+                while proc.poll() is None:
+                    _cancelled(run)
+                    if time.monotonic() >= deadline:
+                        raise VerificationError("Check timed out")
+                    time.sleep(0.1)
+                return proc.returncode
+            finally:
+                if proc.poll() is None:
+                    _stop(proc)
+
+
+def _xml_reports(checkout, patterns, evidence):
+    files = set()
+    for pattern in patterns:
+        files.update(path for path in checkout.glob(pattern) if path.is_file())
+    if not files:
+        raise VerificationError("No XML reports were produced")
+    for index, path in enumerate(sorted(files)):
+        if not path.resolve().is_relative_to(checkout) or path.stat().st_size > MAX_REPORT_BYTES:
+            raise VerificationError(f"Invalid XML report: {path.name}")
+        source = path.read_bytes()
+        (evidence / f"report-{index}.xml").write_bytes(source)
+        yield ET.fromstring(source)
+
+
+def _test_results(reports):
+    cases = defaultdict(list)
+    for root in reports:
+        if root.tag not in {"testsuite", "testsuites"}:
+            raise VerificationError("Expected JUnit XML")
+        for case in root.iter("testcase"):
+            name = f"{case.get('classname', '')}#{case.get('name', '')}"
+            result = "passed"
+            message = ""
+            for tag in ("error", "failure", "skipped"):
+                if (detail := case.find(tag)) is not None:
+                    result = tag
+                    message = (detail.get("message", "") + "\n" + (detail.text or ""))
+                    break
+            cases[name].append((result, message))
+    return cases
+
+
+def _observed_test(check, cases, code):
+    if check["kind"] != "regression":
+        failures = sorted(name for name, entries in cases.items()
+                          if any(result in {"error", "failure"} for result, _ in entries))
+        executed = sum(result != "skipped" for entries in cases.values() for result, _ in entries)
+        verdict = "failed" if failures and code != 0 else "passed" if code == 0 and executed and not failures else "inconclusive"
+        observations = {name: entries[0][0] for name, entries in cases.items() if len(entries) == 1}
+        return {"verdict": verdict, "executed": executed, "failedTests": failures[:50], "_tests": observations}
+    observed = cases.get(check["test"], [])
+    if len(observed) != 1:
+        return {"verdict": "inconclusive", "reason": "Expected exactly one matching regression test"}
+    result, message = observed[0]
+    matched = result == "failure" and check["failureContains"] in message
+    outcomes = {outcome for entries in cases.values() for outcome, _ in entries}
+    other_failures = any(name != check["test"] and any(result in {"error", "failure"} for result, _ in entries)
+                         for name, entries in cases.items())
+    verdict = "expected_failure" if matched and code != 0 and not other_failures else (
+        "passed" if result == "passed" and code == 0 and not (outcomes & {"error", "failure"}) else "inconclusive")
+    return {"verdict": verdict, "test": check["test"], "observation": result, "assertionMatched": matched}
+
+
+def _mutation_results(reports, code):
+    total, gaps = 0, []
+    for root in reports:
+        if root.tag != "mutations":
+            raise VerificationError("Expected PIT mutations.xml")
+        for mutant in root.findall("mutation"):
+            total += 1
+            if mutant.get("status") != "KILLED":
+                gaps.append(dict(status=mutant.get("status"), className=mutant.findtext("mutatedClass"),
+                                 line=mutant.findtext("lineNumber"), mutation=mutant.findtext("description")))
+    verdict = "gaps_found" if gaps else "passed" if total and code == 0 else "inconclusive"
+    return {"verdict": verdict, "mutations": total, "gaps": len(gaps), "examples": gaps[:50]}
+
+
+def _observe(check, checkout, run, label, command):
+    step = run / label
+    step.mkdir()
+    code = None
+    try:
+        for pattern in check["reports"]:
+            if any(path.is_file() for path in checkout.glob(pattern)):
+                raise VerificationError("Report paths already contain files before the check")
+        if check["kind"] == "resilience":
+            from .change_faults import apply_fault
+
+            fault = apply_fault(check["fault"], run, step)
+        else:
+            fault = nullcontext()
+        with fault:
+            code = _execute(command, checkout, step, run, check.get("timeoutSeconds", 300))
+        reports = _xml_reports(checkout, check["reports"], step)
+        result = (_mutation_results(reports, code) if check["kind"] == "mutation"
+                  else _observed_test(check, _test_results(reports), code))
+        return {**result, "exitCode": code, "evidence": label}
+    except (OSError, ValueError, ET.ParseError) as error:
+        return {"verdict": "inconclusive", "reason": str(error), "exitCode": code, "evidence": label}
+
+
+def _verify(check, plan, run, scratch, *, overlay):
+    check_id = check["id"]
+    project = Path(plan["project"])
+    changed = plan["changedFiles"]
+    kind = check["kind"]
+    if kind == "scenario":
+        from .worktree_suite import verify_suite
+
+        baseline, candidate = scratch / "baseline", scratch / "candidate"
+        _checkout(project, plan["base"], baseline)
+        _checkout(project, plan["head"], candidate, overlay, changed)
+        step = run / check_id
+        step.mkdir()
+        deadline = time.monotonic() + check.get("timeoutSeconds", 300)
+
+        def before_side(scenario, side):
+            _cancelled(run)
+            if time.monotonic() >= deadline:
+                raise VerificationError("Scenario time budget expired before the next checkout")
+
+        report = verify_suite(check["suite"], baseline, candidate, step / "suite",
+                              registry=check["registry"], emit=before_side)
+        _cancelled(run)
+        if time.monotonic() >= deadline:
+            return {"verdict": "inconclusive", "reason": "Scenario exceeded its time budget", "evidence": check_id}
+        verdict = "passed" if report.get("verdict") == "PASS" else (
+            "failed" if report.get("verdict") == "FAIL" else "inconclusive")
+        return {"verdict": verdict, "evidence": check_id, "cases": [
+            {"scenario": case["scenario"], "verdict": case["verdict"]} for case in report.get("cases", [])
+        ]}
+    command = check["command"]["windows" if os.name == "nt" else "posix"]
+    attempts = []
+    outcomes_by_test = defaultdict(set)
+    for attempt in range(check.get("repeat", 1)):
+        _cancelled(run)
+        candidate = scratch / f"candidate-{attempt}"
+        _checkout(project, plan["head"], candidate, overlay, changed)
+        if kind == "regression":
+            baseline = scratch / "baseline"
+            _checkout(project, plan["base"], baseline)
+            for name in check["testFiles"]:
+                _copy_file(candidate, baseline, name)
+            before = _observe(check, baseline, run, f"{check_id}-baseline", command)
+            after = _observe(check, candidate, run, f"{check_id}-candidate", command)
+            outcomes = (before["verdict"], after["verdict"])
+            verdict = "proved" if outcomes == ("expected_failure", "passed") else (
+                "not_reproduced" if outcomes == ("passed", "passed") else (
+                    "failed" if after["verdict"] == "expected_failure" else "inconclusive"))
+            return {"verdict": verdict, "baseline": before, "candidate": after}
+        result = _observe(check, candidate, run, f"{check_id}-{attempt + 1}", command)
+        for test, outcome in result.pop("_tests", {}).items():
+            outcomes_by_test[test].add(outcome)
+        attempts.append(result)
+        shutil.rmtree(candidate)
+    statuses = {attempt["verdict"] for attempt in attempts}
+    flaky = sorted(test for test, outcomes in outcomes_by_test.items()
+                   if "passed" in outcomes and outcomes & {"error", "failure"})
+    verdict = "flaky" if flaky or {"passed", "failed"} <= statuses else (
+        attempts[0]["verdict"] if len(statuses) == 1 else "inconclusive")
+    return {"verdict": verdict, "attempts": attempts, **({"flakyTests": flaky[:50]} if flaky else {})}
+
+
+def run_checks(run):
+    report_path = run / "report.json"
+    plan = read_json(report_path)
+    plan.update(state="running", results=[])
+    write_json(run / "worker.json", {"pid": os.getpid(), "created": psutil.Process().create_time()})
+    write_json(report_path, plan)
+    try:
+        checks, digest = load_policy(Path(plan["policy"]))
+        if digest != plan["policySha256"]:
+            raise VerificationError("Policy changed after planning. Start a new run.")
+        by_id = {check["id"]: check for check in checks}
+        for item in plan["checks"]:
+            _cancelled(run)
+            check = by_id[item["id"]]
+            with tempfile.TemporaryDirectory(prefix="check-", dir=run) as step:
+                try:
+                    result = _verify(check, plan, run, Path(step), overlay=run / "inputs")
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    result = {"verdict": "inconclusive", "reason": str(error), **(
+                        {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}
+            plan["results"].append({**item, **result})
+            write_json(report_path, plan)
+        plan["state"] = "complete"
+        plan["verdict"] = ("supported" if all(result["verdict"] in {"passed", "proved"} for result in plan["results"])
+                           else "needs_attention")
+    except (Cancelled, KeyboardInterrupt):
+        plan.update(state="cancelled", verdict="inconclusive")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        plan.update(state="blocked", verdict="inconclusive", reason=str(error))
+    finally:
+        shutil.rmtree(run / "inputs", ignore_errors=True)
+    write_json(report_path, plan)
+    return plan
+
+
+def prepare_run(storage, plan):
+    run = storage / uuid4().hex
+    run.mkdir(parents=True, mode=0o700)
+    try:
+        changed, fingerprint = snapshot(plan, run / "inputs")
+        write_json(run / "report.json", {**plan, "state": "queued", "runId": run.name, "evidencePath": str(run),
+                                        "changedFiles": changed, "candidateSha256": fingerprint})
+    except (OSError, ValueError, subprocess.SubprocessError):
+        shutil.rmtree(run, ignore_errors=True)
+        raise
+    return run
+
+
+def start_run(storage, plan):
+    run = prepare_run(storage, plan)
+    try:
+        flags = subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+        with (run / "worker.log").open("wb") as log:
+            worker = subprocess.Popen([sys.executable, str(ROOT / "injector.py"), "verify-change", "_worker", str(run)],
+                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                      start_new_session=os.name == "posix",
+                                      creationflags=flags)
+        try:
+            created = psutil.Process(worker.pid).create_time()
+            if not (run / "worker.json").exists():
+                write_json(run / "worker.json", {"pid": worker.pid, "created": created})
+        except psutil.NoSuchProcess:
+            pass
+        Thread(target=worker.wait, daemon=True).start()
+    except OSError as error:
+        shutil.rmtree(run / "inputs", ignore_errors=True)
+        write_json(run / "report.json", {**read_json(run / "report.json"), "state": "blocked",
+                                        "verdict": "inconclusive", "reason": str(error)})
+    return read_json(run / "report.json")
+
+
+def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
+    if not re.fullmatch("[0-9a-f]{32}", run_id):
+        raise VerificationError("Invalid verification run ID")
+    run = storage / run_id
+    if run.resolve() != run or not (run / "report.json").is_file():
+        raise VerificationError("Unknown verification run")
+    deadline = time.monotonic() + min(max(wait_ms, 0), 20000) / 1000
+    while True:
+        report = read_json(run / "report.json")
+        if report["project"] != str(project) or report["policy"] != str(policy):
+            raise VerificationError("Unknown verification run")
+        if report["state"] not in {"queued", "running"}:
+            return report
+        if cancel:
+            (run / "cancel").touch()
+            return {**report, "cancelRequested": True}
+        try:
+            worker = read_json(run / "worker.json")
+            proc = psutil.Process(worker["pid"])
+            if proc.create_time() != worker["created"] or proc.status() == psutil.STATUS_ZOMBIE:
+                raise psutil.NoSuchProcess(worker["pid"])
+        except (psutil.NoSuchProcess, FileNotFoundError):
+            report = read_json(run / "report.json")
+            if report["state"] in {"queued", "running"}:
+                report.update(state="blocked", verdict="inconclusive", reason="Worker exited. See worker.log.")
+            return report
+        if time.monotonic() >= deadline:
+            return report
+        time.sleep(0.2)
+
+
+def storage_root():
+    return Path(os.environ.get("INJECTOR_VERIFIER_DATA", ROOT / ".local" / "cv")).resolve()
