@@ -54,7 +54,7 @@ python3 /path/to/injector/injector.py verify-change run --project /path/to/proje
 
 `BASE_COMMIT`에는 작업 기준 커밋이나 PR의 병합 기준을 넣는다. 생략하면 비교 검사는 upstream과의 병합 기준을 사용한다. `plan`으로 검사 구성을 확인하고, 검사를 좁힐 때 `--check CHECK_ID`를 반복 지정한다. CI도 같은 명령을 실행하고 `evidencePath`의 실행 기록을 보존할 수 있다. 병합 검사에는 검토된 정책 버전을 사용한다.
 
-깨끗한 체크아웃을 추적 브랜치에 이미 푸시했다면 변경 전 기준 커밋을 지정한다. 완료 보고에서 `change_evidence`나 CLI `status`로 현재 변경에 증거가 적용되는지 확인한다. HEAD, 작업 트리, 정책 또는 기록한 시나리오 구성이 바뀌면 현재 판정을 보류한다. 상세·간결 응답은 기존 판정을 `recordedVerdict`에 남긴다. 검사·정책·동작별 판정이 있으면 각각 `recordedChecksVerdict`, `recordedPolicyVerdict`, `recordedClaimVerdict`에 남긴다. 증거 형식 버전 4 이전에는 패턴별 실행 여부를 검사하지 않았으므로 다시 실행해야 한다. 시나리오 구성에는 스위트와 케이스, registry와 등록된 노드 파일이 포함된다. 실행 환경이나 인프라 상태가 달라지면 다시 검사한다.
+깨끗한 체크아웃을 추적 브랜치에 이미 푸시했다면 변경 전 기준 커밋을 지정한다. 완료 보고에서 `change_evidence`나 CLI `status`로 현재 변경에 증거가 적용되는지 확인한다. HEAD, 작업 트리, 정책 또는 기록한 시나리오 구성이 바뀌면 현재 판정을 보류한다. 상세·간결 응답은 기존 판정을 `recordedVerdict`에 남긴다. 검사·정책·동작별 판정이 있으면 각각 `recordedChecksVerdict`, `recordedPolicyVerdict`, `recordedClaimVerdict`에 남긴다. 증거 형식 버전 5 이전 기록으로 승인하려면 검증을 다시 실행해야 한다. 버전 5는 JUnit 스위트의 실패·오류 합계를 개별 테스트 기록으로 뒷받침할 수 있는지 검사한다. 시나리오 구성에는 스위트와 케이스, registry와 등록된 노드 파일이 포함된다. 실행 환경이나 인프라 상태가 달라지면 다시 검사한다.
 
 재연결 후 실행 ID를 모르면 `change_list(project=...)` 또는 아래 명령으로 찾는다. 체크아웃과 정책 경로가 모두 일치하는 보고서를 최근 수정 순으로 보여주며 읽을 수 없는 기록은 건너뛴다. 기본 10건이며 `hasMore`가 참이면 최대 50건까지 조회할 수 있다. 기준 커밋, 검사 목록과 동작 ID가 작업과 일치하는지 확인한다. `recordedState`는 마지막으로 저장된 상태이므로 현재 상태는 `change_status`로 조회한다.
 

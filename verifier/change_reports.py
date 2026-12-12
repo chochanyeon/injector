@@ -51,6 +51,7 @@ def _test_results(reports):
     for root in reports:
         if root.tag not in {"testsuite", "testsuites"}:
             raise ValueError("Expected JUnit XML")
+        _validate_junit_totals(root)
         for case in root.iter("testcase"):
             name = f"{case.get('classname', '')}#{case.get('name', '')}"
             result = "passed"
@@ -65,6 +66,25 @@ def _test_results(reports):
                 result = "flaky"
             cases[name].append((result, message, failure_type))
     return cases
+
+
+def _validate_junit_totals(root):
+    for suite in root.iter():
+        if suite.tag not in {"testsuite", "testsuites"}:
+            continue
+        for attribute, tags in (("failures", ("failure", "flakyFailure", "rerunFailure")),
+                                ("errors", ("error", "flakyError", "rerunError"))):
+            declared = suite.get(attribute)
+            if declared is None:
+                continue
+            try:
+                count = int(declared)
+            except ValueError:
+                raise ValueError(f"Invalid JUnit {attribute} total") from None
+            if count < 0:
+                raise ValueError(f"Invalid JUnit {attribute} total")
+            if count and count > sum(any(case.find(tag) is not None for tag in tags) for case in suite.iter("testcase")):
+                raise ValueError(f"JUnit {attribute} total exceeds the recorded test cases")
 
 
 def _observed_test(check, cases, code):

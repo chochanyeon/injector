@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from injector_core import sandbox
 from injector_core.observation import observe_http
 from injector_core.registry import RegistryError, runtime_directory
 from injector_core.runtime import _lock, prepare, stop
@@ -116,6 +117,41 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual([entry["attempt"] for entry in history["runs"]], [1, 2, 2])
             self.assertEqual(history["latest"], outputs[1]["runId"])
             self.assertEqual(dispatch("verifications", session=session, run=queued["runId"]), report)
+
+            baseline = self.project / "reviewed-baseline.json"
+            original = Path(outputs[0]["observation"]).read_bytes()
+            baseline.write_bytes(original)
+            replacement = json.loads(original)
+            replacement["calls"][0]["requestFields"]["/warehouse"] = "busan"
+
+            def change_source_before_admission(path, body):
+                if path.name == "request.json":
+                    baseline.write_text(json.dumps(replacement), encoding="utf-8")
+                return save(path, body)
+
+            save = sandbox._write
+            parameters = {"session": session, "scenario": scenario, "baseline": baseline, "request_id": "reviewed"}
+            with patch.object(sandbox, "_write", side_effect=change_source_before_admission):
+                admitted = dispatch("verify", **parameters)
+            replay = dispatch("verifications", session=session, run=admitted["runId"], wait_ms=15000)
+            self.assertEqual((replay["status"], replay["verdict"]), ("complete", "PASS"), replay)
+            self.assertEqual(Path(replay["baselineSnapshot"]).read_bytes(), original)
+            self.assertEqual(dispatch("verify", **parameters)["error"]["code"], "request_conflict")
+            baseline.write_bytes(original)
+            self.assertEqual(dispatch("verify", **parameters)["runId"], admitted["runId"])
+
+            def corrupt_snapshot_before_admission(path, body):
+                if path.name == "request.json":
+                    path.with_name("baseline.json").write_text(json.dumps(replacement), encoding="utf-8")
+                return save(path, body)
+
+            with patch.object(sandbox, "_write", side_effect=corrupt_snapshot_before_admission):
+                damaged = dispatch("verify", **{**parameters, "request_id": "damaged"})
+            failed = dispatch("verifications", session=session, run=damaged["runId"], wait_ms=15000)
+            self.assertEqual(failed["error"]["code"], "baseline_snapshot_changed", failed)
+            baseline.write_text("{}", encoding="utf-8")
+            invalid = dispatch("verify", **{**parameters, "request_id": "invalid"})
+            self.assertEqual(invalid["error"]["code"], "invalid_baseline", invalid)
         finally:
             dispatch("reset", session=session, confirm=True)
 

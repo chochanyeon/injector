@@ -62,6 +62,8 @@ python <injector>/injector.py sandbox restart-target --session <id> --scenario <
 
 버전 2 trace 시나리오는 headless 샌드박스를 띄운 뒤에도 선택할 수 있다. 버전 1은 기동할 때 `--scenario`로 HTTP 프록시를 주입한다. 이후 같은 경로에서 요청 데이터나 관측 필드를 바꿀 수 있다. 다른 HTTP 의존성을 관측하려면 `restart-target --scenario <file>`로 대상에 새 프록시를 주입하고 준비된 의존성을 유지한다. 검토한 기준 기록과 비교하려면 `--baseline <observation.json>`을 전달한다.
 
+Injector는 요청을 접수할 때 기준 기록을 검증하고 원본 바이트를 실행 폴더에 보관한다. 응답의 `baseline`은 원본 경로를 유지하고, `baselineSnapshot`과 `baselineSha256`도 반환한다. 비교에는 보관본을 사용한다. 원본 파일 내용이 바뀌면 새 요청 ID를 사용한다. 기존 결과는 계속 조회할 수 있다.
+
 ## 재시작, 취소, 진단
 
 ```text

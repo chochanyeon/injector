@@ -172,8 +172,10 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(self.status_cli(run)[1]["currentness"], "current")
         evidence = Path(run["evidencePath"]) / "report.json"
         saved = json.loads(evidence.read_text(encoding="utf-8"))
-        evidence.write_text(json.dumps({**saved, "evidenceVersion": 1}), encoding="utf-8")
-        self.assertIn("earlier evidence contract", self.status_cli(run)[1]["currentnessReason"])
+        evidence.write_text(json.dumps({**saved, "evidenceVersion": 4}), encoding="utf-8")
+        old = self.status_cli(run)[1]
+        self.assertIn("earlier evidence contract", old["currentnessReason"])
+        self.assertEqual((old["verdict"], old["recordedVerdict"]), ("inconclusive", "supported"))
         evidence.write_text(json.dumps(saved), encoding="utf-8")
         (self.project / "orders.txt").write_text("2", encoding="utf-8")
         status, report = self.status_cli(run)
@@ -313,6 +315,19 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(status, 1, report)
         self.assertEqual(report["claims"][0]["unsuccessfulChecks"], ["mutation"])
         self.assertEqual(report["claimVerdict"], "needs_attention")
+
+    def test_junit_totals_cannot_hide_failures_or_errors_in_a_partial_report(self):
+        self.configure(self.check("orders", "test", "dummy"))
+        for attribute in ("failures", "errors"):
+            with self.subTest(attribute=attribute):
+                self.replace_runner(f'<testsuites {attribute}="1"><testsuite>'
+                                    '<testcase classname="OrderTest" name="unique"/>'
+                                    '</testsuite></testsuites>', 0)
+                status, report = self.run_cli()
+                self.assertEqual(status, 1, report)
+                attempt = report["results"][0]["attempts"][0]
+                self.assertEqual(attempt["verdict"], "inconclusive")
+                self.assertIn(f"JUnit {attribute} total", attempt["reason"])
 
     def test_pit_separates_timeout_from_uncovered_mutation(self):
         self.replace_runner('<mutations>' + '<mutation status="TIMED_OUT"/><mutation status="NO_COVERAGE"/>' * 51

@@ -29,7 +29,7 @@ from .change_reports import MAX_REPORT_BYTES, evaluate_reports
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "regression", "mutation", "resilience", "scenario"}
-EVIDENCE_VERSION = 4
+EVIDENCE_VERSION = 5
 
 
 class VerificationError(ValueError):

@@ -62,6 +62,8 @@ A verification returns a `runId`. Poll that run for its verdict and evidence. `s
 
 A version 2 trace scenario can be selected after the headless sandbox is running. For version 1, start with `--scenario` to inject the HTTP proxy edge. Later runs may change request data or capture fields on that edge. If a scenario needs a different HTTP edge, `restart-target --scenario <file>` rewires the target and keeps its ready dependencies. Use `--baseline <observation.json>` for a parity verdict against a reviewed observation.
 
+Injector validates the baseline when accepting the request and saves its exact bytes under the run directory. The response keeps the source path in `baseline` and also returns `baselineSnapshot` and `baselineSha256`. The capture uses the saved copy. If the source contents change, submit a new request ID. Existing results remain readable.
+
 ## Restart, cancel, and diagnose
 
 ```text

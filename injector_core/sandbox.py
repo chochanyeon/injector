@@ -19,7 +19,7 @@ import psutil
 
 from . import runtime, sandbox_inventory
 from .observation import _plan_observation, _write_artifact
-from .observation_contract import MAX_OBSERVATION_BYTES, read_document
+from .observation_contract import MAX_OBSERVATION_BYTES, decode_document, read_document, read_document_bytes
 from .registry import (RegistryError, SourceProjectError, load_registry, partitioned_runtime_directory, registry_path,
                        runtime_directory, source_project)
 from .resolution import _SECRET_NAME
@@ -691,9 +691,11 @@ def _run_directories(directory, excluding=()):
 
 
 def _run_record(run, pending):
-    return {"runId": run.name, "attempt": pending["attempt"], "scenario": pending["scenario"],
-            "baseline": pending["baseline"], "createdAt": pending["createdAt"],
-            **(_read(run / "result.json") or {"status": "queued"})}
+    result = {"runId": run.name, "attempt": pending["attempt"], "scenario": pending["scenario"],
+              "baseline": pending.get("baselineSource", pending["baseline"]), "createdAt": pending["createdAt"]}
+    if pending.get("baselineSha256"):
+        result.update(baselineSnapshot=str(run / "baseline.json"), baselineSha256=pending["baselineSha256"])
+    return {**result, **(_read(run / "result.json") or {"status": "queued"})}
 
 
 def _attempt_verifications(session, directory, attempt, only=None):
@@ -786,7 +788,16 @@ def _capture_run(observation, data, plan, run, pending):
         capture = observation.recording_with(active)
     else:
         capture = nullcontext()
-    baseline = read_document(Path(pending["baseline"]), "observation") if pending["baseline"] else None
+    baseline = None
+    if pending["baseline"]:
+        snapshot = run / "baseline.json"
+        runtime._artifact_path(run, snapshot)
+        if not pending.get("baselineSha256") or not snapshot.is_file():
+            raise SandboxError("baseline_snapshot_missing", "submit a new verification request with the reviewed baseline")
+        content = read_document_bytes(snapshot, "observation")
+        if sha256(content).hexdigest() != pending["baselineSha256"]:
+            raise SandboxError("baseline_snapshot_changed", "the saved baseline no longer matches the request")
+        baseline = decode_document(content.decode("utf-8"), "observation")
     with capture:
         recording = active.capture(plan)
     destination = run / "observation.json"
@@ -850,12 +861,24 @@ def verify(session, baseline=None, scenario=None, request_id=None, allowed_scena
             document = read_document(path, "scenario")
         except (OSError, ValueError) as error:
             raise SandboxError("invalid_scenario", str(error)) from error
-        value = {"scenario": str(path), "baseline": str(Path(baseline).resolve()) if baseline else None, "document": document}
+        value = {"scenario": str(path), "baseline": None, "document": document}
+        baseline_source = str(Path(baseline).resolve()) if baseline else None
+        if baseline:
+            try:
+                baseline_bytes = read_document_bytes(Path(baseline_source), "observation")
+                decode_document(baseline_bytes.decode("utf-8"), "observation")
+            except (OSError, ValueError) as error:
+                raise SandboxError("invalid_baseline", str(error)) from error
+            value["baselineSha256"] = sha256(baseline_bytes).hexdigest()
         run_id = sha256(f"{session.attempt}:{request_id}".encode()).hexdigest()[:32] if request_id else uuid.uuid4().hex
         run = session.attempt_directory / "verifications" / run_id
         runtime._artifact_path(session.directory, run)
+        snapshot = run / "baseline.json"
+        if baseline:
+            # Older workers also read the preserved bytes using the existing baseline field.
+            value.update(baseline=str(snapshot), baselineSource=baseline_source)
         if existing := _read(run / "request.json"):
-            if any(existing[key] != value[key] for key in value):
+            if any(existing.get(key) != item for key, item in value.items()):
                 raise SandboxError("request_conflict", "the verification request ID already identifies different inputs")
             return _run_record(run, existing)
         if not session.state.get("verificationRuns") or not _worker_alive(session.state) or _status(session)["status"] != "ready":
@@ -865,6 +888,10 @@ def verify(session, baseline=None, scenario=None, request_id=None, allowed_scena
             if (edge.get("dependency"), edge.get("endpoint")) != (document["dependency"], document["dependencyEndpoint"]):
                 raise SandboxError("scenario_rewire_required", "restart the target with this HTTP scenario first")
         run.mkdir(parents=True, exist_ok=True)
+        if baseline:
+            runtime._artifact_path(run, snapshot)
+            with open(snapshot, "wb", opener=_private_file) as stream:
+                stream.write(baseline_bytes)
         request = {**value, "attempt": session.attempt, "createdAt": _now()}
         _write(run / "request.json", request)
         return _run_record(run, request)

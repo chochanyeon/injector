@@ -66,11 +66,15 @@ def decode_document(content, kind):
     return validate_document(_parse_json(content), kind)
 
 
-def read_document(path, kind):
+def read_document_bytes(path, kind):
     if not path.is_file():
         raise RegistryError(f"select an existing {_document_name(kind)} file")
     with path.open("rb") as stream:
         content = stream.read(MAX_OBSERVATION_BYTES + 1)
     if len(content) > MAX_OBSERVATION_BYTES:
         raise RegistryError(f"{_document_name(kind)} exceeds the 2 MiB file limit")
-    return decode_document(content.decode("utf-8"), kind)
+    return content
+
+
+def read_document(path, kind):
+    return decode_document(read_document_bytes(path, kind).decode("utf-8"), kind)
