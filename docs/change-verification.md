@@ -21,6 +21,8 @@ In Codex CLI, register the entry with `codex mcp add verifier -- <command> <args
 
 ## Policy
 
+For a Gradle checkout, run `python injector.py verify-change init --project PROJECT` to discover wrappers and conventional JVM test sources. Select a build with `--build-root` if the checkout has several wrappers. The command prints a `draftPolicy` with per-module report patterns without running builds. Review the reported source sets, test tasks and XML paths before saving the policy. The plugin's `initialize-verifier-policy` skill guides the review and helps add PIT, service scenarios and explicit dependencies.
+
 Each check sets a unique `id` and a `kind`. For command-based checks, declare platform argument arrays under `command.posix` and `command.windows`, checkout-relative XML report patterns under `reports`, and an optional `timeoutSeconds`. Use a clean report location. For repeated Gradle tests, disable cached outcomes and force re-execution.
 
 Each report pattern must match at least one fresh XML file. Declare a separate pattern for each required module. A wildcard shared by several modules can match while one module is missing.

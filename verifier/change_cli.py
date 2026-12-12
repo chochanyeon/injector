@@ -16,10 +16,13 @@ def main(argv):
 
     parser = argparse.ArgumentParser(prog="injector.py verify-change", description=__doc__)
     operations = parser.add_subparsers(dest="action", required=True)
-    for action in ("plan", "run", "status", "cancel", "mcp"):
+    for action in ("init", "plan", "run", "status", "cancel", "mcp"):
         command = operations.add_parser(action)
         command.add_argument("--project", type=Path, default=Path.cwd())
-        command.add_argument("--policy", type=Path, required=True)
+        if action == "init":
+            command.add_argument("--build-root", help="Gradle build root relative to the checkout")
+        else:
+            command.add_argument("--policy", type=Path, required=True)
         if action in {"plan", "run"}:
             command.add_argument("--base")
             command.add_argument("--claim")
@@ -32,6 +35,12 @@ def main(argv):
             command.add_argument("run_id")
     args = parser.parse_args(argv)
     try:
+        if args.action == "init":
+            from .change_onboarding import draft_policy
+
+            report = draft_policy(args.project, args.build_root)
+            print(json.dumps(report))
+            return int("draftPolicy" not in report)
         strict = args.action not in {"status", "cancel"}
         project, policy = args.project.resolve(strict=strict), args.policy.resolve(strict=strict)
         if args.action == "mcp":

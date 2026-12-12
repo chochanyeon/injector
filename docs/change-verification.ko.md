@@ -21,6 +21,8 @@ Codex CLI에서는 `codex mcp add verifier -- <command> <args...>`에 생성된 
 
 ## 정책
 
+Gradle 체크아웃에서 `python injector.py verify-change init --project PROJECT`를 실행하면 래퍼와 일반적인 JVM 테스트 소스를 찾는다. 래퍼가 여러 개라면 `--build-root`로 빌드를 선택한다. 빌드를 실행하지 않고 모듈별 보고서 패턴을 담은 `draftPolicy`를 출력한다. 소스 세트, 테스트 태스크와 XML 경로를 확인한 뒤 정책을 저장한다. 플러그인의 `initialize-verifier-policy` 스킬이 검토와 PIT, 서비스 시나리오, 의존성 추가를 안내한다.
+
 검사마다 고유한 `id`와 `kind`를 지정한다. 명령 기반 검사에는 `command.posix`와 `command.windows` 인자 배열, 체크아웃 기준 `reports` XML 패턴, 선택 항목인 `timeoutSeconds`를 지정한다. 실행 전 비어 있는 보고서 경로를 사용한다. Gradle 반복 테스트는 캐시를 끄고 태스크를 다시 실행하도록 설정한다.
 
 각 보고서 패턴은 새 XML 파일을 하나 이상 찾아야 한다. 필수 모듈마다 별도 패턴을 지정한다. 여러 모듈을 한 와일드카드로 지정하면 일부 모듈의 보고서가 빠져도 패턴에 일치할 수 있다.

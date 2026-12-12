@@ -289,6 +289,27 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(run["impact"]["unmappedPaths"], ["settings.gradle"])
         self.assertEqual(run["impact"]["fallback"], "unmapped_paths")
 
+    def test_init_drafts_each_modules_report_without_executing_gradle(self):
+        for name in ("gradlew", "gradlew.bat", "orders/src/test/java/OrdersTest.java",
+                     "payments/src/test/kotlin/PaymentsTest.kt", "tools/gradlew",
+                     "tools/src/test/java/ToolTest.java"):
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("wrappers must stay unexecuted", encoding="utf-8")
+        entry = [sys.executable, str(INJECTOR), "verify-change", "init", "--project", str(self.project)]
+        ambiguous = subprocess.run(entry, capture_output=True, text=True, timeout=15)
+        self.assertEqual(ambiguous.returncode, 1, ambiguous.stderr)
+        self.assertEqual(json.loads(ambiguous.stdout)["buildRoots"], [".", "tools"])
+        report = json.loads(subprocess.check_output([*entry, "--build-root", "."], text=True, timeout=15))
+        self.assertEqual(report["state"], "review_required")
+        check = report["draftPolicy"]["checks"][0]
+        self.assertEqual(check["reports"], ["orders/build/test-results/test/TEST-*.xml",
+                                             "payments/build/test-results/test/TEST-*.xml"])
+        self.assertEqual(check["command"]["windows"][0], "gradlew.bat")
+        self.policy.write_text(json.dumps(report["draftPolicy"]), encoding="utf-8")
+        plan = json.loads(subprocess.check_output([sys.executable, *self.cli("plan")], text=True, timeout=15))
+        self.assertEqual(plan["checks"], [{"id": "gradle-tests", "kind": "test"}])
+
     def test_resilience_removes_only_its_own_fault_after_a_failed_command(self):
         requests = []
 
