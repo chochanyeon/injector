@@ -69,7 +69,7 @@ def register_tools(server, project, policy, select_project=None):
 
     @server.tool(annotations=read_only)
     def change_evidence(run_id: str, project: str | None = None) -> dict[str, Any]:
-        """Read the result, check evidence directories, and snapshot identifiers after reconnection."""
+        """Read evidence after reconnection and check whether it still applies to this checkout and policy."""
         return status(run_id, project)
 
     @server.tool()

@@ -22,6 +22,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "regression", "mutation", "resilience", "scenario"}
+EVIDENCE_VERSION = 2
 MAX_REPORT_BYTES = 16 * 1024 * 1024
 ASSERTION_TYPES = {"AssertionError", "AssertionFailedError", "ComparisonFailure", "MultipleFailuresError"}
 
@@ -145,14 +146,21 @@ def describe(project, policy, base=None, selected=None, claim=None):
         if check["kind"] != "scenario" and platform not in check["command"]:
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
     needs_base = any(check["kind"] in {"regression", "scenario"} for check in chosen)
+    head = git(project, "rev-parse", "HEAD").decode().strip()
     if needs_base and not base:
-        upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
-        base = git(project, "merge-base", "HEAD", upstream).decode().strip()
+        try:
+            upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
+            base = git(project, "merge-base", head, upstream).decode().strip()
+        except VerificationError:
+            raise VerificationError("Set --base or the MCP base argument to the task's comparison commit") from None
+        if base == head and not _changed_paths(project, head):
+            raise VerificationError("The checkout already matches its upstream baseline. Specify an earlier comparison commit.")
     if base:
         base = git(project, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
     return {
-        "schemaVersion": 1, "state": "planned", "project": str(project), "policy": str(policy),
-        "policySha256": digest, "base": base, "head": git(project, "rev-parse", "HEAD").decode().strip(),
+        "schemaVersion": 1, "evidenceVersion": EVIDENCE_VERSION,
+        "state": "planned", "project": str(project), "policy": str(policy),
+        "policySha256": digest, "base": base, "head": head, "inputSha256": _scenario_inputs(chosen),
         "claim": claim, "checks": [{"id": check["id"], "kind": check["kind"]} for check in chosen],
     }
 
@@ -161,14 +169,64 @@ def _paths(output):
     return {os.fsdecode(name) for name in output.split(b"\0") if name}
 
 
-def snapshot(plan, destination):
+def _changed_paths(project, head):
+    return _paths(git(project, "diff", "--no-renames", "--name-only", "-z", head)) | _paths(
+        git(project, "ls-files", "--others", "--exclude-standard", "-z", "--", ".",
+            ":(exclude,glob)**/.local/injector/**"))
+
+
+def _file_hash(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _scenario_inputs(checks):
+    from injector_core.observation_contract import read_document
+    from injector_core.registry import _parse_json, _read_registry, node_file_path
+
+    fingerprints = {}
+    seen = set()
+
+    def registry_inputs(registry):
+        registry = registry.resolve(strict=True)
+        if registry in seen:
+            return
+        seen.add(registry)
+        data = _parse_json(_read_registry(registry))
+        if not isinstance(data, dict):
+            raise VerificationError(f"Expected a registry object: {registry.name}")
+        add(registry)
+        for name in data.get("nodeFiles", []):
+            add(node_file_path(registry, name))
+        for entry in data.get("imports", {}).values():
+            registry_inputs(registry.parent / entry["registry"].replace("\\", "/"))
+
+    def add(path):
+        path = path.resolve(strict=True)
+        fingerprints[str(path)] = _file_hash(path)
+
+    for check in checks:
+        if check["kind"] != "scenario":
+            continue
+        suite = Path(check["suite"])
+        add(suite)
+        for case in read_document(suite, "suite")["cases"]:
+            add(suite.parent / case["scenario"])
+        registry_inputs(Path(check["registry"]))
+    return fingerprints
+
+
+def snapshot(plan, destination=None):
     project = Path(plan["project"])
     head = plan["head"]
     if git(project, "ls-files", "-u"):
         raise VerificationError("Resolve Git index conflicts before verification")
-    changed = _paths(git(project, "diff", "--no-renames", "--name-only", "-z", head)) | _paths(
-        git(project, "ls-files", "--others", "--exclude-standard", "-z"))
-    destination.mkdir()
+    changed = _changed_paths(project, head)
+    if destination is not None:
+        destination.mkdir()
     digest = hashlib.sha256(head.encode())
     for name in sorted(changed):
         source = _inside(project, name)
@@ -176,18 +234,44 @@ def snapshot(plan, destination):
             raise VerificationError(f"Snapshot requires an ordinary file: {name}")
         digest.update(os.fsencode(name) + b"\0")
         if source.is_file():
-            target = destination / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-            with target.open("rb") as stream:
-                file_digest = hashlib.sha256()
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    file_digest.update(chunk)
+            target = source
+            if destination is not None:
+                target = destination / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
             executable = bool(target.stat().st_mode & 0o111)
-            digest.update(bytes([executable]) + file_digest.digest())
+            digest.update(bytes([executable]) + bytes.fromhex(_file_hash(target)))
         else:
             digest.update(b"deleted\0")
     return sorted(changed), digest.hexdigest()
+
+
+def _current_verdict(report):
+    def stale(reason, currentness="stale"):
+        return {**report, "recordedVerdict": report["verdict"], "verdict": "inconclusive",
+                "currentness": currentness, "currentnessReason": reason}
+
+    if report.get("state") != "complete":
+        return report
+    if report.get("evidenceVersion") != EVIDENCE_VERSION:
+        return stale("Run used an earlier evidence contract")
+    try:
+        project = Path(report["project"])
+        if git(project, "rev-parse", "HEAD").decode().strip() != report["head"]:
+            return stale("Checkout HEAD changed")
+        policy = Path(report["policy"])
+        if _file_hash(policy) != report["policySha256"]:
+            return stale("Verification policy changed")
+        if report["inputSha256"]:
+            selected = {item["id"] for item in report["checks"]}
+            checks, _ = load_policy(policy)
+            if _scenario_inputs([check for check in checks if check["id"] in selected]) != report["inputSha256"]:
+                return stale("Scenario configuration changed")
+        if snapshot(report)[1] != report["candidateSha256"]:
+            return stale("Working tree changed")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return stale(str(error), "unknown")
+    return {**report, "currentness": "current"}
 
 
 def _checkout(project, revision, path, overlay=None, changes=()):
@@ -482,6 +566,8 @@ def run_checks(run):
         if digest != plan["policySha256"]:
             raise VerificationError("Policy changed after planning. Start a new run.")
         by_id = {check["id"]: check for check in checks}
+        if _scenario_inputs([by_id[item["id"]] for item in plan["checks"]]) != plan.get("inputSha256"):
+            raise VerificationError("Scenario inputs changed after planning. Start a new run.")
         for item in plan["checks"]:
             _cancelled(run)
             check = by_id[item["id"]]
@@ -503,16 +589,22 @@ def run_checks(run):
     finally:
         shutil.rmtree(run / "inputs", ignore_errors=True)
     write_json(report_path, plan)
-    return plan
+    return _current_verdict(plan)
 
 
-def prepare_run(storage, plan):
+def prepare_run(storage, plan, *, save_inputs=False):
     run = storage / uuid4().hex
     run.mkdir(parents=True, mode=0o700)
     try:
         changed, fingerprint = snapshot(plan, run / "inputs")
-        write_json(run / "report.json", {**plan, "state": "queued", "runId": run.name, "evidencePath": str(run),
-                                        "changedFiles": changed, "candidateSha256": fingerprint})
+        report = {**plan, "state": "queued", "runId": run.name, "evidencePath": str(run),
+                  "changedFiles": changed, "candidateSha256": fingerprint}
+        if save_inputs:
+            report["candidateInputs"] = {"archive": "candidate-inputs.zip", "deleted": [
+                name for name in changed if not (run / "inputs" / name).is_file()
+            ]}
+            shutil.make_archive(str(run / "candidate-inputs"), "zip", run / "inputs")
+        write_json(run / "report.json", report)
     except (OSError, ValueError, subprocess.SubprocessError):
         shutil.rmtree(run, ignore_errors=True)
         raise
@@ -539,7 +631,7 @@ def start_run(storage, plan):
         shutil.rmtree(run / "inputs", ignore_errors=True)
         write_json(run / "report.json", {**read_json(run / "report.json"), "state": "blocked",
                                         "verdict": "inconclusive", "reason": str(error)})
-    return read_json(run / "report.json")
+    return _current_verdict(read_json(run / "report.json"))
 
 
 def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
@@ -554,7 +646,7 @@ def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
         if report["project"] != str(project) or report["policy"] != str(policy):
             raise VerificationError("Unknown verification run")
         if report["state"] not in {"queued", "running"}:
-            return report
+            return _current_verdict(report)
         if cancel:
             (run / "cancel").touch()
             return {**report, "cancelRequested": True}
@@ -567,7 +659,7 @@ def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
             report = read_json(run / "report.json")
             if report["state"] in {"queued", "running"}:
                 report.update(state="blocked", verdict="inconclusive", reason="Worker exited. See worker.log.")
-            return report
+            return _current_verdict(report)
         if time.monotonic() >= deadline:
             return report
         time.sleep(0.2)

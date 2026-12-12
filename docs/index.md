@@ -87,6 +87,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-720](work-items/T-720.md) | Project check and verify entry points | Shared local and CI commands with evidence | Implemented · [Commands](../README.md#check-and-verify-the-repository) | Local and CI verification |
 | [T-730](work-items/T-730.md) | Proactive verification of code changes | Baseline comparison, mutations, faults and repeated tests | Implemented · [Setup and policy](change-verification.md) | [Verification and limits](work-items/T-730.md#verification) |
 | [T-740](work-items/T-740.md) | Verification verdict reliability | Stable assertion reproduction and complete evidence | Implemented | [Test results](work-items/T-740.md#verification) |
+| [T-750](work-items/T-750.md) | Evidence applicability | Checkout, policy, scenario inputs and optional source archive | Implemented | [Test results](work-items/T-750.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

@@ -24,11 +24,14 @@ def main(argv):
             command.add_argument("--base")
             command.add_argument("--claim")
             command.add_argument("--check", action="append")
+        if action == "run":
+            command.add_argument("--save-inputs", action="store_true", help="Keep a ZIP of the uncommitted candidate files")
         if action in {"status", "cancel"}:
             command.add_argument("run_id")
     args = parser.parse_args(argv)
     try:
-        project, policy = args.project.resolve(strict=True), args.policy.resolve(strict=True)
+        strict = args.action not in {"status", "cancel"}
+        project, policy = args.project.resolve(strict=strict), args.policy.resolve(strict=strict)
         if args.action == "mcp":
             from .change_mcp import serve
 
@@ -38,7 +41,7 @@ def main(argv):
         if args.action in {"plan", "run"}:
             report = describe(project, policy, args.base, args.check, args.claim)
             if args.action == "run":
-                report = run_checks(prepare_run(storage, report))
+                report = run_checks(prepare_run(storage, report, save_inputs=args.save_inputs))
         else:
             report = get_run(storage, args.run_id, project, policy, cancel=args.action == "cancel")
         print(json.dumps(report))

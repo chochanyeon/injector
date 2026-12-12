@@ -10,6 +10,7 @@ import sys
 import tempfile
 from threading import Thread
 import unittest
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,6 +99,11 @@ class ChangeVerificationTest(unittest.TestCase):
                                 env=self.env, capture_output=True, text=True, timeout=60)
         return result.returncode, json.loads(result.stdout)
 
+    def status_cli(self, run):
+        result = subprocess.run([sys.executable, *self.cli("status", run["runId"])],
+                                env=self.env, capture_output=True, text=True, timeout=15)
+        return result.returncode, json.loads(result.stdout)
+
     def test_regression_uses_the_same_test_in_both_snapshots_and_keeps_the_checkout_intact(self):
         self.configure(self.regression())
         status, report = self.run_cli("--claim", "Each order is created once.")
@@ -127,6 +133,54 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(report["results"][0]["verdict"], "inconclusive")
         self.assertIn("identical", report["results"][0]["reason"])
         self.assertFalse(Path(self.env["VERIFIER_TEST_COUNTER"]).exists())
+
+    def test_status_qualifies_evidence_after_checkout_or_policy_changes(self):
+        check = self.check("orders", "test", "dummy")
+        self.configure(check)
+        status, run = self.run_cli()
+        self.assertEqual(status, 0, run)
+        self.assertEqual(self.status_cli(run)[1]["currentness"], "current")
+        runtime = self.project / "fixtures/.local/injector"
+        runtime.mkdir(parents=True)
+        (runtime / "runtime.lock").touch()
+        self.assertEqual(self.status_cli(run)[1]["currentness"], "current")
+        (self.project / "orders.txt").write_text("2", encoding="utf-8")
+        status, report = self.status_cli(run)
+        self.assertEqual((status, report["currentness"], report["verdict"], report["recordedVerdict"]),
+                         (1, "stale", "inconclusive", "supported"))
+        self.configure({**check, "timeoutSeconds": 20})
+        self.assertIn("policy changed", self.status_cli(run)[1]["currentnessReason"])
+        self.policy.unlink()
+        self.assertEqual(self.status_cli(run)[1]["currentness"], "unknown")
+
+    def test_archive_retains_uncommitted_files_and_deletions_on_request(self):
+        (self.project / "receipt.txt").write_text("receipt", encoding="utf-8")
+        self.git("add", "receipt.txt")
+        self.git("commit", "-qm", "Add receipt")
+        (self.project / "receipt.txt").unlink()
+        self.configure(self.check("orders", "test", "dummy"))
+        status, run = self.run_cli("--save-inputs")
+        self.assertEqual(status, 0, run)
+        self.assertEqual(run["candidateInputs"]["deleted"], ["receipt.txt"])
+        archive = Path(run["evidencePath"]) / run["candidateInputs"]["archive"]
+        with ZipFile(archive) as inputs:
+            self.assertEqual(inputs.read("orders.txt"), b"1")
+            self.assertIn("regression_test.py", inputs.namelist())
+            self.assertNotIn("receipt.txt", inputs.namelist())
+
+    def test_implicit_baseline_rejects_clean_checkout_already_in_upstream(self):
+        self.git("add", ".")
+        self.git("commit", "-qm", "Fix")
+        branch = self.git("branch", "--show-current").strip()
+        self.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+        self.git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        self.git("config", f"branch.{branch}.remote", "origin")
+        self.git("config", f"branch.{branch}.merge", f"refs/heads/{branch}")
+        self.configure(self.regression())
+        result = subprocess.run([sys.executable, *self.cli("plan")], env=self.env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("earlier comparison commit", json.loads(result.stdout)["reason"])
 
     def test_inconsistent_regression_is_flaky(self):
         self.configure(self.regression("flaky"))
