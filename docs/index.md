@@ -91,6 +91,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-760](work-items/T-760.md) | Evidence per behavior claim | Policy bindings, missing checks and incomplete runs | Implemented | [Test results](work-items/T-760.md#verification) |
 | [T-770](work-items/T-770.md) | Impact-based check selection | Git changes and reviewed module dependencies | Implemented | [Test results](work-items/T-770.md#verification) |
 | [T-780](work-items/T-780.md) | Verification policy onboarding | Read-only Gradle discovery and onboarding skill | Implemented | [Test results](work-items/T-780.md#verification) |
+| [T-790](work-items/T-790.md) | Completion gate | Current evidence for the required policy or claim | Implemented | [Test results](work-items/T-790.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

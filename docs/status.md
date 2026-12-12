@@ -72,6 +72,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Evidence per claim | Implemented | Approved behavior claims declare required checks. Focused executions report both claim and full policy outcomes. | [T-760](work-items/T-760.md) |
 | Impact-based check selection | Implemented | Recommends checks with reasons and keeps full-policy completion distinct from a focused run. | [T-770](work-items/T-770.md) |
 | Verification policy onboarding | Implemented | Discovers Gradle wrappers and JVM test sources, then drafts per-module test report paths for review. | [T-780](work-items/T-780.md) |
+| Completion gate | Implemented | CLI and MCP recheck the current evidence before accepting completion for a full policy or a selected claim. | [T-790](work-items/T-790.md) |
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |

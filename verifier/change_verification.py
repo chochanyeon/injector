@@ -752,5 +752,26 @@ def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
         time.sleep(0.2)
 
 
+def check_completion(report, claim_id=None):
+    decision = {"schemaVersion": 1, "runId": report["runId"], "state": report["state"],
+                "scope": "claim" if claim_id is not None else "policy", "verdict": "needs_attention"}
+    if claim_id is not None:
+        decision["claimId"] = claim_id
+    if report["state"] != "complete":
+        return {**decision, "reason": report.get("reason", "Verification has not completed")}
+    decision["currentness"] = report["currentness"]
+    if report["currentness"] != "current":
+        return {**decision, "reason": report["currentnessReason"]}
+    if claim_id is not None:
+        for claim in report["claims"]:
+            if claim["id"] == claim_id:
+                return {**decision, "verdict": claim["verdict"], "missingChecks": claim["missingChecks"],
+                        "unsuccessfulChecks": claim["unsuccessfulChecks"]}
+        return {**decision, "reason": "This run has no evidence for the requested claim"}
+    return {**decision, "verdict": report["policyVerdict"], "missingChecks": report["missingPolicyChecks"],
+            "unsuccessfulChecks": [item["id"] for item in report["results"]
+                                   if item["verdict"] not in {"passed", "proved"}]}
+
+
 def storage_root():
     return Path(os.environ.get("INJECTOR_VERIFIER_DATA", ROOT / ".local" / "cv")).resolve()

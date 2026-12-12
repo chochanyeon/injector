@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from .change_verification import describe, get_run, prepare_run, run_checks, storage_root
+from .change_verification import check_completion, describe, get_run, prepare_run, run_checks, storage_root
 
 
 def main(argv):
@@ -16,7 +16,7 @@ def main(argv):
 
     parser = argparse.ArgumentParser(prog="injector.py verify-change", description=__doc__)
     operations = parser.add_subparsers(dest="action", required=True)
-    for action in ("init", "plan", "run", "status", "cancel", "mcp"):
+    for action in ("init", "plan", "run", "status", "cancel", "gate", "mcp"):
         command = operations.add_parser(action)
         command.add_argument("--project", type=Path, default=Path.cwd())
         if action == "init":
@@ -31,8 +31,10 @@ def main(argv):
             command.add_argument("--affected", action="store_true", help="Select checks for the changed paths")
         if action == "run":
             command.add_argument("--save-inputs", action="store_true", help="Keep a ZIP of the uncommitted candidate files")
-        if action in {"status", "cancel"}:
+        if action in {"status", "cancel", "gate"}:
             command.add_argument("run_id")
+        if action == "gate":
+            command.add_argument("--claim-id", help="Check one behavior claim instead of the full policy")
     args = parser.parse_args(argv)
     try:
         if args.action == "init":
@@ -41,7 +43,7 @@ def main(argv):
             report = draft_policy(args.project, args.build_root)
             print(json.dumps(report))
             return int("draftPolicy" not in report)
-        strict = args.action not in {"status", "cancel"}
+        strict = args.action not in {"status", "cancel", "gate"}
         project, policy = args.project.resolve(strict=strict), args.policy.resolve(strict=strict)
         if args.action == "mcp":
             from .change_mcp import serve
@@ -55,6 +57,8 @@ def main(argv):
                 report = run_checks(prepare_run(storage, report, save_inputs=args.save_inputs))
         else:
             report = get_run(storage, args.run_id, project, policy, cancel=args.action == "cancel")
+            if args.action == "gate":
+                report = check_completion(report, args.claim_id)
         print(json.dumps(report))
         return int(report.get("verdict") not in {None, "supported"})
     except (ImportError, OSError, ValueError, subprocess.SubprocessError) as error:

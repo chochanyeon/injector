@@ -310,6 +310,26 @@ class ChangeVerificationTest(unittest.TestCase):
         plan = json.loads(subprocess.check_output([sys.executable, *self.cli("plan")], text=True, timeout=15))
         self.assertEqual(plan["checks"], [{"id": "gradle-tests", "kind": "test"}])
 
+    def test_gate_requires_current_evidence_for_the_requested_scope(self):
+        self.configure(self.check("orders", "test", "dummy"), self.check("payments", "test", "dummy"),
+                       claims=[self.order_claim("orders")])
+        def gate(run, *options):
+            result = subprocess.run([sys.executable, *self.cli("gate", run["runId"], *options)],
+                                    env=self.env, capture_output=True, text=True, timeout=15)
+            return result.returncode, json.loads(result.stdout)
+
+        code, focused = self.run_cli("--claim-id", "order-once")
+        self.assertEqual(code, 0, focused)
+        code, decision = gate(focused)
+        self.assertEqual((code, decision["verdict"], decision["missingChecks"]), (1, "incomplete", ["payments"]))
+        self.assertEqual(gate(focused, "--claim-id", "order-once")[0], 0)
+        code, full = self.run_cli()
+        self.assertEqual(code, 0, full)
+        self.assertEqual(gate(full)[0], 0)
+        (self.project / "orders.txt").write_text("2", encoding="utf-8")
+        code, decision = gate(full)
+        self.assertEqual((code, decision["currentness"]), (1, "stale"))
+
     def test_resilience_removes_only_its_own_fault_after_a_failed_command(self):
         requests = []
 
@@ -414,6 +434,9 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertEqual(saved["candidateSha256"], result["candidateSha256"])
             self.assertEqual(saved["claimVerdict"], "supported")
             self.assertEqual(saved["policyVerdict"], "incomplete")
+            self.assertEqual((await call(client, "change_gate", {"run_id": run["runId"]}))["verdict"], "incomplete")
+            gate = await call(client, "change_gate", {"run_id": run["runId"], "claim_id": "order-once"})
+            self.assertEqual(gate["verdict"], "supported", gate)
             slow = await call(client, "change_run", {"base": self.base, "checks": ["slow"]})
             await call(client, "change_cancel", {"run_id": slow["runId"]})
             stopped = await call(client, "change_status", {"run_id": slow["runId"], "wait_ms": 10000})

@@ -53,6 +53,12 @@ Replace `BASE_COMMIT` with the task baseline or the PR merge base. When omitted,
 
 When a clean checkout has already been pushed to its tracking branch, specify the task's earlier baseline. At handoff, use `change_evidence` or CLI `status` to check applicability. A different HEAD, working tree, policy, or recorded scenario configuration leaves the current verdict inconclusive. `recordedVerdict` preserves the historical result. Scenario configuration includes the suite, its cases and registries, and registered node files. Environment and infrastructure state require a fresh run when they change.
 
+Before completion, pass the saved run ID to `change_gate` or run the following in the same checkout. The default gate requires current evidence for the entire policy. Use `--claim-id` or MCP `claim_id` only when checking a single behavior. CI can use the command's exit code and retain the original run as evidence.
+
+```sh
+python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/to/project --policy /path/to/policy.json
+```
+
 The CLI's optional `--save-inputs` keeps a ZIP of the uncommitted candidate files. For a local reproduction, check out the recorded `head`, extract the files and apply `candidateInputs.deleted`. Keep this source archive local unless it is approved for sharing.
 
 The runner snapshots tracked changes and unignored new files into disposable checkouts. Resolve index conflicts first. Projects containing Git submodules or modified symlinks are unsupported. Reports identify the source commit, candidate fingerprint, policy hash, selected checks, observations, and logs. By default, these files live under the Injector checkout's `.local/cv/`. The CLI exits with 0 for supported evidence, 1 for incomplete or unsuccessful verification, or 2 for a setup or planning error. For a full CI gate, omit `--check`, `--claim-id` and `--affected`.
