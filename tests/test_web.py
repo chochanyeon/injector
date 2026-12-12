@@ -71,26 +71,26 @@ class WebTests(unittest.TestCase):
                     'Config': {'Labels': {'com.docker.compose.project': project, 'com.docker.compose.service': 'db',
                                           'com.docker.compose.oneoff': oneoff}}}
 
-        listing = json.dumps([row('one'), row('other', project='foreign'), row('task', oneoff='True')])
-
         def selected(health, state='running'):
-            return ['one other task', listing, json.dumps([row('one', state=state, health=health)])]
+            return ['one other task', json.dumps([row('one', state=state, health=health),
+                                                  row('other', project='foreign'), row('task', oneoff='True')])]
 
         def inspect(health, payload):
             with patch('injector_core.runtime._podman', side_effect=selected(health)) as podman:
                 status, response = self.request(endpoint, payload, headers)
                 self.assertEqual(status, 200)
-                args = podman.call_args_list[-1].args[0]
-                self.assertEqual(args[0], 'inspect')
-                self.assertEqual(args[-1:], ['one'])
-                self.assertNotIn('other', args)
-                self.assertNotIn('task', args)
-                return json.loads(response)['containers'][0]['status']
+                self.assertEqual([call.args[0][0] for call in podman.call_args_list], ['ps', 'inspect'])
+                containers = json.loads(response)['containers']
+                self.assertEqual([item['id'] for item in containers], ['one'])
+                return containers[0]['status']
         health_plan = {**body, 'variants': {'dependency': 'health'}}
         for health, expected in [('starting', 'waiting'), ('healthy', 'ready'), ('unhealthy', 'unhealthy'), ('none', 'no-healthcheck')]:
             self.assertEqual(inspect(health, health_plan), expected)
         with patch('injector_core.runtime._ready', return_value=False):
             self.assertEqual(inspect('healthy', body), 'waiting')
+        with patch('injector_core.runtime._ready', return_value=True) as probe:
+            self.assertEqual(inspect('unhealthy', body), 'unhealthy')
+            probe.assert_not_called()
         with patch('injector_core.runtime._podman', return_value=''):
             self.assertEqual(json.loads(self.request(endpoint, body, headers)[1])['containers'][0]['status'], 'absent')
         with patch('injector_core.runtime._podman', side_effect=['plain other', json.dumps([

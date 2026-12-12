@@ -159,6 +159,12 @@ class ChangeVerificationTest(unittest.TestCase):
         status, report = self.status_cli(run)
         self.assertEqual((status, report["currentness"], report["verdict"], report["recordedVerdict"]),
                          (1, "stale", "inconclusive", "supported"))
+        self.assertEqual(report["checksVerdict"], "inconclusive")
+        self.assertEqual(report["recordedChecksVerdict"], "supported")
+        from verifier.change_verification import compact_status
+
+        compact = compact_status(report)
+        self.assertEqual((compact["checksVerdict"], compact["recordedChecksVerdict"]), ("inconclusive", "supported"))
         self.configure({**check, "timeoutSeconds": 20})
         self.assertIn("policy changed", self.status_cli(run)[1]["currentnessReason"])
         self.policy.unlink()
@@ -226,6 +232,48 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(status, 1, report)
         self.assertEqual([check["verdict"] for check in report["results"]], ["inconclusive", "flaky"])
 
+    def test_each_required_module_needs_executed_tests_or_mutations(self):
+        (self.project / "runner.py").write_text(
+            "from pathlib import Path\n"
+            "Path('test-orders.xml').write_text('<testsuite><testcase name=\"saved\"/></testsuite>')\n"
+            "Path('test-empty.xml').write_text('<testsuite><testcase name=\"paid\"><skipped/></testcase></testsuite>')\n"
+            "Path('pit.xml').write_text('<mutations><mutation status=\"KILLED\"/></mutations>')\n"
+            "Path('empty-pit.xml').write_text('<mutations/>')\n", encoding="utf-8")
+        self.configure(self.check("tests", "test", "dummy", reports=["test-orders.xml", "test-empty.xml"]),
+                       self.check("pit", "mutation", "dummy", reports=["pit.xml", "empty-pit.xml"]),
+                       self.check("overlap", "test", "dummy", reports=["test-orders.xml", "test-*.xml"]))
+        status, report = self.run_cli()
+        self.assertEqual(status, 1, report)
+        tests, pit, overlap = report["results"]
+        for result, pattern in ((tests, "test-empty.xml"), (pit, "empty-pit.xml")):
+            self.assertEqual(result["verdict"], "inconclusive")
+            self.assertIn(pattern, result["attempts"][0]["reason"])
+        self.assertEqual(overlap["verdict"], "passed")
+        self.assertEqual(overlap["attempts"][0]["executed"], 1)
+
+    def test_scenario_plan_uses_registry_directory_imports_and_rejects_invalid_imports(self):
+        from test_registry_imports import node, write_registry
+        from test_runtime import process_variant
+
+        registry = self.root / "app.json"
+        imported = self.root / "catalog/registry.json"
+        suite = ROOT / "examples/demo/monorepo/scenarios/checkout-fix-suite.json"
+        write_registry(imported, self.project, "catalog", [node("catalog", process_variant(10001))])
+        self.configure({"kind": "scenario", "id": "checkout", "registry": str(registry), "suite": str(suite)})
+        for link in ({"registry": "catalog", "target": "catalog"}, {"target": "catalog"}):
+            write_registry(registry, self.project, "main", [node("main", process_variant(10002, ["catalog"]))],
+                           {"catalog": link})
+            proc = subprocess.run([sys.executable, *self.cli("plan", "--base", self.base)],
+                                  env=self.env, capture_output=True, text=True, timeout=15)
+            self.assertTrue(proc.stdout, proc.stderr)
+            result = json.loads(proc.stdout)
+            if "registry" in link:
+                self.assertEqual(proc.returncode, 0, result)
+                self.assertIn(str(imported), result["inputSha256"])
+            else:
+                self.assertEqual((proc.returncode, result["state"]), (2, "blocked"))
+                self.assertIn("imports", result["reason"])
+
     def test_unrelated_or_partial_checks_do_not_support_a_claim(self):
         self.configure(self.check("other", "test", "dummy"), self.check("orders", "test", "dummy"),
                        self.check("mutation", "mutation", "mutation"),
@@ -247,12 +295,14 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(report["claimVerdict"], "needs_attention")
 
     def test_pit_separates_timeout_from_uncovered_mutation(self):
-        self.replace_runner('<mutations><mutation status="TIMED_OUT"/><mutation status="NO_COVERAGE"/></mutations>', 0)
+        self.replace_runner('<mutations>' + '<mutation status="TIMED_OUT"/><mutation status="NO_COVERAGE"/>' * 51
+                            + '</mutations>', 0)
         self.configure(self.check("mutation", "mutation", "dummy"))
         status, report = self.run_cli()
         self.assertEqual(status, 1, report)
         attempt = report["results"][0]["attempts"][0]
-        self.assertEqual((attempt["verdict"], attempt["gaps"], attempt["executionErrors"]), ("inconclusive", 1, 1))
+        self.assertEqual((attempt["verdict"], attempt["gaps"], attempt["executionErrors"]), ("inconclusive", 51, 51))
+        self.assertEqual((len(attempt["examples"]), len(attempt["errorExamples"])), (50, 50))
 
     def test_affected_selection_includes_consumers_global_and_claim_checks(self):
         for directory in ("shared", "orders", "frontend", "catalog"):

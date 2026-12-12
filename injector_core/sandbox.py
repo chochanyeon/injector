@@ -290,17 +290,22 @@ def _status(session, inspection=None, *, probe=False):
         else:
             resources, issues, _ = inspection or sandbox_inventory.inspect(session.id, active, include_children=False)
             expected = {node for node, info in state["nodes"].items() if info["runner"] in ("process", "compose")}
-            dead = expected - {resource["node"] for resource in resources if resource["state"] == "running"}
+            affected = expected - {resource["node"] for resource in resources if resource["state"] == "running"}
             issues = list(issues)
             if probe:
                 order = state.get("order", list(state["nodes"]))
                 state["health"] = sandbox_inventory.probe_health({node: state["nodes"][node] for node in order}, resources)
                 for node, health in state["health"].items():
                     if health["status"] in ("unready", "unknown"):
-                        dead.add(node)
+                        affected.add(node)
                         issues.append({"node": node, **health})
-            if dead or issues:
-                state.update(status="degraded", affectedNodes=sorted(dead), issues=issues)
+            else:
+                for resource in resources:
+                    if resource.get("composeHealth") == "unhealthy":
+                        affected.add(resource["node"])
+                        issues.append({"node": resource["node"], "code": "compose_health", "composeHealth": "unhealthy"})
+            if affected or issues:
+                state.update(status="degraded", affectedNodes=sorted(affected), issues=issues)
         if (state["status"] == "ready" and (state.get("observationEdge") or
                 not state.get("verificationRuns") and state["input"]["scenario"]) and not _worker_alive(session.state)):
             state.update(status="degraded", issues=[{"code": "observation_worker_exited"}])
@@ -510,9 +515,10 @@ def start(registry, target, profile=None, project=None, request_id=None, scenari
         if session.state:
             if session.state["input"] != spec:
                 raise SandboxError("request_conflict", "request ID already identifies a different sandbox input")
-            if retry and _status(session)["status"] in ("failed", "cancelled", "interrupted"):
+            current = _status(session)
+            if retry and current["status"] in ("failed", "cancelled", "interrupted"):
                 return _begin(session, "full", launch_source)
-            return _status(session)
+            return current
         if retry:
             raise SandboxError("unknown_request", "no sandbox exists for this request ID")
         session.state = {"sessionId": session.id, "input": spec, "nodes": {},
@@ -1003,7 +1009,8 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
         inspection = (([], [{"code": "manifest_identity_mismatch"}], set()) if mismatched
                       else sandbox_inventory.inspect(session.id, manifest, engine, include_children=doctor))
         resources, issues, processes = inspection
-        status = _status(session, inspection)["status"]
+        current = _status(session, inspection)
+        issues = current.get("issues", issues)
         if state["status"] in ("ready", "debug-ready") and manifest is None:
             issues.append({"code": "missing_manifest"})
         if state["status"] in STARTING and not _worker_alive(state):
@@ -1013,7 +1020,7 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
             for node in sorted(expected - {item["node"] for item in resources}):
                 issues.append({"code": "missing_resource_record", "node": node})
         ports = [port for node in sorted(expected) for port in _recorded_ports(state["nodes"][node])]
-        records.append({"sessionId": session.id, "attempt": session.attempt, "status": status,
+        records.append({"sessionId": session.id, "attempt": session.attempt, "status": current["status"],
                         "recordedStatus": state["status"], "input": spec, "resources": resources, "issues": issues,
                         "endpoints": {node: entry["endpoints"] for node, entry in state["nodes"].items()}, "ports": ports})
         if doctor and (session_id or state["status"] != "reset"):

@@ -15,18 +15,16 @@ import tempfile
 from threading import Thread
 import time
 from uuid import uuid4
-import xml.etree.ElementTree as ET
 
 import psutil
 
 from .change_impact import recommend, validate_impact
+from .change_reports import MAX_REPORT_BYTES, evaluate_reports
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "regression", "mutation", "resilience", "scenario"}
-EVIDENCE_VERSION = 3
-MAX_REPORT_BYTES = 16 * 1024 * 1024
-ASSERTION_TYPES = {"AssertionError", "AssertionFailedError", "ComparisonFailure", "MultipleFailuresError"}
+EVIDENCE_VERSION = 4
 
 
 class VerificationError(ValueError):
@@ -232,8 +230,12 @@ def _file_hash(path):
 
 
 def _scenario_inputs(checks):
+    scenarios = [check for check in checks if check["kind"] == "scenario"]
+    if not scenarios:
+        return {}
+
     from injector_core.observation_contract import read_document
-    from injector_core.registry import _parse_json, _read_registry, node_file_path
+    from injector_core.registry import registry_references
 
     fingerprints = {}
     seen = set()
@@ -243,22 +245,18 @@ def _scenario_inputs(checks):
         if registry in seen:
             return
         seen.add(registry)
-        data = _parse_json(_read_registry(registry))
-        if not isinstance(data, dict):
-            raise VerificationError(f"Expected a registry object: {registry.name}")
         add(registry)
-        for name in data.get("nodeFiles", []):
-            add(node_file_path(registry, name))
-        for entry in data.get("imports", {}).values():
-            registry_inputs(registry.parent / entry["registry"].replace("\\", "/"))
+        nodes, imports = registry_references(registry)
+        for node in nodes:
+            add(node)
+        for imported in imports:
+            registry_inputs(imported)
 
     def add(path):
         path = path.resolve(strict=True)
         fingerprints[str(path)] = _file_hash(path)
 
-    for check in checks:
-        if check["kind"] != "scenario":
-            continue
+    for check in scenarios:
         suite = Path(check["suite"])
         add(suite)
         for case in read_document(suite, "suite")["cases"]:
@@ -298,7 +296,7 @@ def _current_verdict(report):
     def stale(reason, currentness="stale"):
         result = {**report, "recordedVerdict": report["verdict"], "verdict": "inconclusive",
                   "currentness": currentness, "currentnessReason": reason}
-        for key in ("claimVerdict", "policyVerdict"):
+        for key in ("checksVerdict", "claimVerdict", "policyVerdict"):
             if key in result:
                 result["recorded" + key[0].upper() + key[1:]] = result[key]
                 result[key] = "inconclusive"
@@ -420,84 +418,6 @@ def _execute(command, checkout, step, run, timeout):
                     _stop(proc)
 
 
-def _xml_reports(checkout, patterns, evidence):
-    files = set()
-    for pattern in patterns:
-        matches = {path for path in checkout.glob(pattern) if path.is_file()}
-        if not matches:
-            raise VerificationError(f"No XML reports matched {pattern}")
-        files.update(matches)
-    for index, path in enumerate(sorted(files)):
-        if not path.resolve().is_relative_to(checkout) or path.stat().st_size > MAX_REPORT_BYTES:
-            raise VerificationError(f"Invalid XML report: {path.name}")
-        source = path.read_bytes()
-        (evidence / f"report-{index}.xml").write_bytes(source)
-        yield ET.fromstring(source)
-
-
-def _test_results(reports):
-    cases = defaultdict(list)
-    for root in reports:
-        if root.tag not in {"testsuite", "testsuites"}:
-            raise VerificationError("Expected JUnit XML")
-        for case in root.iter("testcase"):
-            name = f"{case.get('classname', '')}#{case.get('name', '')}"
-            result = "passed"
-            message, failure_type = "", ""
-            for tag in ("error", "failure", "skipped"):
-                if (detail := case.find(tag)) is not None:
-                    result = tag
-                    message = detail.get("message", "")
-                    failure_type = detail.get("type", "").rsplit(".", 1)[-1]
-                    break
-            if any(child.tag in {"flakyFailure", "flakyError", "rerunFailure", "rerunError"} for child in case):
-                result = "flaky"
-            cases[name].append((result, message, failure_type))
-    return cases
-
-
-def _observed_test(check, cases, code):
-    flaky = sorted(name for name, entries in cases.items() if any(entry[0] == "flaky" for entry in entries))
-    if flaky:
-        return {"verdict": "flaky", "flakyTests": flaky[:50]}
-    if check["kind"] != "regression":
-        failures = sorted(name for name, entries in cases.items()
-                          if any(entry[0] in {"error", "failure"} for entry in entries))
-        executed = sum(entry[0] != "skipped" for entries in cases.values() for entry in entries)
-        verdict = "failed" if failures and code != 0 else "passed" if code == 0 and executed and not failures else "inconclusive"
-        observations = {name: entries[0][0] for name, entries in cases.items() if len(entries) == 1}
-        return {"verdict": verdict, "executed": executed, "failedTests": failures[:50], "_tests": observations}
-    observed = cases.get(check["test"], [])
-    if len(observed) != 1:
-        return {"verdict": "inconclusive", "reason": "Expected exactly one matching regression test"}
-    result, message, failure_type = observed[0]
-    matched = result == "failure" and failure_type in ASSERTION_TYPES and check["failureContains"] in message
-    outcomes = {entry[0] for entries in cases.values() for entry in entries}
-    other_failures = any(name != check["test"] and any(entry[0] in {"error", "failure"} for entry in entries)
-                         for name, entries in cases.items())
-    verdict = "expected_failure" if matched and code != 0 and not other_failures else (
-        "passed" if result == "passed" and code == 0 and not (outcomes & {"error", "failure"}) else "inconclusive")
-    return {"verdict": verdict, "test": check["test"], "observation": result, "assertionMatched": matched}
-
-
-def _mutation_results(reports, code):
-    total, gaps, errors = 0, [], []
-    for root in reports:
-        if root.tag != "mutations":
-            raise VerificationError("Expected PIT mutations.xml")
-        for mutant in root.findall("mutation"):
-            total += 1
-            status = mutant.get("status")
-            if status == "KILLED":
-                continue
-            entry = dict(status=status, className=mutant.findtext("mutatedClass"),
-                         line=mutant.findtext("lineNumber"), mutation=mutant.findtext("description"))
-            (gaps if status in {"SURVIVED", "NO_COVERAGE"} else errors).append(entry)
-    verdict = "inconclusive" if errors or not total else "gaps_found" if gaps else "passed" if code == 0 else "inconclusive"
-    return {"verdict": verdict, "mutations": total, "gaps": len(gaps), "examples": gaps[:50],
-            "executionErrors": len(errors), "errorExamples": errors[:50]}
-
-
 def _observe(check, checkout, run, label, command):
     step = run / label
     step.mkdir()
@@ -514,15 +434,13 @@ def _observe(check, checkout, run, label, command):
             fault = nullcontext()
         with fault as traffic:
             code = _execute(command, checkout, step, run, check.get("timeoutSeconds", 300))
-        reports = _xml_reports(checkout, check["reports"], step)
-        result = (_mutation_results(reports, code) if check["kind"] == "mutation"
-                  else _observed_test(check, _test_results(reports), code))
+        result = evaluate_reports(check, checkout, step, code)
         if traffic is not None:
             result["faultTraffic"] = traffic
             if result["verdict"] == "passed" and traffic["after"] <= traffic["before"]:
                 result.update(verdict="inconclusive", reason="No traffic was recorded on the affected proxy link")
         return {**result, "exitCode": code, "evidence": label}
-    except (OSError, ValueError, ET.ParseError) as error:
+    except (OSError, ValueError) as error:
         return {"verdict": "inconclusive", "reason": str(error), "exitCode": code, "evidence": label}
 
 
@@ -787,7 +705,8 @@ def check_completion(report, claim_id=None):
 
 def compact_status(report):
     keys = ("schemaVersion", "runId", "state", "verdict", "reason", "currentness", "currentnessReason",
-            "checksVerdict", "policyVerdict", "claimVerdict", "recordedVerdict")
+            "checksVerdict", "policyVerdict", "claimVerdict", "recordedVerdict",
+            "recordedChecksVerdict", "recordedPolicyVerdict", "recordedClaimVerdict")
     return {**{key: report[key] for key in keys if key in report}, "completedChecks": len(report.get("results", [])),
             "totalChecks": len(report.get("checks", []))}
 

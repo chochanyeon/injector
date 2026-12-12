@@ -67,12 +67,6 @@ def inspect(session_id, manifest, engine=None, *, include_children=True):
 
 def port_owners(candidates, host, port, transport, engine=None):
     """Yield verified bindings. Candidates are only a filter for the live inspection."""
-    wildcard = "::" if ":" in host else "0.0.0.0"
-
-    def matches(bindings):
-        return any(number == port and runtime._listener_host(address) in (host, wildcard)
-                   for address, number in bindings)
-
     for manifest, nodes in candidates:
         session_id = manifest["id"]
         compose = set()
@@ -87,12 +81,8 @@ def port_owners(candidates, host, port, transport, engine=None):
                 continue
             process_ids = set()
             try:
-                bindings = runtime._owned_listeners({"id": session_id, "resources": [resource]}, transport,
-                                                    process_ids=process_ids)
-                dual_candidate = ":" not in host and any(number == port and runtime._listener_host(address) == "::"
-                                                          for address, number in bindings)
-                if matches(bindings) or (dual_candidate and
-                        runtime._owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids)):
+                bindings = runtime._process_listeners(resource, transport, process_ids)
+                if runtime._matches_listener(runtime._listener_keys(bindings), host, port, transport, process_ids):
                     yield session_id, node, "process"
             except (OSError, RegistryError, psutil.Error, KeyError, TypeError):
                 continue
@@ -103,18 +93,8 @@ def port_owners(candidates, host, port, transport, engine=None):
                     engine = runtime._podman_identity()
                 if engine != expected_engine:
                     continue
-                ids = runtime._containers("io.injector.session=" + session_id)
-                for container in runtime._podman_inspect(ids):
-                    labels = container["Config"]["Labels"]
-                    node = labels.get("io.injector.node")
-                    if (node not in compose or labels.get("io.injector.session") != session_id
-                            or not container["State"]["Running"]):
-                        continue
-                    ports = container["NetworkSettings"].get("Ports") or {}
-                    bindings = [(binding["HostIp"], int(binding["HostPort"]))
-                                for key, values in ports.items() if key.endswith("/" + transport)
-                                for binding in values or ()]
-                    if matches(bindings):
+                for node, bindings in runtime._compose_bindings(session_id, compose, transport):
+                    if runtime._matches_listener(runtime._listener_keys(bindings), host, port, transport):
                         yield session_id, node, "compose"
             except (OSError, RegistryError, KeyError, TypeError, ValueError):
                 continue
@@ -134,15 +114,12 @@ def probe_health(nodes, resources):
             result = {"status": "unready", "code": "workload_unavailable"}
         elif not ready:
             result = {"status": "unknown", "code": "readiness_snapshot_missing"}
-        elif ready["type"] == "compose" or resource.get("composeHealth") == "unhealthy":
-            health = resource.get("composeHealth")
-            result = {"status": "ready" if health == "healthy" else "unready",
-                      "code": "compose_health", "composeHealth": health}
-        elif ready["type"] == "dependencies":
-            result = {"status": "ready", "code": "dependencies"}
         else:
-            result = runtime._probe(ready, info["endpoints"][ready["endpoint"]])
-            result["endpoint"] = ready["endpoint"]
+            endpoint = ready.get("endpoint")
+            address = info["endpoints"][endpoint] if endpoint else None
+            result = runtime._probe(ready, address, resource.get("composeHealth"))
+            if endpoint and result["code"] != "compose_health":
+                result["endpoint"] = endpoint
         if ready:
             result["probe"] = ready["type"]
         return node, result

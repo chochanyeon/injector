@@ -132,7 +132,7 @@ The native file and folder dialogs open on the desktop running Injector. When us
 
 ## Watch container readiness
 
-Under **준비 현황 → 컨테이너 상태**, the dashboard checks the selected app's Compose services every three seconds after each response. It finds existing containers by Compose project and service labels, including services started outside Injector. It uses the registry's HTTP, TCP, or Compose health check. Multiple replicas sharing a host endpoint cannot be checked individually through that endpoint.
+Under **준비 현황 → 컨테이너 상태**, the dashboard checks the selected app's Compose services every three seconds after each response. It finds existing containers by Compose project and service labels, including services started outside Injector. It uses the registry's HTTP, TCP, or Compose health check. A Podman `unhealthy` result prevents readiness even when the endpoint responds. Multiple replicas sharing a host endpoint cannot be checked individually through that endpoint.
 
 The default **자동 · 선택한 앱 우선** scope shows the selected engine's running containers when the selected app has no running Compose match. Select **전체 컨테이너 · 실행 중** to see that list directly. This list uses container health checks and identifies containers without one. Compose readiness in the graph follows the registry's project and service labels.
 

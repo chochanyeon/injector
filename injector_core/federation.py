@@ -2,9 +2,10 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, field
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
-from .registry import RegistryError, _validate_references, load_registry, registry_path, registry_profile, source_project
+from .registry import (RegistryError, _validate_references, imported_registry_path, load_registry,
+                       registry_profile, source_project)
 from .resolution import selected_variant, settings_layers
 
 
@@ -30,11 +31,7 @@ def expand_registry(data, profile, *, extra_nodes=()):
     visited, active = {}, {}
 
     def load_import(owner, alias, definition):
-        value = definition["registry"]
-        path = Path(value.replace("\\", "/"))
-        if not value.strip() or "\x00" in value or (PureWindowsPath(value).drive and not path.is_absolute()):
-            raise RegistryError(f"imports/{alias}: expected a registry file path")
-        path = registry_path(None, owner.path.parent / path).resolve()
+        path = imported_registry_path(owner.path, alias, definition)
         if path not in registries:
             project = source_project(registry=path)
             registries[path] = _Registry(path, project, load_registry(project, registry=path))

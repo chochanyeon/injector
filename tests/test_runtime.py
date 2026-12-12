@@ -1,3 +1,4 @@
+from http.client import BadStatusLine
 import json
 import os
 from pathlib import Path
@@ -64,6 +65,24 @@ class RuntimeTests(unittest.TestCase):
     def tearDown(self):
         stop(self.root)
         self.temporary.cleanup()
+
+    def test_malformed_http_response_is_an_unready_probe(self):
+        variant = process_variant(10001)
+        with patch.object(runtime, 'build_opener') as opener:
+            opener.return_value.open.side_effect = BadStatusLine('invalid')
+            result = runtime._probe(variant['readiness'], runtime._endpoint(variant))
+        self.assertEqual(result, {'status': 'unready', 'code': 'invalid_http_response'})
+
+    def test_unhealthy_container_cannot_be_reused_even_if_http_responds(self):
+        variant = process_variant(10001)
+        variant['execution'] = {'type': 'compose'}
+        prepared = [('main', variant, None, None, None, None)]
+        session = {'id': 'abc', 'resources': [{'type': 'compose', 'node': 'main'}]}
+        with (patch.object(runtime, '_containers', return_value=['one']),
+              patch.object(runtime, '_container_readiness', return_value=(True, 'unhealthy')),
+              patch.object(runtime, 'build_opener') as opener):
+            self.assertFalse(runtime._runtime_ready(session, prepared))
+            opener.assert_not_called()
 
     def test_podman_prepare_rediscover_and_stop_use_native_engine(self):
         main = self.data['nodes'][0]['variants']['local']
@@ -785,6 +804,39 @@ class RuntimeTests(unittest.TestCase):
             owned.return_value = {("0.0.0.0", port)}
             with self.assertRaisesRegex(RegistryError, "port is already in use"):
                 runtime._check_host_ports(prepared, {})
+
+    def test_restart_and_attribution_share_only_live_session_bindings(self):
+        from injector_core.sandbox_inventory import port_owners
+
+        def container(node, port, *, session='active', running=True):
+            binding = {'HostIp': '::ffff:127.0.0.1', 'HostPort': str(port)}
+            return {'Config': {'Labels': {'io.injector.session': session, 'io.injector.node': node}},
+                    'State': {'Running': running}, 'NetworkSettings': {'Ports': {'80/tcp': [binding]}}}
+
+        manifest = {'id': 'active', 'containerIdentity': 'engine',
+                    'resources': [{'node': node, 'type': 'compose'} for node in ('db', 'cache')]}
+        records = [container('db', 10001), container('cache', 10002, running=False),
+                   container('db', 10003, session='other'), container('untracked', 10004)]
+        with (patch.object(runtime, '_containers', return_value=[0, 1, 2, 3]) as listing,
+              patch.object(runtime, '_podman_inspect', side_effect=lambda ids: (records[i] for i in ids)) as inspect):
+            self.assertEqual(runtime._owned_listeners(manifest), {('::ffff:127.0.0.1', 10001)})
+            listing.assert_called_once_with('io.injector.session=active')
+            inspect.assert_called_once_with([0, 1, 2, 3])
+            for port in range(10001, 10005):
+                owners = port_owners([(manifest, {'db', 'cache'})], '127.0.0.1', port, 'tcp', 'engine')
+                self.assertEqual(list(owners), [('active', 'db', 'compose')] if port == 10001 else [])
+
+    def test_no_ownership_exemption_when_the_os_cannot_read_listeners(self):
+        process = SimpleNamespace(pid=42, children=lambda recursive: [])
+        with (patch.object(runtime, '_owned_process', return_value=process),
+              patch.object(runtime, '_occupied', return_value=('127.0.0.1', 10001))):
+            def unavailable(transport):
+                raise RuntimeError("GetExtendedTcpTable failed")
+
+            process.net_connections = unavailable
+            prepared = [('main', process_variant(10001), None, None, None, None)]
+            with self.assertRaisesRegex(RegistryError, "port is already in use"):
+                runtime._check_host_ports(prepared, {'id': 'abc', 'resources': [{'type': 'process'}]})
 
     def test_failed_start_does_not_publish_ide_settings(self):
         self.data['schemaVersion'] = '1.1'

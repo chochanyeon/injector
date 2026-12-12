@@ -3,6 +3,7 @@ from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 import errno
 from hashlib import sha256
+from http.client import HTTPException
 from ipaddress import ip_address
 import json
 import os
@@ -222,16 +223,13 @@ def _podman_inspect(ids):
         yield from json.loads(_podman(["inspect", "--type", "container", *batch], timeout=8))
 
 
-def _container_state(identifier):
-    return next(_podman_inspect([identifier]))["State"]
+def _container_readiness(identifier):
+    state = next(_podman_inspect([identifier]))["State"]
+    return state["Running"], _container_health(state)
 
 
 def _container_health(state):
     return (state.get("Health") or {}).get("Status")
-
-
-def _container_ports(identifier):
-    return next(_podman_inspect([identifier]))["NetworkSettings"].get("Ports")
 
 
 def _podman_identity(env=None, cwd=None):
@@ -513,34 +511,54 @@ def _sandbox_udp_occupied(address):
     return None
 
 
+def _compose_bindings(session_id, nodes, transport):
+    if not nodes:
+        return
+    ids = _containers("io.injector.session=" + session_id)
+    for container in _podman_inspect(ids):
+        labels = container["Config"].get("Labels") or {}
+        node = labels.get("io.injector.node")
+        if (node not in nodes or labels.get("io.injector.session") != session_id
+                or not container["State"]["Running"]):
+            continue
+        ports = container["NetworkSettings"].get("Ports") or {}
+        yield node, {(binding["HostIp"], int(binding["HostPort"]))
+                     for key, values in ports.items() if key.endswith("/" + transport)
+                     for binding in values or ()}
+
+
+def _process_listeners(resource, transport, process_ids):
+    process = _owned_process(resource)
+    if process is None:
+        return
+    try:
+        members = [process, *process.children(recursive=True)]
+    except psutil.NoSuchProcess:
+        return
+    for member in members:
+        if process_ids is not None:
+            process_ids.add(member.pid)
+        try:
+            for conn in member.net_connections(transport):
+                if conn.laddr and (transport == "udp" or conn.status == psutil.CONN_LISTEN):
+                    yield conn.laddr.ip, conn.laddr.port
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError, RuntimeError):
+            # Windows can deny TCP table inspection. Never infer ownership without a binding.
+            continue
+
+
 def _owned_listeners(session, transport="tcp", *, process_ids=None):
     listeners = set()
     if session is None:
         return listeners
+    compose = set()
     for resource in session["resources"]:
         if resource["type"] == "compose":
-            ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + resource["node"])
-            for container in ids:
-                ports = _container_ports(container)
-                for protocol, bindings in (ports or {}).items():
-                    if protocol.endswith("/" + transport):
-                        listeners.update((entry["HostIp"], int(entry["HostPort"])) for entry in bindings or [])
-        else:
-            process = _owned_process(resource)
-            if process is None:
-                continue
-            try:
-                members = [process, *process.children(recursive=True)]
-            except psutil.NoSuchProcess:
-                continue
-            for member in members:
-                if process_ids is not None:
-                    process_ids.add(member.pid)
-                try:
-                    listeners.update((conn.laddr.ip, conn.laddr.port) for conn in member.net_connections(transport)
-                                     if conn.laddr and (transport == "udp" or conn.status == psutil.CONN_LISTEN))
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    continue
+            compose.add(resource["node"])
+        elif resource["type"] == "process":
+            listeners.update(_process_listeners(resource, transport, process_ids))
+    for _, bindings in _compose_bindings(session["id"], compose, transport):
+        listeners.update(bindings)
     return listeners
 
 
@@ -611,16 +629,16 @@ def _start_process(directory, session, node, command, working, environment, diag
     return process
 
 
-def _ready(variant, healthy):
-    ready = variant["readiness"]
-    if ready["type"] == "compose":
-        return healthy()
+def _ready(variant, health):
+    return _probe(variant["readiness"], _endpoint(variant), health)["status"] == "ready"
+
+
+def _probe(ready, address, health=None):
+    if ready["type"] == "compose" or health == "unhealthy":
+        return {"status": "ready" if health == "healthy" else "unready",
+                "code": "compose_health", "composeHealth": health}
     if ready["type"] == "dependencies":
-        return True
-    return _probe(ready, _endpoint(variant))["status"] == "ready"
-
-
-def _probe(ready, address):
+        return {"status": "ready", "code": "dependencies"}
     try:
         if ready["type"] == "tcp":
             with socket.create_connection((address["host"], address["port"]), timeout=0.4):
@@ -635,15 +653,16 @@ def _probe(ready, address):
     except HTTPError as error:
         error.close()
         return {"status": "unready", "code": "http_status", "httpStatus": error.code}
+    except HTTPException:
+        return {"status": "unready", "code": "invalid_http_response"}
     except (OSError, ValueError) as error:
         reason = error.reason if isinstance(error, URLError) else error
         return {"status": "unready", "code": "probe_timeout" if isinstance(reason, TimeoutError) else "probe_unreachable"}
 
 
-def _container_states(ids):
-    return {container["Id"]: (container["Name"].lstrip("/"), container["State"]["Status"],
-                              _container_health(container["State"]))
-            for container in _podman_inspect(ids)}
+def _container_summary(container):
+    state = container["State"]
+    return container["Id"], container["Name"].lstrip("/"), state["Status"], _container_health(state)
 
 
 def _health_status(state, health):
@@ -654,8 +673,9 @@ def _health_status(state, health):
 
 def running_containers():
     ids = _podman(["ps", "-q", "--no-trunc"], timeout=8).split()
+    summaries = map(_container_summary, _podman_inspect(ids))
     return {"containers": [{"id": identifier, "name": name, "status": _health_status(state, health)}
-                           for identifier, (name, state, health) in _container_states(ids).items()]}
+                           for identifier, name, state, health in summaries]}
 
 
 def _compose_services(project, target, profile, variants, registry):
@@ -681,7 +701,7 @@ def _compose_matches(services):
             continue
         group = matches.get((labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")))
         if group is not None:
-            group.append(container["Id"])
+            group.append(_container_summary(container))
     return matches
 
 
@@ -689,24 +709,21 @@ def container_status(project, target, profile, *, variants=None, registry=None):
     """Read readiness of Compose services in the selected plan without acquiring a runtime session."""
     services = _compose_services(project, target, profile, variants, registry)
     matches = _compose_matches(services)
-    ids = [identifier for group in matches.values() for identifier in group]
-    states = _container_states(ids)
     rows, ready_nodes, running_nodes = [], [], []
     for node, variant in services.items():
         group = matches[_compose_key(variant)]
-        running = sum(states[i][1] == "running" for i in group if i in states)
+        running = sum(state == "running" for _, _, state, _ in group)
         if running:
             running_nodes.append(node)
         ready = 0
-        for identifier in group or [None]:
-            name, state, health = states.get(identifier, ("", "absent", "none"))
+        for identifier, name, state, health in group or [(None, "", "absent", None)]:
             status = _health_status(state, health)
-            if state == "running" and variant["readiness"]["type"] != "compose":
+            if state == "running" and status != "unhealthy" and variant["readiness"]["type"] != "compose":
                 if running > 1:
                     status = "shared-endpoint"
                 else:
                     try:
-                        status = "ready" if _ready(variant, lambda: False) else "waiting"
+                        status = "ready" if _ready(variant, health) else "waiting"
                     except RegistryError:
                         status = "invalid-endpoint"
             rows.append({"node": node, "id": identifier, "name": name, "status": status})
@@ -716,15 +733,16 @@ def container_status(project, target, profile, *, variants=None, registry=None):
     return {"containers": rows, "runningNodes": running_nodes, "readyNodes": ready_nodes}
 
 
-def _wait(variant, alive, healthy, cancel=lambda: None):
+def _wait(variant, inspect, cancel):
     if variant["readiness"]["type"] == "dependencies":
         return
     deadline = time.monotonic() + variant["readiness"]["timeoutSeconds"]
     while time.monotonic() < deadline:
         cancel()
-        if not alive():
+        running, health = inspect()
+        if not running:
             raise RegistryError("process or container exited before readiness")
-        if _ready(variant, healthy):
+        if _ready(variant, health):
             return
         time.sleep(0.1)
     raise RegistryError("readiness timed out")
@@ -968,6 +986,20 @@ def _owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids):
     return complete
 
 
+def _listener_keys(bindings):
+    return {(_listener_host(host), port) for host, port in bindings}
+
+
+def _matches_listener(listeners, host, port, transport, process_ids=None):
+    host = _listener_host(host)
+    ipv4 = ":" not in host
+    wildcard = "0.0.0.0" if ipv4 else "::"
+    if (host, port) in listeners or (wildcard, port) in listeners:
+        return True
+    return (ipv4 and process_ids is not None and ("::", port) in listeners
+            and _owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids))
+
+
 def _check_host_ports(prepared, previous, *, sandbox=False):
     occupied = {"tcp": {}, "udp": {}}
     for node, variant, _, _, _, _ in prepared:
@@ -985,19 +1017,12 @@ def _check_host_ports(prepared, previous, *, sandbox=False):
         if not claims:
             continue
         process_ids = set()
-        listeners = {(_listener_host(host), port)
-                     for host, port in _owned_listeners(previous, transport, process_ids=process_ids)}
+        listeners = _listener_keys(_owned_listeners(previous, transport, process_ids=process_ids))
         for (host, port), node in claims.items():
-            host = _listener_host(host)
-            ipv4 = ":" not in host
-            wildcard = "0.0.0.0" if ipv4 else "::"
-            if (host, port) in listeners or (wildcard, port) in listeners:
-                continue
-            if (ipv4 and ("::", port) in listeners
-                    and _owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids)):
+            if _matches_listener(listeners, host, port, transport, process_ids):
                 continue
             raise ExecutionRequirementError(node, f"registered host port is already in use ({port})",
-                                            code="port_in_use", port=port, address=host, transport=transport)
+                                            code="port_in_use", port=port, address=_listener_host(host), transport=transport)
 
 
 def _check_launch_ports(prepared, previous, sandbox):
@@ -1032,7 +1057,7 @@ def _runtime_ready(session, prepared):
     resources = {resource["node"]: resource for resource in session["resources"]}
     for node, variant, _, _, _, _ in prepared:
         kind = variant["execution"]["type"]
-        healthy = lambda: False
+        health = None
         if kind == "intellij":
             continue
         if kind == "process":
@@ -1043,11 +1068,10 @@ def _runtime_ready(session, prepared):
             ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + node)
             if len(ids) != 1:
                 return False
-            state = _container_state(ids[0])
-            if not state["Running"]:
+            running, health = _container_readiness(ids[0])
+            if not running:
                 return False
-            healthy = lambda: _container_health(state) == "healthy"
-        if not _ready(variant, healthy):
+        if not _ready(variant, health):
             return False
     return True
 
@@ -1184,8 +1208,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                         [command[0], *arguments, *command[1:]], working, environment, diagnostics,
                         live_log=sandbox.log_path(node) if sandbox is not None else None,
                         masks=sandbox.masks(settings, environment) if sandbox is not None else ())
-                    alive = lambda: process.poll() is None
-                    healthy = lambda: False
+                    inspect = lambda: (process.poll() is None, None)
                 elif kind == "compose":
                     name, service = execution["projectName"], execution["service"]
                     if _containers("com.docker.compose.project=" + name, "com.docker.compose.service=" + service):
@@ -1216,15 +1239,12 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                         raise RegistryError("expected one container for the selected Compose service")
                     if sandbox is not None:
                         sandbox.collect(node, ids[0], settings)
-                    def state():
-                        return _container_state(ids[0])
-                    alive = lambda: state()["Running"]
-                    healthy = lambda: _container_health(state()) == "healthy"
+                    inspect = lambda: _container_readiness(ids[0])
                 else:
-                    alive, healthy = lambda: True, lambda: False
+                    inspect = lambda: (True, None)
                 emit({"node": node, "phase": "waiting"})
                 try:
-                    _wait(variant, alive, healthy, cancel)
+                    _wait(variant, inspect, cancel)
                 except RegistryError as error:
                     log = f"; local diagnostics: {diagnostics}" if diagnostics and diagnostics.is_file() else ""
                     raise RegistryError(f"{node}: {error}{log}") from error

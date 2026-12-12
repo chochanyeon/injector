@@ -25,7 +25,7 @@ For a Gradle checkout, run `python injector.py verify-change init --project PROJ
 
 Each check sets a unique `id` and a `kind`. For command-based checks, declare platform argument arrays under `command.posix` and `command.windows`, checkout-relative XML report patterns under `reports`, and an optional `timeoutSeconds`. Use a clean report location. For repeated Gradle tests, disable cached outcomes and force re-execution.
 
-Each report pattern must match at least one fresh XML file. Declare a separate pattern for each required module. A wildcard shared by several modules can match while one module is missing.
+Each report pattern must match fresh XML containing at least one executed JUnit test or PIT mutation. A pattern with only skipped tests or empty reports makes the check inconclusive. Overlapping patterns count each file once. Declare a separate pattern for each required module. A wildcard shared by several modules can match while one module is missing.
 
 Regression fixtures must record the assertion type and message in the JUnit `failure` element. The expected message is matched against the `message` attribute.
 
@@ -51,7 +51,7 @@ python3 /path/to/injector/injector.py verify-change run --project /path/to/proje
 
 Replace `BASE_COMMIT` with the task baseline or the PR merge base. When omitted, comparison checks use the merge base with the configured upstream. Use `plan` to see selected checks, or repeat `--check CHECK_ID` for focused execution. CI can use the same command and upload the run directory listed in `evidencePath`. Use a reviewed policy version for the merge check.
 
-When a clean checkout has already been pushed to its tracking branch, specify the task's earlier baseline. At handoff, use `change_evidence` or CLI `status` to check applicability. A different HEAD, working tree, policy, or recorded scenario configuration leaves the current verdict inconclusive. `recordedVerdict` preserves the historical result. Scenario configuration includes the suite, its cases and registries, and registered node files. Environment and infrastructure state require a fresh run when they change.
+When a clean checkout has already been pushed to its tracking branch, specify the task's earlier baseline. At handoff, use `change_evidence` or CLI `status` to check applicability. A different HEAD, working tree, policy, or recorded scenario configuration leaves the current verdict inconclusive. Full and compact status retain the historical result in `recordedVerdict` and the corresponding `recordedChecksVerdict`, `recordedPolicyVerdict` and `recordedClaimVerdict` fields when available. Runs before evidence version 4 require a fresh run because they did not check execution per pattern. Scenario configuration includes the suite, its cases and registries, and registered node files. Environment and infrastructure state require a fresh run when they change.
 
 Before completion, pass the saved run ID to `change_gate` or run the following in the same checkout. The default gate requires current evidence for the entire policy. Use `--claim-id` or MCP `claim_id` only when checking a single behavior. CI can use the command's exit code and retain the original run as evidence.
 

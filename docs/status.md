@@ -2,7 +2,7 @@
 
 **English** · [한국어](status.ko.md)
 
-Last updated December 12, 2026. See the [work index](index.md) and individual work items for design and verification details.
+Last updated December 13, 2026. See the [work index](index.md) and individual work items for design and verification details.
 
 ## 1. Current stage
 
@@ -74,6 +74,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Verification policy onboarding | Implemented | Discovers Gradle wrappers and JVM test sources, then drafts per-module test report paths for review. | [T-780](work-items/T-780.md) |
 | Completion gate | Implemented | CLI and MCP recheck the current evidence before accepting completion for a full policy or a selected claim. | [T-790](work-items/T-790.md) |
 | Verification efficiency | Implemented | Shares Git metadata within a run while keeping independent checkouts. Supports compact progress polling. | [T-800](work-items/T-800.md) |
+| Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |

@@ -148,6 +148,9 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         status = self.wait(session, lambda result: result["status"] == "degraded", "health never degraded")
         self.assertEqual(status["health"]["probe"]["composeHealth"], "unhealthy", status)
         self.assertEqual(status["health"]["main"]["code"], "dependency_unready", status)
+        listed, = self.cli("list", "--registry", str(self.registry))["sessions"]
+        self.assertEqual(listed["status"], "degraded", listed)
+        self.assertIn({"node": "probe", "code": "compose_health", "composeHealth": "unhealthy"}, listed["issues"])
         self.podman("exec", container, "touch", "/tmp/alive")
         self.wait(session, lambda result: result["status"] == "ready", "health did not recover")
 

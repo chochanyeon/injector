@@ -217,6 +217,14 @@ def registry_path(project, registry=None):
     return path.parent.resolve() / path.name
 
 
+def imported_registry_path(owner, alias, definition):
+    value = definition["registry"]
+    path = Path(value.replace("\\", "/"))
+    if not value.strip() or "\x00" in value or (PureWindowsPath(value).drive and not path.is_absolute()):
+        raise RegistryError(f"imports/{alias}: expected a registry file path")
+    return registry_path(None, owner.parent / path).resolve()
+
+
 def partitioned_runtime_directory(project, path):
     identity = os.path.normcase(str(Path(project).resolve()))
     name = os.path.normcase(path.name)
@@ -328,15 +336,27 @@ def _read_node_file(path):
         raise RegistryError("node file must be UTF-8") from error
 
 
-def parse_registry(text, root, registry, profile=None, *, node_draft=None):
-    """Assemble and validate the registry, optionally using an in-memory node draft."""
+def _registry_document(text):
     data = _parse_json(text)
     version = data.get("schemaVersion") if isinstance(data, dict) else None
     if not isinstance(version, str) or version not in SCHEMA_PATHS:
         raise RegistryError("missing or unsupported schemaVersion")
-    schema = json.loads(SCHEMA_PATHS[version].read_text(encoding="utf-8"))
-    validator = Draft202012Validator(schema)
+    validator = Draft202012Validator(json.loads(SCHEMA_PATHS[version].read_text(encoding="utf-8")))
     _check_schema(validator.iter_errors(data))
+    return data, validator
+
+
+def registry_references(path):
+    """Resolve declared inputs without loading a checkout or selecting a profile."""
+    data, _ = _registry_document(_read_registry(path))
+    nodes = [node_file_path(path, name) for name in data.get("nodeFiles", [])]
+    imports = [imported_registry_path(path, alias, entry) for alias, entry in data.get("imports", {}).items()]
+    return nodes, imports
+
+
+def parse_registry(text, root, registry, profile=None, *, node_draft=None):
+    """Assemble and validate the registry, optionally using an in-memory node draft."""
+    data, validator = _registry_document(text)
     files = data.get("nodeFiles", [])
     if node_draft is not None and node_draft[0] not in files:
         raise RegistryError("node file is not declared in the registry")
@@ -350,7 +370,7 @@ def parse_registry(text, root, registry, profile=None, *, node_draft=None):
         is_draft = node_draft is not None and filename == node_draft[0]
         try:
             node = _parse_json(node_draft[1] if is_draft else _read_node_file(path))
-            _check_schema(validator.descend(node, schema["$defs"]["node"]))
+            _check_schema(validator.descend(node, validator.schema["$defs"]["node"]))
         except RegistryError as error:
             if is_draft:
                 raise
