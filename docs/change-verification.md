@@ -23,12 +23,14 @@ In Codex CLI, register the entry with `codex mcp add verifier -- <command> <args
 
 Each check sets a unique `id` and a `kind`. For command-based checks, declare platform argument arrays under `command.posix` and `command.windows`, checkout-relative XML report patterns under `reports`, and an optional `timeoutSeconds`. Use a clean report location. For repeated Gradle tests, disable cached outcomes and force re-execution.
 
+Each report pattern must match at least one fresh XML file. Declare a separate pattern for each required module. A wildcard shared by several modules can match while one module is missing.
+
 | Kind | Evidence |
 | --- | --- |
-| `test` | JUnit XML. With `repeat` from 2 to 10, mixed passes and failures show instability. |
-| `regression` | JUnit XML for the named `test` in `Class#method` format. Copy the declared `testFiles` from the candidate to the baseline, then run both. Set `failureContains` to the expected baseline assertion. Include test-only dependencies in the declared files where needed. |
-| `mutation` | PIT `mutations.xml`, with examples of undetected or unsuccessful mutations. Configure scope in the project's PIT task. |
-| `resilience` | JUnit XML and the applied temporary Toxiproxy fault. Configure `fault` with `controlPort`, `proxy`, `type` (`latency` or `timeout`), `milliseconds`, and optional `stream`. Start the dedicated loopback test proxy and route the app's dependency traffic through it. The runner removes the named fault after the command. |
+| `test` | JUnit XML. JUnit retry failure markers and mixed results across repeated runs show instability. |
+| `regression` | Copy the declared `testFiles` to the baseline. Run the named `Class#method` on each side twice by default, with `repeat` configurable from 2 to 10. The baseline must consistently report an assertion failure whose XML `message` contains `failureContains`, and the candidate must consistently pass. |
+| `mutation` | PIT `mutations.xml` reports surviving and uncovered mutations as gaps. Execution errors and timeouts leave the check inconclusive. Configure scope in the project's PIT task. |
+| `resilience` | JUnit XML and the byte counters for the affected Toxiproxy link. Configure `fault` with `controlPort`, `proxy`, `type` (`latency` or `timeout`), `milliseconds`, and optional `stream`. Launch the dedicated loopback test proxy with `-proxy-metrics` and route the app's dependency traffic through it. The runner removes the named fault after the command. [Toxiproxy metrics](https://github.com/Shopify/toxiproxy/blob/v2.12.0/METRICS.md) |
 | `scenario` | Existing paired Verifier suite. Set `suite` and `registry` to reviewed policy-relative or absolute files. Use a registry that supports a checkout override and the existing Podman prerequisites. The active checkout finishes cleanup before cancellation takes effect. |
 
 ## Local and CI

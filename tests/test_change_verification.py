@@ -42,7 +42,7 @@ case = ET.SubElement(suite, "testcase", classname="OrderTest", name="unique")
 try:
     check(count)
 except AssertionError as error:
-    ET.SubElement(case, "failure", message=str(error))
+    ET.SubElement(case, "failure", type="java.lang.AssertionError", message=str(error))
 ET.ElementTree(suite).write(report)
 raise SystemExit(case.find("failure") is not None)
 """
@@ -119,6 +119,56 @@ class ChangeVerificationTest(unittest.TestCase):
                          ["inconclusive", "gaps_found", "flaky"])
         self.assertEqual(report["results"][1]["attempts"][0]["examples"][0]["line"], "7")
 
+    def test_identical_effective_inputs_cannot_prove_a_fix(self):
+        (self.project / "orders.txt").write_text("2", encoding="utf-8")
+        self.configure(self.regression("flaky"))
+        status, report = self.run_cli()
+        self.assertEqual(status, 1, report)
+        self.assertEqual(report["results"][0]["verdict"], "inconclusive")
+        self.assertIn("identical", report["results"][0]["reason"])
+        self.assertFalse(Path(self.env["VERIFIER_TEST_COUNTER"]).exists())
+
+    def test_inconsistent_regression_is_flaky(self):
+        self.configure(self.regression("flaky"))
+        status, report = self.run_cli()
+        self.assertEqual(status, 1, report)
+        self.assertEqual(report["results"][0]["verdict"], "flaky")
+
+    def replace_runner(self, xml, exit_code):
+        (self.project / "runner.py").write_text(
+            f"from pathlib import Path\nPath('output.xml').write_text({xml!r})\nraise SystemExit({exit_code})\n",
+            encoding="utf-8")
+
+    def test_unrelated_exception_cannot_prove_a_fix(self):
+        self.replace_runner('<testsuite><testcase classname="OrderTest" name="unique">'
+                            '<failure type="java.lang.IllegalStateException" message="expected one order, got 2"/>'
+                            '</testcase></testsuite>', 1)
+        self.git("add", "runner.py")
+        self.git("commit", "-qm", "Broken baseline fixture")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.replace_runner('<testsuite><testcase classname="OrderTest" name="unique"/></testsuite>', 0)
+        self.configure(self.regression())
+        status, report = self.run_cli()
+        self.assertEqual(status, 1, report)
+        self.assertFalse(report["results"][0]["baseline"]["assertionMatched"])
+
+    def test_each_report_is_required_and_retry_failures_are_flaky(self):
+        self.replace_runner('<testsuite><testcase classname="OrderTest" name="unique">'
+                            '<flakyFailure message="first attempt failed"/></testcase></testsuite>', 0)
+        self.configure(self.check("missing", "test", "dummy", reports=["output.xml", "payments/*.xml"]),
+                       self.check("retry", "test", "dummy"))
+        status, report = self.run_cli()
+        self.assertEqual(status, 1, report)
+        self.assertEqual([check["verdict"] for check in report["results"]], ["inconclusive", "flaky"])
+
+    def test_pit_separates_timeout_from_uncovered_mutation(self):
+        self.replace_runner('<mutations><mutation status="TIMED_OUT"/><mutation status="NO_COVERAGE"/></mutations>', 0)
+        self.configure(self.check("mutation", "mutation", "dummy"))
+        status, report = self.run_cli()
+        self.assertEqual(status, 1, report)
+        attempt = report["results"][0]["attempts"][0]
+        self.assertEqual((attempt["verdict"], attempt["gaps"], attempt["executionErrors"]), ("inconclusive", 1, 1))
+
     def test_resilience_removes_only_its_own_fault_after_a_failed_command(self):
         requests = []
 
@@ -137,6 +187,11 @@ class ChangeVerificationTest(unittest.TestCase):
                 self.send_response(204)
                 self.end_headers()
 
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'toxiproxy_proxy_received_bytes_total{direction="downstream",proxy="other"} 42\n')
+
         with ThreadingHTTPServer(("127.0.0.1", 0), ToxiproxyFixture) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -147,10 +202,14 @@ class ChangeVerificationTest(unittest.TestCase):
             }))
             try:
                 status, report = self.run_cli()
+                second_status, second_report = self.run_cli()
             finally:
                 server.shutdown()
         self.assertEqual(status, 1, report)
         self.assertEqual(report["results"][0]["verdict"], "failed")
+        self.assertEqual(second_status, 1, second_report)
+        self.assertEqual(second_report["results"][0]["verdict"], "inconclusive")
+        self.assertIn("No traffic", second_report["results"][0]["attempts"][0]["reason"])
         name = requests[0][2]["name"]
         self.assertEqual(name, f"injector-{report['runId']}")
         self.assertEqual(requests[0][2]["attributes"], {"timeout": 150})

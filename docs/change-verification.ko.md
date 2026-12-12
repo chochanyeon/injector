@@ -23,12 +23,14 @@ Codex CLI에서는 `codex mcp add verifier -- <command> <args...>`에 생성된 
 
 검사마다 고유한 `id`와 `kind`를 지정한다. 명령 기반 검사에는 `command.posix`와 `command.windows` 인자 배열, 체크아웃 기준 `reports` XML 패턴, 선택 항목인 `timeoutSeconds`를 지정한다. 실행 전 비어 있는 보고서 경로를 사용한다. Gradle 반복 테스트는 캐시를 끄고 태스크를 다시 실행하도록 설정한다.
 
+각 보고서 패턴은 새 XML 파일을 하나 이상 찾아야 한다. 필수 모듈마다 별도 패턴을 지정한다. 여러 모듈을 한 와일드카드로 지정하면 일부 모듈의 보고서가 빠져도 패턴에 일치할 수 있다.
+
 | 종류 | 증거 |
 | --- | --- |
-| `test` | JUnit XML을 읽는다. `repeat`를 2~10으로 설정해 반복 실행의 성공과 실패를 본다. |
-| `regression` | `Class#method` 형식으로 지정한 `test`를 기준본과 수정본에서 실행한다. 수정본의 `testFiles`를 기준본에 복사하고 `failureContains`로 기대한 단언 실패를 지정한다. 필요하면 테스트 전용 보조 파일도 함께 지정한다. |
-| `mutation` | PIT `mutations.xml`의 변이 결과와 놓친 변이 예시를 남긴다. 대상 범위는 프로젝트의 PIT 태스크에서 설정한다. |
-| `resilience` | JUnit XML과 임시 Toxiproxy 장애 내역을 남긴다. `fault`에 `controlPort`, `proxy`, `type`(`latency` 또는 `timeout`), `milliseconds`와 선택 항목인 `stream`을 지정한다. 전용 루프백 프록시를 띄우고 앱의 의존성 호출을 연결한다. 실행이 끝나면 추가한 장애를 제거한다. |
+| `test` | JUnit XML의 재시도 실패 기록과 반복 실행에서 성공·실패가 섞인 결과를 감지한다. |
+| `regression` | 수정본의 `testFiles`를 기준본에 복사하고 지정한 `Class#method`를 양쪽에서 기본 두 번씩 실행한다. `repeat`는 2~10으로 설정할 수 있다. 기준본의 단언 실패 XML `message`에 `failureContains`가 매번 포함되고 수정본이 매번 통과해야 한다. |
+| `mutation` | PIT `mutations.xml`에서 잡지 못했거나 실행 범위 밖인 변이를 검증 빈틈으로 기록한다. 실행 오류와 타임아웃은 판정 불가로 처리한다. 대상 범위는 프로젝트의 PIT 태스크에서 설정한다. |
+| `resilience` | JUnit XML과 장애를 적용한 Toxiproxy 링크의 바이트 카운터를 확인한다. `fault`에 `controlPort`, `proxy`, `type`(`latency` 또는 `timeout`), `milliseconds`와 선택 항목인 `stream`을 지정한다. 전용 루프백 프록시를 `-proxy-metrics`로 띄우고 앱의 의존성 호출을 연결한다. 실행이 끝나면 추가한 장애를 제거한다. [Toxiproxy 메트릭](https://github.com/Shopify/toxiproxy/blob/v2.12.0/METRICS.md) |
 | `scenario` | 기존 Verifier 비교 스위트를 실행한다. `suite`와 `registry`에 검토된 절대경로 또는 정책 기준 상대경로를 지정한다. 체크아웃 변경을 지원하는 registry와 기존 Podman 환경이 필요하다. 취소 요청 후 현재 측의 정리를 마치고 중단한다. |
 
 ## 로컬과 CI

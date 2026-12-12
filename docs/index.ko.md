@@ -86,6 +86,7 @@
 | [T-710](work-items/T-710.ko.md) | 샌드박스 포트 충돌 소유권 | 실제 소유자 확인과 범위별 표시, 재사용 안내 | 구현 | 실제 프로세스·Podman·STDIO 확인 |
 | [T-720](work-items/T-720.ko.md) | 프로젝트 check와 verify 진입점 | 로컬·CI 공통 명령과 증거 | 구현 · [실행 명령](../README.ko.md#저장소-check와-verify) | 로컬·CI 검증 |
 | [T-730](work-items/T-730.ko.md) | 에이전트 코드 변경 검증 | 기준 비교, 변이, 장애, 반복 검사 | 구현 · [설치와 정책](change-verification.ko.md) | [검증과 한계](work-items/T-730.ko.md#검증) |
+| [T-740](work-items/T-740.ko.md) | 검증 판정 신뢰성 | 단언의 반복 재현과 증거 누락 검사 | 구현 | [검증 결과](work-items/T-740.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

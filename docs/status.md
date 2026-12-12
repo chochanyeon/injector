@@ -67,6 +67,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Sandbox port conflict attribution | Implemented | Check identifies verified sandbox owners within the caller's scope and keeps conflicting launches blocked. | [T-710](work-items/T-710.md) |
 | Project checks for agents and CI | Implemented | Quick check and full verification share entry points, test suites, JSON verdicts and evidence across local and CI runs. | [T-720](work-items/T-720.md) |
 | Agent change verification | Implemented | Coding skill and MCP instructions tell agents to trigger repository-defined checks during ordinary edits. CLI and MCP use the same snapshot runner and evidence format. | [T-730](work-items/T-730.md) |
+| Verification verdict reliability | Implemented | Requires consistent before-and-after assertions, all declared report sources, and observed proxy traffic for a passing resilience check. | [T-740](work-items/T-740.md) |
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |

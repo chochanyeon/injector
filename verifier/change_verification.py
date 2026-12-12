@@ -1,6 +1,7 @@
 """Run repository-defined checks against isolated Git snapshots."""
 from collections import defaultdict
 from contextlib import nullcontext
+import filecmp
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import psutil
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "regression", "mutation", "resilience", "scenario"}
 MAX_REPORT_BYTES = 16 * 1024 * 1024
+ASSERTION_TYPES = {"AssertionError", "AssertionFailedError", "ComparisonFailure", "MultipleFailuresError"}
 
 
 class VerificationError(ValueError):
@@ -94,11 +96,13 @@ def load_policy(path):
         if not isinstance(kind, str) or kind not in CHECK_TYPES:
             raise VerificationError(f"Unknown check kind for {check_id}")
         timeout = check.get("timeoutSeconds", 300)
-        repeat = check.get("repeat", 1)
+        repeat = check.get("repeat", 2 if kind == "regression" else 1)
         if type(timeout) is not int or not 1 <= timeout <= 1800:
             raise VerificationError(f"{check_id}: timeoutSeconds must be between 1 and 1800")
-        if type(repeat) is not int or not 1 <= repeat <= (10 if kind == "test" else 1):
-            raise VerificationError(f"{check_id}: repeat is supported for test checks only")
+        minimum = 2 if kind == "regression" else 1
+        maximum = 10 if kind in {"test", "regression"} else 1
+        if type(repeat) is not int or not minimum <= repeat <= maximum:
+            raise VerificationError(f"{check_id}: repeat must be between {minimum} and {maximum}")
         if kind == "scenario":
             for key in ("suite", "registry"):
                 value = check.get(key)
@@ -267,9 +271,10 @@ def _execute(command, checkout, step, run, timeout):
 def _xml_reports(checkout, patterns, evidence):
     files = set()
     for pattern in patterns:
-        files.update(path for path in checkout.glob(pattern) if path.is_file())
-    if not files:
-        raise VerificationError("No XML reports were produced")
+        matches = {path for path in checkout.glob(pattern) if path.is_file()}
+        if not matches:
+            raise VerificationError(f"No XML reports matched {pattern}")
+        files.update(matches)
     for index, path in enumerate(sorted(files)):
         if not path.resolve().is_relative_to(checkout) or path.stat().st_size > MAX_REPORT_BYTES:
             raise VerificationError(f"Invalid XML report: {path.name}")
@@ -286,31 +291,37 @@ def _test_results(reports):
         for case in root.iter("testcase"):
             name = f"{case.get('classname', '')}#{case.get('name', '')}"
             result = "passed"
-            message = ""
+            message, failure_type = "", ""
             for tag in ("error", "failure", "skipped"):
                 if (detail := case.find(tag)) is not None:
                     result = tag
-                    message = (detail.get("message", "") + "\n" + (detail.text or ""))
+                    message = detail.get("message", "")
+                    failure_type = detail.get("type", "").rsplit(".", 1)[-1]
                     break
-            cases[name].append((result, message))
+            if any(child.tag in {"flakyFailure", "flakyError", "rerunFailure", "rerunError"} for child in case):
+                result = "flaky"
+            cases[name].append((result, message, failure_type))
     return cases
 
 
 def _observed_test(check, cases, code):
+    flaky = sorted(name for name, entries in cases.items() if any(entry[0] == "flaky" for entry in entries))
+    if flaky:
+        return {"verdict": "flaky", "flakyTests": flaky[:50]}
     if check["kind"] != "regression":
         failures = sorted(name for name, entries in cases.items()
-                          if any(result in {"error", "failure"} for result, _ in entries))
-        executed = sum(result != "skipped" for entries in cases.values() for result, _ in entries)
+                          if any(entry[0] in {"error", "failure"} for entry in entries))
+        executed = sum(entry[0] != "skipped" for entries in cases.values() for entry in entries)
         verdict = "failed" if failures and code != 0 else "passed" if code == 0 and executed and not failures else "inconclusive"
         observations = {name: entries[0][0] for name, entries in cases.items() if len(entries) == 1}
         return {"verdict": verdict, "executed": executed, "failedTests": failures[:50], "_tests": observations}
     observed = cases.get(check["test"], [])
     if len(observed) != 1:
         return {"verdict": "inconclusive", "reason": "Expected exactly one matching regression test"}
-    result, message = observed[0]
-    matched = result == "failure" and check["failureContains"] in message
-    outcomes = {outcome for entries in cases.values() for outcome, _ in entries}
-    other_failures = any(name != check["test"] and any(result in {"error", "failure"} for result, _ in entries)
+    result, message, failure_type = observed[0]
+    matched = result == "failure" and failure_type in ASSERTION_TYPES and check["failureContains"] in message
+    outcomes = {entry[0] for entries in cases.values() for entry in entries}
+    other_failures = any(name != check["test"] and any(entry[0] in {"error", "failure"} for entry in entries)
                          for name, entries in cases.items())
     verdict = "expected_failure" if matched and code != 0 and not other_failures else (
         "passed" if result == "passed" and code == 0 and not (outcomes & {"error", "failure"}) else "inconclusive")
@@ -318,17 +329,21 @@ def _observed_test(check, cases, code):
 
 
 def _mutation_results(reports, code):
-    total, gaps = 0, []
+    total, gaps, errors = 0, [], []
     for root in reports:
         if root.tag != "mutations":
             raise VerificationError("Expected PIT mutations.xml")
         for mutant in root.findall("mutation"):
             total += 1
-            if mutant.get("status") != "KILLED":
-                gaps.append(dict(status=mutant.get("status"), className=mutant.findtext("mutatedClass"),
-                                 line=mutant.findtext("lineNumber"), mutation=mutant.findtext("description")))
-    verdict = "gaps_found" if gaps else "passed" if total and code == 0 else "inconclusive"
-    return {"verdict": verdict, "mutations": total, "gaps": len(gaps), "examples": gaps[:50]}
+            status = mutant.get("status")
+            if status == "KILLED":
+                continue
+            entry = dict(status=status, className=mutant.findtext("mutatedClass"),
+                         line=mutant.findtext("lineNumber"), mutation=mutant.findtext("description"))
+            (gaps if status in {"SURVIVED", "NO_COVERAGE"} else errors).append(entry)
+    verdict = "inconclusive" if errors or not total else "gaps_found" if gaps else "passed" if code == 0 else "inconclusive"
+    return {"verdict": verdict, "mutations": total, "gaps": len(gaps), "examples": gaps[:50],
+            "executionErrors": len(errors), "errorExamples": errors[:50]}
 
 
 def _observe(check, checkout, run, label, command):
@@ -345,14 +360,63 @@ def _observe(check, checkout, run, label, command):
             fault = apply_fault(check["fault"], run, step)
         else:
             fault = nullcontext()
-        with fault:
+        with fault as traffic:
             code = _execute(command, checkout, step, run, check.get("timeoutSeconds", 300))
         reports = _xml_reports(checkout, check["reports"], step)
         result = (_mutation_results(reports, code) if check["kind"] == "mutation"
                   else _observed_test(check, _test_results(reports), code))
+        if traffic is not None:
+            result["faultTraffic"] = traffic
+            if result["verdict"] == "passed" and traffic["after"] <= traffic["before"]:
+                result.update(verdict="inconclusive", reason="No traffic was recorded on the affected proxy link")
         return {**result, "exitCode": code, "evidence": label}
     except (OSError, ValueError, ET.ParseError) as error:
         return {"verdict": "inconclusive", "reason": str(error), "exitCode": code, "evidence": label}
+
+
+def _has_input_difference(project, plan, baseline, candidate, copied):
+    paths = set(plan["changedFiles"]) | _paths(git(project, "diff", "--no-renames", "--name-only", "-z",
+                                                 plan["base"], plan["head"]))
+    for name in paths - set(copied):
+        left, right = _inside(baseline, name), _inside(candidate, name)
+        if left.is_symlink() or right.is_symlink():
+            if not (left.is_symlink() and right.is_symlink() and left.readlink() == right.readlink()):
+                return True
+        elif left.is_file() != right.is_file():
+            return True
+        elif left.is_file() and ((left.stat().st_mode ^ right.stat().st_mode) & 0o111
+                                 or not filecmp.cmp(left, right, shallow=False)):
+            return True
+    return False
+
+
+def _verify_regression(check, plan, run, scratch, overlay, command):
+    project = Path(plan["project"])
+    results = {"baseline": [], "candidate": []}
+    for attempt in range(check.get("repeat", 2)):
+        _cancelled(run)
+        with tempfile.TemporaryDirectory(prefix="pair-", dir=scratch) as pair:
+            baseline, candidate = Path(pair) / "baseline", Path(pair) / "candidate"
+            _checkout(project, plan["base"], baseline)
+            _checkout(project, plan["head"], candidate, overlay, plan["changedFiles"])
+            for name in check["testFiles"]:
+                _copy_file(candidate, baseline, name)
+            if attempt == 0 and not _has_input_difference(project, plan, baseline, candidate, check["testFiles"]):
+                return {"verdict": "inconclusive", "reason": "Baseline and candidate inputs are identical"}
+            sides = [("baseline", baseline), ("candidate", candidate)]
+            for side, checkout in sides if attempt % 2 == 0 else reversed(sides):
+                suffix = f"-{attempt + 1}" if attempt else ""
+                results[side].append(_observe(check, checkout, run, f"{check['id']}-{side}{suffix}", command))
+    before, after = ({item["verdict"] for item in results[side]} for side in ("baseline", "candidate"))
+    if "flaky" in before | after or any({"expected_failure", "passed"} <= outcomes for outcomes in (before, after)):
+        verdict = "flaky"
+    elif before == {"expected_failure"} and after == {"passed"}:
+        verdict = "proved"
+    elif before == after == {"passed"}:
+        verdict = "not_reproduced"
+    else:
+        verdict = "failed" if after == {"expected_failure"} else "inconclusive"
+    return {"verdict": verdict, **{side: {**items[0], "attempts": items} for side, items in results.items()}}
 
 
 def _verify(check, plan, run, scratch, *, overlay):
@@ -386,24 +450,14 @@ def _verify(check, plan, run, scratch, *, overlay):
             {"scenario": case["scenario"], "verdict": case["verdict"]} for case in report.get("cases", [])
         ]}
     command = check["command"]["windows" if os.name == "nt" else "posix"]
+    if kind == "regression":
+        return _verify_regression(check, plan, run, scratch, overlay, command)
     attempts = []
     outcomes_by_test = defaultdict(set)
     for attempt in range(check.get("repeat", 1)):
         _cancelled(run)
         candidate = scratch / f"candidate-{attempt}"
         _checkout(project, plan["head"], candidate, overlay, changed)
-        if kind == "regression":
-            baseline = scratch / "baseline"
-            _checkout(project, plan["base"], baseline)
-            for name in check["testFiles"]:
-                _copy_file(candidate, baseline, name)
-            before = _observe(check, baseline, run, f"{check_id}-baseline", command)
-            after = _observe(check, candidate, run, f"{check_id}-candidate", command)
-            outcomes = (before["verdict"], after["verdict"])
-            verdict = "proved" if outcomes == ("expected_failure", "passed") else (
-                "not_reproduced" if outcomes == ("passed", "passed") else (
-                    "failed" if after["verdict"] == "expected_failure" else "inconclusive"))
-            return {"verdict": verdict, "baseline": before, "candidate": after}
         result = _observe(check, candidate, run, f"{check_id}-{attempt + 1}", command)
         for test, outcome in result.pop("_tests", {}).items():
             outcomes_by_test[test].add(outcome)
@@ -412,7 +466,7 @@ def _verify(check, plan, run, scratch, *, overlay):
     statuses = {attempt["verdict"] for attempt in attempts}
     flaky = sorted(test for test, outcomes in outcomes_by_test.items()
                    if "passed" in outcomes and outcomes & {"error", "failure"})
-    verdict = "flaky" if flaky or {"passed", "failed"} <= statuses else (
+    verdict = "flaky" if flaky or "flaky" in statuses or {"passed", "failed"} <= statuses else (
         attempts[0]["verdict"] if len(statuses) == 1 else "inconclusive")
     return {"verdict": verdict, "attempts": attempts, **({"flakyTests": flaky[:50]} if flaky else {})}
 

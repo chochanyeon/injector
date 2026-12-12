@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import hashlib
 from http.client import HTTPConnection, HTTPException
 import json
+import math
 import re
 
 from injector_core.runtime import _lock
@@ -30,10 +31,25 @@ def _request(port, method, endpoint, expected, body=None):
         reply = connection.getresponse()
         if reply.status not in expected:
             raise ValueError(f"Toxiproxy {method} returned HTTP {reply.status}")
+        if method == "GET":
+            body = reply.read(1024 * 1024 + 1)
+            if len(body) > 1024 * 1024:
+                raise ValueError("Toxiproxy metrics response is too large")
+            return body.decode("utf-8")
     except (OSError, HTTPException) as error:
         raise ValueError(f"Toxiproxy {method} failed on loopback port {port}: {error}") from error
     finally:
         connection.close()
+
+
+def _received_bytes(port, proxy, direction):
+    metrics = _request(port, "GET", "/metrics", (200,))
+    samples = re.findall(r'^toxiproxy_proxy_received_bytes_total\{([^\n]+)\}\s+(\S+)', metrics, re.M)
+    received = sum(float(value) for labels, value in samples
+                   if f'proxy="{proxy}"' in labels.split(",") and f'direction="{direction}"' in labels.split(","))
+    if not math.isfinite(received) or received < 0:
+        raise ValueError("Invalid Toxiproxy byte counter")
+    return received
 
 
 @contextmanager
@@ -51,6 +67,9 @@ def apply_fault(fault, run, evidence):
     with _lock(lock):
         try:
             _request(port, "POST", endpoint, (200, 201), toxic)
-            yield
+            direction = toxic["stream"]
+            traffic = {"proxy": proxy, "direction": direction, "before": _received_bytes(port, proxy, direction)}
+            yield traffic
+            traffic["after"] = _received_bytes(port, proxy, direction)
         finally:
             _request(port, "DELETE", f"{endpoint}/{name}", (204, 404))
