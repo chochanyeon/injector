@@ -219,17 +219,18 @@ To run the main app in a container, stop any instance running in IntelliJ or on 
 python injector.py up --profile mock --main-container
 ```
 
-## Run the full test environment
+## Check and verify the repository
 
-Start the Podman machine and install the Python requirements above. Use Python 3.10+, JDK 17+, Node.js with `node --test`, and Git. On Windows use Git for Windows with Git Bash. On macOS make `bash` available. Run the command from the repository root with the virtual environment's Python.
+Run from the repository root with the virtual environment's Python. Install `requirements.txt` for both commands. The quick check needs Python 3.10+ and Node.js with `node --test`. It runs the Python suite with live integrations disabled, the web tests, and the launcher check on macOS.
 
 ```text
-python verifier/verify_environment.py
+python verifier/verify_environment.py check
+python verifier/verify_environment.py verify
 ```
 
-The command creates a fresh Python environment, builds Spring Boot and the shop services, starts an isolated WireMock Vault, and enables all Python integration tests. It also runs the web JavaScript tests, the JVM baseline record and comparison, and the Git worktree integration checks. The shop integration runs the real fix and regression suite against PostgreSQL, Redis, Kafka, WireMock, and Loki. The command uses Maven from `PATH` or downloads a checksum-verified Maven distribution into the run directory. Gradle uses the repository wrapper.
+Full verification also needs Python 3.11+ for MCP, JDK 17+, a working Linux Podman backend, and Git with Bash. On Windows use Git for Windows with Git Bash. The runner creates a fresh Python environment, builds Spring Boot and the shop, starts an isolated WireMock Vault, and enables all applicable Python integrations, including Podman and STDIO MCP. It runs the Node.js tests, the JVM baseline record and comparison, and the Verifier Git worktree cases. The shop suite exercises PostgreSQL, Redis, Kafka, WireMock, and Loki. Maven comes from `PATH` or a checksum-verified distribution. Gradle uses the repository wrapper.
 
-The command prints a JSON result and writes it to `report.json` under `.local/full-tests-*`. Each stage has a log. The `shop-suite` folder holds the worktree evidence and Markdown summary. Use `--output` to select a new directory. `PASS` requires every stage to pass and every Python test to run. The test environment cleans up its containers when it finishes. [Full verification design](docs/work-items/T-390.md)
+Both commands print a JSON verdict and save `report.json` and stage logs under `.local/check-tests-*` or `.local/full-tests-*`. Read the first failed stage and its log. Use `--output` to choose a new evidence directory. Full verification allows only checks for a different OS to be skipped. CI runs the same entry points and uploads their evidence. For an application registered with Injector, use `check-suite` and `verify-suite` with its reviewed scenarios. [Project check and verify](docs/work-items/T-720.md) · [Verifier suite commands](verifier/README.md#run-a-suite)
 
 ## Legacy configuration and commands
 

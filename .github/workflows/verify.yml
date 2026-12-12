@@ -20,17 +20,20 @@ jobs:
           python-version: "3.10"
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -v
-      - name: Verify macOS launcher
-        if: runner.os == 'macOS'
-        shell: sh
-        run: sh tests/check_macos_launcher.sh
+      - run: python verifier/verify_environment.py check --output .local/ci-check
+      - name: Save check evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: project-check-${{ matrix.os }}
+          path: |
+            .local/ci-check/report.json
+            .local/ci-check/*.log
+          include-hidden-files: true
+          if-no-files-found: warn
   sandbox-integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      INJECTOR_TEST_PODMAN: "1"
-      INJECTOR_TEST_MCP: "1"
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -40,27 +43,29 @@ jobs:
           cache-dependency-path: |
             requirements.txt
             requirements-mcp.txt
-      - run: python -m pip install -r requirements-mcp.txt
+      - run: python -m pip install -r requirements.txt
       - name: Prepare rootless Podman
         run: |
           if ! command -v podman; then
             sudo apt-get update
             sudo apt-get install -y podman
           fi
-          podman info
-          podman pull docker.io/library/busybox:1.37.0
-      - run: python -m unittest discover -s tests -p test_sandbox_integration.py -v
-      - name: Verify dual-stack restart
-        run: python -m unittest discover -s tests -p test_sandbox.py -k live_dual_stack -k ipv6_only -v
       - name: Cache Spring probe dependencies
         uses: actions/cache@v6
         with:
           path: ~/.m2/repository
           key: ${{ runner.os }}-spring-probe-maven-${{ hashFiles('examples/spring-config/pom.xml') }}
           restore-keys: ${{ runner.os }}-spring-probe-maven-
-      - name: Verify Spring configuration by attempt
-        run: |
-          mvn -B -ntp -f examples/spring-config/pom.xml package
-          INJECTOR_TEST_JAVA="$JAVA_HOME/bin/java" \
-            INJECTOR_TEST_SPRING_JAR="$PWD/examples/spring-config/target/spring-config-probe-0.1.0.jar" \
-            python -m unittest discover -s tests -p test_spring_boot_integration.py -v
+      - run: python verifier/verify_environment.py verify --output .local/ci-verify
+      - name: Save verification evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: project-verify-ubuntu
+          path: |
+            .local/ci-verify/report.json
+            .local/ci-verify/*.log
+            .local/ci-verify/shop-suite/
+            .local/ci-verify/jvm-baseline.json
+          include-hidden-files: true
+          if-no-files-found: warn

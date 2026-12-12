@@ -84,6 +84,7 @@
 | [T-690](work-items/T-690.ko.md) | Sandbox 증거와 호스트 진단 | 시도별 Spring 증거, 포트 하니스, 선택한 Java 진단 | 구현 | Windows·Ubuntu 통과 · [Wing·macOS 현장 검증](work-items/T-690.ko.md#재개-지점) |
 | [T-700](work-items/T-700.ko.md) | MCP 사용성과 샌드박스 성능 | 간결한 탐색, 제한된 대기, 중복 조회·명령 제거 | 구현 · [에이전트 흐름](agent-runtime.ko.md#mcp-클라이언트-연결) | 계약과 실제 STDIO 검증 |
 | [T-710](work-items/T-710.ko.md) | 샌드박스 포트 충돌 소유권 | 실제 소유자 확인과 범위별 표시, 재사용 안내 | 구현 | 실제 프로세스·Podman·STDIO 확인 |
+| [T-720](work-items/T-720.ko.md) | 프로젝트 check와 verify 진입점 | 로컬·CI 공통 명령과 증거 | 구현 · [실행 명령](../README.ko.md#저장소-check와-verify) | 로컬·CI 검증 |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

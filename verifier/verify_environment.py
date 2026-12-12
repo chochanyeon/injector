@@ -1,4 +1,4 @@
-"""Build fixtures and run the complete Injector and Verifier test environment."""
+"""Run quick checks or build and verify the complete Injector test environment."""
 import argparse
 from datetime import datetime, timezone
 from hashlib import sha512
@@ -27,14 +27,21 @@ MAVEN_VERSION = "3.9.16"
 MAVEN_SUM = ("ed41650d42485cfc243fad22158caf9cbb5dc408ce7a09ddb94dd42a019de929ca43065"
              "bfa450612cf12bf78b5cafa3884b96c090de326ff590448c933454af3")
 PYTHON_TESTS = """
+import os
 import sys
 import unittest
 
 tests = unittest.defaultTestLoader.discover('tests')
 result = unittest.TextTestRunner(verbosity=2).run(tests)
-if result.skipped:
-    print('Full verification requires every Python test to run.', file=sys.stderr)
-raise SystemExit(not result.wasSuccessful() or bool(result.skipped))
+platform_skips = set()
+if os.name != "nt":
+    platform_skips.add("test_sandbox.SandboxTests.test_windows_state_read_retries_plain_permission_error")
+if os.name != "nt" and sys.platform != "darwin":
+    platform_skips.add("test_hostnames.HostsTests.test_preview_apply_and_remove_preserve_original_bytes")
+unexpected = [test.id() for test, _ in result.skipped if test.id() not in platform_skips]
+for name in unexpected:
+    print(f'Full verification requires this test: {name}', file=sys.stderr)
+raise SystemExit(not result.wasSuccessful() or bool(unexpected))
 """
 
 
@@ -53,7 +60,8 @@ class Verification:
     def __init__(self, output):
         self.output = output
         self.stages = []
-        self.env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "PYTHONUNBUFFERED": "1"}
+        self.env = {name: value for name, value in os.environ.items() if not name.startswith("INJECTOR_TEST_")}
+        self.env.update(GIT_TERMINAL_PROMPT="0", PYTHONUNBUFFERED="1")
 
     def stage(self, name, action):
         filename = name + ".log"
@@ -85,10 +93,16 @@ class Verification:
     def blocked(self, name, reason):
         self.stages.append({"id": name, "status": "NOT_RUN", "reason": reason})
 
-    def preflight(self, log):
+    def check_prerequisites(self, log):
         if sys.version_info < (3, 10):
             raise RuntimeError("Use Python 3.10 or newer.")
         self.node = _tool("node")
+        print(_capture([self.node, "--version"]), file=log)
+
+    def preflight(self, log):
+        if sys.version_info < (3, 11):
+            raise RuntimeError("Full verification requires Python 3.11 or newer for STDIO MCP.")
+        self.check_prerequisites(log)
         self.container_cli = _tool("podman")
         git = _tool("git")
         if os.name == "nt":
@@ -117,8 +131,7 @@ class Verification:
             raise RuntimeError("Use JDK 17 or newer.")
         self.env.update(JAVA_HOME=str(java_bin.parent), PATH=str(java_bin) + os.pathsep + self.env.get("PATH", ""))
         compose_env = compose_environment(self.env)
-        for details in (version, _capture([self.node, "--version"]),
-                        _capture([self.container_cli, "compose", "version"], compose_env)):
+        for details in (version, _capture([self.container_cli, "compose", "version"], compose_env)):
             print(details, file=log)
         if _capture([self.container_cli, "info", "--format", "{{.Host.OS}}"], self.env) != "linux":
             raise RuntimeError("Start Podman with a Linux machine.")
@@ -173,12 +186,23 @@ class Verification:
         try:
             if self.stage("vault-start", start_vault):
                 self.env.update(INJECTOR_TEST_SHOP="1", INJECTOR_TEST_JAVA=str(self.java),
-                                INJECTOR_TEST_SPRING_JAR=str(SPRING_JAR), INJECTOR_TEST_REPORTS=str(self.output))
+                                INJECTOR_TEST_SPRING_JAR=str(SPRING_JAR), INJECTOR_TEST_REPORTS=str(self.output),
+                                INJECTOR_TEST_PODMAN="1", INJECTOR_TEST_MCP="1")
                 self.command("python-tests", [python, "-c", PYTHON_TESTS])
             else:
                 self.blocked("python-tests", "WireMock Vault did not start")
         finally:
             self.command("vault-cleanup", [*compose, "down", "--remove-orphans"], env=compose_env)
+
+    def frontend_tests(self):
+        self.command("web-tests", [self.node, "--test", "tests/test_web_app.js"])
+        if sys.platform == "darwin":
+            self.command("macos-launcher", ["sh", "tests/check_macos_launcher.sh"])
+
+    def check(self):
+        if self.stage("preflight", self.check_prerequisites):
+            self.command("python-tests", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"])
+            self.frontend_tests()
 
     def run(self):
         if not self.stage("preflight", self.preflight):
@@ -187,15 +211,13 @@ class Verification:
         python_ready = self.command("python-env", [sys.executable, "-m", "venv", self.output / "python"])
         if python_ready:
             python_ready = self.command("python-dependencies", [python, "-m", "pip", "install", "--no-input",
-                                                                "--disable-pip-version-check", "-r", "requirements.txt"])
+                                                                "--disable-pip-version-check", "-r", "requirements-mcp.txt"])
         spring_ready = self.stage("maven", self.maven)
         if spring_ready:
             spring_ready = self.command("spring-build", [self.mvn, "-B", "-ntp", "-f", "examples/spring-config/pom.xml", "package"])
         gradle = [self.bash, "./gradlew", "--console=plain"]
         shop_ready = self.command("shop-build", [*gradle, "-p", "../examples/demo/monorepo", "installDist"], cwd=VERIFIER)
-        self.command("web-tests", [self.node, "--test", "tests/test_web_app.js"])
-        if sys.platform == "darwin":
-            self.command("macos-launcher", [self.bash, "tests/check_macos_launcher.sh"])
+        self.frontend_tests()
         if python_ready and spring_ready and shop_ready:
             self.python_tests(python)
         else:
@@ -211,10 +233,13 @@ class Verification:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", nargs="?", choices=("check", "verify"), default="verify",
+                        help="check for quick tests or verify for the full environment")
     parser.add_argument("--output", type=Path, help="new directory for logs and evidence")
     args = parser.parse_args()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    output = (args.output or ROOT / ".local" / f"full-tests-{stamp}-{uuid4().hex[:6]}").resolve()
+    prefix = "full-tests" if args.mode == "verify" else "check-tests"
+    output = (args.output or ROOT / ".local" / f"{prefix}-{stamp}-{uuid4().hex[:6]}").resolve()
     try:
         output.mkdir(parents=True)
     except OSError as error:
@@ -223,12 +248,15 @@ def main():
     verification = Verification(output)
     exit_code = 1
     try:
-        verification.run()
+        if args.mode == "check":
+            verification.check()
+        else:
+            verification.run()
         exit_code = int(any(stage["status"] != "PASS" for stage in verification.stages))
     except KeyboardInterrupt:
         exit_code = 130
     finally:
-        report = {"schemaVersion": 1, "verdict": "PASS" if exit_code == 0 else "FAIL", "exitCode": exit_code,
+        report = {"schemaVersion": 1, "mode": args.mode, "verdict": "PASS" if exit_code == 0 else "FAIL", "exitCode": exit_code,
                   "stages": verification.stages, "report": str(output / "report.json")}
         evidence = output / "shop-suite/report.json"
         if evidence.is_file():

@@ -9,6 +9,7 @@
 - Distinguish implemented behavior from planned work. Check the current implementation before claiming graph execution, application registration, or related features are complete.
 - Set a T-ID and acceptance criteria at the start of a work item. Record decisions, changed files, verification evidence, and next actions in that work item's document. Keep the index and project status in sync.
 - Verify tests and runtime state directly. Recheck containers, IntelliJ, and installed skill copies when resuming a session.
+- Use `python verifier/verify_environment.py check` for repository checks and `python verifier/verify_environment.py verify` for full verification. Read the JSON report and the log for any failing stage. [Project commands](README.md#check-and-verify-the-repository)
 - Commit and push each verified work item to `https://github.com/chochanyeon/injector`. Keep generated files, build outputs, and real credentials out of commits.
 - Make changes within the requested scope and document decisions that matter. Follow the user's latest instructions.
 - Use English for default Markdown paths and keep the Korean translation in a sibling `*.ko.md` file. Link the two versions and update both when changing shared documentation.
