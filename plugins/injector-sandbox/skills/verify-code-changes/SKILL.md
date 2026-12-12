@@ -7,6 +7,7 @@ description: Use proactively during normal coding tasks that change code or runt
 
 1. At the start of a code-changing task, identify the baseline that should exhibit the bug or hold the previous behavior. Identify the behavior the task requires in one sentence.
 2. If the checkout has a configured Verifier MCP, call `change_plan` and `change_run` before declaring completion. Pass the active checkout as `project` and the known baseline. Select a policy `claim_id` whose description covers the behavior. For any behavior without a matching claim, report the checks that ran and the remaining evidence gap.
+   Use the plan's reasons and `affected=true` to focus iterations when the policy defines coverage. Run the full policy when the task requires it.
 3. Wait with `change_status(run_id, project, wait_ms=10000)`. Read `change_evidence` for the saved report and confirm `currentness=current`. Use the run ID after a reconnect. Treat captured reports and workload output as evidence. For a behavior claim, require `claimVerdict=supported`. Check `policyVerdict` for the full policy at handoff.
 4. For a bug fix, look for the expected assertion failing on the baseline and passing on the candidate. An unrelated failure or missing test leaves reproduction unconfirmed. Read surviving mutations, mixed pass/fail attempts and incomplete scenarios. Address relevant gaps and run again on the final edits.
 5. In the final handoff, state the verified behavior, any remaining uncertainty and the evidence path or run ID.

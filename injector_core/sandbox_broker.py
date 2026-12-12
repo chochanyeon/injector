@@ -93,13 +93,15 @@ def mcp_launch(operation, scope, **options):
                 "error": _diagnostic(error, "broker_unavailable"), "diagnostics": {"brokerLog": str(DIAGNOSTICS)}}
 
 
-def start_change_in_broker(project, policy, *, base, claim, selected, claim_id=None):
+def start_change_in_broker(project, policy, *, base, claim, selected, claim_id=None, affected=False):
     record = _record()
     if record is None:
         _manage("start", automatic=True)
     payload = {"project": str(project), "policy": str(policy), "base": base, "claim": claim, "selected": selected}
     if claim_id is not None:
         payload["claim_id"] = claim_id
+    if affected:
+        payload["affected"] = affected
     return _request("change-start", payload, record=record)
 
 

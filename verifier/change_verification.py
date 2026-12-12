@@ -19,6 +19,8 @@ import xml.etree.ElementTree as ET
 
 import psutil
 
+from .change_impact import recommend, validate_impact
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "regression", "mutation", "resilience", "scenario"}
@@ -145,31 +147,45 @@ def load_policy(path):
         if not _strings(required) or len(set(required)) != len(required) or set(required) - identifiers:
             raise VerificationError(f"{claim_id}: requiredChecks must list distinct configured checks")
         claim_ids.add(claim_id)
-    return checks, claims, hashlib.sha256(body).hexdigest()
+    modules = content.get("modules", {})
+    validate_impact(modules, checks, _relative, _strings)
+    return checks, claims, modules, hashlib.sha256(body).hexdigest()
 
 
-def describe(project, policy, base=None, selected=None, claim=None, claim_id=None):
+def describe(project, policy, base=None, selected=None, claim=None, claim_id=None, affected=False):
     project = project.resolve(strict=True)
     policy = policy.resolve(strict=True)
     if Path(os.fsdecode(git(project, "rev-parse", "--show-toplevel").strip())).resolve() != project:
         raise VerificationError("Select a Git checkout root")
-    checks, claims, digest = load_policy(policy)
+    checks, claims, modules, digest = load_policy(policy)
+    if affected and selected:
+        raise VerificationError("Select affected checks or specify check IDs")
+    required = []
     if claim_id is not None:
         claims = [item for item in claims if item["id"] == claim_id]
         if not claims:
             raise VerificationError(f"Unknown claim: {claim_id}")
-        if not selected:
-            selected = claims[0]["requiredChecks"]
+        required = claims[0]["requiredChecks"]
     policy_checks = {check["id"] for check in checks}
     if selected and (unknown := set(selected) - policy_checks):
         raise VerificationError(f"Unknown checks: {', '.join(sorted(unknown))}")
+    head = git(project, "rev-parse", "HEAD").decode().strip()
+    if base:
+        base = git(project, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
+    impact = None
+    if affected or modules or any(check.get("paths") for check in checks):
+        paths = _impact_paths(project, base, head, _changed_paths(project, head))
+        impact = recommend(paths, modules, checks, required, has_base=bool(base))
+    if affected:
+        selected = [item["id"] for item in impact["recommendedChecks"]]
+    elif not selected and required:
+        selected = required
     platform = "windows" if os.name == "nt" else "posix"
     chosen = [check for check in checks if not selected or check["id"] in selected]
     for check in chosen:
         if check["kind"] != "scenario" and platform not in check["command"]:
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
     needs_base = any(check["kind"] in {"regression", "scenario"} for check in chosen)
-    head = git(project, "rev-parse", "HEAD").decode().strip()
     if needs_base and not base:
         try:
             upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
@@ -178,9 +194,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
             raise VerificationError("Set --base or the MCP base argument to the task's comparison commit") from None
         if base == head and not _changed_paths(project, head):
             raise VerificationError("The checkout already matches its upstream baseline. Specify an earlier comparison commit.")
-    if base:
-        base = git(project, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
-    return {
+    report = {
         "schemaVersion": 1, "evidenceVersion": EVIDENCE_VERSION,
         "state": "planned", "project": str(project), "policy": str(policy),
         "policySha256": digest, "base": base, "head": head, "inputSha256": _scenario_inputs(chosen),
@@ -188,6 +202,9 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
         "checks": [{"id": check["id"], "kind": check["kind"]} for check in chosen],
         "missingPolicyChecks": sorted(policy_checks - {check["id"] for check in chosen}),
     }
+    if impact is not None:
+        report.update(impact=impact, affectedSelection=affected)
+    return report
 
 
 def _paths(output):
@@ -198,6 +215,12 @@ def _changed_paths(project, head):
     return _paths(git(project, "diff", "--no-renames", "--name-only", "-z", head)) | _paths(
         git(project, "ls-files", "--others", "--exclude-standard", "-z", "--", ".",
             ":(exclude,glob)**/.local/injector/**"))
+
+
+def _impact_paths(project, base, head, working_paths):
+    if not base or base == head:
+        return set(working_paths)
+    return set(working_paths) | _paths(git(project, "diff", "--no-renames", "--name-only", "-z", base, head))
 
 
 def _file_hash(path):
@@ -297,7 +320,7 @@ def _current_verdict(report):
             return stale("Verification policy changed")
         if report["inputSha256"]:
             selected = {item["id"] for item in report["checks"]}
-            checks, _, _ = load_policy(policy)
+            checks, _, _, _ = load_policy(policy)
             if _scenario_inputs([check for check in checks if check["id"] in selected]) != report["inputSha256"]:
                 return stale("Scenario configuration changed")
         if snapshot(report)[1] != report["candidateSha256"]:
@@ -597,7 +620,7 @@ def run_checks(run):
     try:
         if plan.get("evidenceVersion") != EVIDENCE_VERSION:
             raise VerificationError("The verifier changed after this run was queued. Start a new run.")
-        checks, _, digest = load_policy(Path(plan["policy"]))
+        checks, _, _, digest = load_policy(Path(plan["policy"]))
         if digest != plan["policySha256"]:
             raise VerificationError("Policy changed after planning. Start a new run.")
         by_id = {check["id"]: check for check in checks}
@@ -657,6 +680,10 @@ def prepare_run(storage, plan, *, save_inputs=False):
     run.mkdir(parents=True, mode=0o700)
     try:
         changed, fingerprint = snapshot(plan, run / "inputs")
+        if plan.get("affectedSelection") and not plan["impact"]["fallback"]:
+            project = Path(plan["project"])
+            if sorted(_impact_paths(project, plan["base"], plan["head"], changed)) != plan["impact"]["changedPaths"]:
+                raise VerificationError("Changed paths moved during planning. Start a new affected run.")
         report = {**plan, "state": "queued", "runId": run.name, "evidencePath": str(run),
                   "changedFiles": changed, "candidateSha256": fingerprint}
         if save_inputs:

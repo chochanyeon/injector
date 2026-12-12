@@ -87,8 +87,9 @@ class ChangeVerificationTest(unittest.TestCase):
         return self.check("order-fix", "regression", mode, testFiles=["regression_test.py"],
                           test="OrderTest#unique", failureContains="expected one order, got 2")
 
-    def configure(self, *checks, claims=()):
-        self.policy.write_text(json.dumps({"schemaVersion": 1, "checks": checks, "claims": claims}), encoding="utf-8")
+    def configure(self, *checks, claims=(), modules=None):
+        self.policy.write_text(json.dumps({"schemaVersion": 1, "checks": checks, "claims": claims,
+                                           "modules": modules or {}}), encoding="utf-8")
 
     def order_claim(self, *checks):
         return {"id": "order-once", "description": "Each order is created once.", "requiredChecks": list(checks)}
@@ -252,6 +253,42 @@ class ChangeVerificationTest(unittest.TestCase):
         attempt = report["results"][0]["attempts"][0]
         self.assertEqual((attempt["verdict"], attempt["gaps"], attempt["executionErrors"]), ("inconclusive", 1, 1))
 
+    def test_affected_selection_includes_consumers_global_and_claim_checks(self):
+        for directory in ("shared", "orders", "frontend", "catalog"):
+            (self.project / directory).mkdir()
+            (self.project / directory / "source.txt").touch()
+        self.git("add", ".")
+        self.git("commit", "-qm", "Module fixtures")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        (self.project / "shared/source.txt").unlink()
+        self.git("add", ".")
+        self.git("commit", "-qm", "Remove shared source")
+        modules = {
+            "shared": {"path": "shared"},
+            "orders": {"path": "orders", "dependsOn": ["shared"]},
+            "frontend": {"path": "frontend", "dependsOn": ["orders"]},
+            "catalog": {"path": "catalog"},
+        }
+        self.configure(self.check("global-tests", "test", "dummy"),
+                       self.check("frontend-tests", "test", "dummy", modules=["frontend"]),
+                       self.check("catalog-tests", "test", "dummy", modules=["catalog"]),
+                       self.check("claim-tests", "test", "dummy", paths=["catalog"]),
+                       modules=modules, claims=[self.order_claim("claim-tests")])
+        code, run = self.run_cli("--affected", "--claim-id", "order-once")
+        self.assertEqual(code, 0, run)
+        self.assertEqual(run["policyVerdict"], "incomplete")
+        self.assertEqual(run["missingPolicyChecks"], ["catalog-tests"])
+        self.assertEqual(run["impact"]["changedPaths"], ["shared/source.txt"])
+        reasons = {entry["id"]: entry["reasons"] for entry in run["impact"]["recommendedChecks"]}
+        self.assertEqual(reasons["frontend-tests"][0]["dependencyChain"], ["shared", "orders", "frontend"])
+        self.assertEqual(reasons["claim-tests"], [{"code": "required_by_claim"}])
+        (self.project / "settings.gradle").touch()
+        code, run = self.run_cli("--affected")
+        self.assertEqual(code, 0, run)
+        self.assertEqual(run["policyVerdict"], "supported")
+        self.assertEqual(run["impact"]["unmappedPaths"], ["settings.gradle"])
+        self.assertEqual(run["impact"]["fallback"], "unmapped_paths")
+
     def test_resilience_removes_only_its_own_fault_after_a_failed_command(self):
         requests = []
 
@@ -300,7 +337,8 @@ class ChangeVerificationTest(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "Install requirements-mcp.txt for STDIO coverage")
     def test_stdio_instructions_run_reconnect_and_cancel(self):
-        self.configure(self.regression(), self.check("slow", "test", "slow"),
+        self.configure({**self.regression(), "paths": ["orders.txt", "regression_test.py"]},
+                       self.check("slow", "test", "slow", paths=["unrelated"]),
                        claims=[self.order_claim("order-fix")])
         asyncio.run(self.exercise_stdio())
 
@@ -340,7 +378,7 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertIn("user need not request verification", initialized.instructions)
             refused = await call(client, "change_plan", {"project": str(self.root)})
             self.assertEqual(refused["state"], "blocked", refused)
-            run = await call(client, "change_run", {"base": self.base, "claim_id": "order-once",
+            run = await call(client, "change_run", {"base": self.base, "claim_id": "order-once", "affected": True,
                                                      "project": str(self.project)})
             self.assertIn("runId", run)
             active = await call(client, "change_status", {"run_id": run["runId"]})

@@ -43,15 +43,15 @@ def register_tools(server, project, policy, select_project=None):
     @server.tool(annotations=read_only)
     def change_plan(base: str | None = None, claim: str | None = None,
                     checks: list[str] | None = None, project: str | None = None,
-                    claim_id: str | None = None) -> dict[str, Any]:
+                    claim_id: str | None = None, affected: bool = False) -> dict[str, Any]:
         """Before completing a code edit, discover which configured checks can support the change."""
         return invoke(lambda: describe(approved_checkout(project), policy, base=base, claim=claim, selected=checks,
-                                       claim_id=claim_id))
+                                       claim_id=claim_id, affected=affected))
 
     @server.tool()
     async def change_run(base: str | None = None, claim: str | None = None,
                          checks: list[str] | None = None, project: str | None = None,
-                         claim_id: str | None = None) -> dict[str, Any]:
+                         claim_id: str | None = None, affected: bool = False) -> dict[str, Any]:
         """Verify the current code snapshot during a normal coding task and return a persistent run ID."""
         def start():
             checkout = approved_checkout(project)
@@ -59,9 +59,9 @@ def register_tools(server, project, policy, select_project=None):
                 from injector_core.sandbox_broker import start_change_in_broker
 
                 return start_change_in_broker(checkout, policy, base=base, claim=claim, selected=checks,
-                                              claim_id=claim_id)
+                                              claim_id=claim_id, affected=affected)
             return start_run(storage, describe(checkout, policy, base=base, claim=claim, selected=checks,
-                                               claim_id=claim_id))
+                                               claim_id=claim_id, affected=affected))
 
         return await asyncio.to_thread(invoke, start)
 

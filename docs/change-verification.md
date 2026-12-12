@@ -37,6 +37,10 @@ Regression fixtures must record the assertion type and message in the JUnit `fai
 
 An optional policy `claims` array declares behaviors with an `id`, `description`, and `requiredChecks` list. Use `--claim-id` in CLI or `claim_id` in MCP to run the required checks for one behavior. When a run selects only some of those checks, the claim remains inconclusive until all required evidence is available. A text-only `--claim` is recorded as unmapped. The report also shows `policyVerdict` and `missingPolicyChecks` for the whole policy.
 
+To scope checks, declare a policy `modules` object. For example, `"orders": {"path": "services/orders", "dependsOn": ["shared"]}` defines a consumer of the configured `shared` module. Checks can list `modules` or checkout-relative `paths`. Each path matches a file or an entire directory. A check without either field applies globally.
+
+The plan reports changed paths and why each check was recommended. Use `--affected --base BASE_COMMIT` in CLI or `affected=true` with `base` in MCP for a focused run. The selector considers committed and working-tree edits, including deletions, and follows the reviewed dependencies from a changed module to its consumers. Global and selected-claim requirements remain included. Missing comparison information or paths outside the reviewed coverage select the full policy.
+
 ## Local and CI
 
 ```sh
@@ -49,4 +53,4 @@ When a clean checkout has already been pushed to its tracking branch, specify th
 
 The CLI's optional `--save-inputs` keeps a ZIP of the uncommitted candidate files. For a local reproduction, check out the recorded `head`, extract the files and apply `candidateInputs.deleted`. Keep this source archive local unless it is approved for sharing.
 
-The runner snapshots tracked changes and unignored new files into disposable checkouts. Resolve index conflicts first. Projects containing Git submodules or modified symlinks are unsupported. Reports identify the source commit, candidate fingerprint, policy hash, selected checks, observations, and logs. By default, these files live under the Injector checkout's `.local/cv/`. The CLI exits with 0 for supported evidence, 1 for incomplete or unsuccessful verification, or 2 for a setup or planning error. For a full CI gate, run without `--check` and `--claim-id`.
+The runner snapshots tracked changes and unignored new files into disposable checkouts. Resolve index conflicts first. Projects containing Git submodules or modified symlinks are unsupported. Reports identify the source commit, candidate fingerprint, policy hash, selected checks, observations, and logs. By default, these files live under the Injector checkout's `.local/cv/`. The CLI exits with 0 for supported evidence, 1 for incomplete or unsuccessful verification, or 2 for a setup or planning error. For a full CI gate, omit `--check`, `--claim-id` and `--affected`.
