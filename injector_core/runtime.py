@@ -30,6 +30,8 @@ from .registry import (RegistryError, _project_path, _validate_references, load_
                        partitioned_runtime_directory, registry_path, registry_profile, runtime_directory, source_project)
 from .rendering import SPRING_LOCATION, _artifact_path, _replace_file, plan_render, spring_yaml, validate_spring_config
 from .resolution import MissingEnvironmentReference, resolve_node, selected_variant
+from .strict_json import decode_json
+from .state_io import state_io as _state_io
 
 _processes = {}
 _active_observation_error = "stop the active Injector session before recording an observation"
@@ -288,19 +290,6 @@ def _compose_conflicts(prepared, previous, root):
     return daemon
 
 
-def _state_io(operation):
-    # Windows can temporarily deny replacement while another client reads the state.
-    deadline = time.monotonic() + 2
-    while True:
-        try:
-            return operation()
-        except PermissionError as error:
-            sharing_error = os.name == "nt" and (getattr(error, "winerror", None) in (5, 32) or error.errno == errno.EACCES)
-            if not sharing_error or time.monotonic() >= deadline:
-                raise
-            time.sleep(0.02)
-
-
 def _save(directory, session):
     temporary = directory / "session.tmp"
     _artifact_path(directory, temporary)
@@ -308,12 +297,36 @@ def _save(directory, session):
     _state_io(lambda: temporary.replace(directory / "session.json"))
 
 
+class InvalidManifest(RegistryError):
+    code = "invalid_manifest"
+
+
+def _valid_resource(item):
+    if not isinstance(item, dict) or not isinstance(item.get("node"), str) or not item["node"]:
+        return False
+    if item.get("type") == "compose":
+        return True
+    return (item.get("type") == "process" and type(item.get("pid")) is int and item["pid"] > 0
+            and type(item.get("created")) in (int, float) and item["created"] >= 0
+            and isinstance(item.get("runner", ""), str))
+
+
 def _session(directory):
     path = directory / "session.json"
     try:
-        return json.loads(_state_io(lambda: path.read_text(encoding="utf-8")))
+        record = decode_json(_state_io(lambda: path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return None
+    except (ValueError, RecursionError):
+        raise InvalidManifest("cannot decode session.json; check the saved ownership record") from None
+    # Validate every identity before any workload can be stopped.
+    if (not isinstance(record, dict) or not isinstance(record.get("id"), str) or not record["id"]
+            or not isinstance(record.get("resources"), list) or not all(map(_valid_resource, record["resources"]))
+            or type(record.get("attempt", 1)) is not int or record.get("attempt", 1) < 1
+            or not isinstance(record.get("springConfigs", []), list)
+            or not all(isinstance(node, str) for node in record.get("springConfigs", []))):
+        raise InvalidManifest("invalid session.json; check the saved workload identities")
+    return record
 
 
 def _owned_process(resource):
@@ -589,7 +602,8 @@ def _process_command(execution, working, environment):
 
 def _java_version(tool, *, cwd=None, env=None):
     try:
-        result = subprocess.run([tool, "-version"], cwd=cwd, env=env, capture_output=True, text=True, timeout=5)
+        result = subprocess.run([tool, "-version"], cwd=cwd, env=env, capture_output=True, text=True, timeout=5,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     except (OSError, subprocess.TimeoutExpired):
         return None
     version = re.search(r'\b(?:version\s+"|javac\s+)(?:1\.)?(\d+)', result.stdout + result.stderr)

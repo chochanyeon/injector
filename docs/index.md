@@ -94,6 +94,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-790](work-items/T-790.md) | Completion gate | Current evidence for the required policy or claim | Implemented | [Test results](work-items/T-790.md#verification) |
 | [T-800](work-items/T-800.md) | Repeated verification efficiency | Reused Git metadata and compact progress | Implemented | [Test results](work-items/T-800.md#verification) |
 | [T-810](work-items/T-810.md) | Readiness and evidence | Podman status, report coverage and verdicts | Implemented | [Test results](work-items/T-810.md#verification) |
+| [T-820](work-items/T-820.md) | Recovery and evidence consistency | Session recovery, editor conflicts and verification decisions | Implemented | [Test results](work-items/T-820.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

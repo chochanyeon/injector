@@ -8,6 +8,8 @@ import re
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
+from .strict_json import StrictJSONError, decode_json
+
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas/registry-v1.schema.json"
 SCHEMA_PATHS = {"1.0": SCHEMA_PATH, "1.1": SCHEMA_PATH.with_name("registry-v1.1.schema.json")}
 
@@ -18,19 +20,6 @@ class RegistryError(ValueError):
 
 class SourceProjectError(RegistryError):
     """The registry's source checkout path is invalid or unavailable."""
-
-
-def _object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise RegistryError("duplicate JSON property")
-        result[key] = value
-    return result
-
-
-def _constant(_value):
-    raise RegistryError("non-JSON numeric constant")
 
 
 def _project_path(root, value, field):
@@ -294,15 +283,9 @@ def load_registry(project, profile=None, *, registry=None):
 
 def _parse_json(text):
     try:
-        return json.loads(text, object_pairs_hook=_object, parse_constant=_constant)
-    except json.JSONDecodeError as error:
-        raise RegistryError(f"invalid JSON at line {error.lineno}, column {error.colno}") from error
-    except RecursionError as error:
-        raise RegistryError("registry JSON is nested too deeply") from error
-    except RegistryError:
-        raise
-    except ValueError as error:
-        raise RegistryError("invalid JSON number") from error
+        return decode_json(text)
+    except StrictJSONError as error:
+        raise RegistryError(str(error)) from error
 
 
 def declared_node_files(text):

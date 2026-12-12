@@ -24,6 +24,7 @@ from .registry import (RegistryError, SourceProjectError, load_registry, partiti
                        runtime_directory, source_project)
 from .resolution import _SECRET_NAME
 from .sandbox_logs import container_logger, read as read_logs
+from .strict_json import decode_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +50,8 @@ REMEDIATIONS = {
     "invalid_wait": "Use wait_ms between 0 and 20000. Verification waits also need a run ID.",
     "scenario_rewire_required": "Restart the target with the intended HTTP observation scenario.",
     "broker_unavailable": "Read the broker diagnostic log and refresh the broker from the intended shell.",
+    "invalid_session_record": "Inspect status.json and the worker log. Restore the saved state before retrying.",
+    "invalid_manifest": "Reconcile session.json with the running workloads before restoring the ownership record.",
 }
 
 
@@ -58,7 +61,7 @@ def _now():
 
 def _read(path):
     try:
-        return json.loads(runtime._state_io(lambda: path.read_text(encoding="utf-8")))
+        return decode_json(runtime._state_io(lambda: path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return None
 
@@ -109,9 +112,30 @@ class Session:
         self.directory = base / session_id
         self.state_path = self.directory / "status.json"
         runtime._state_io(lambda: runtime._artifact_path(ROOT, self.state_path))
-        self.state = _read(self.state_path)
+        self.state = self.read_state()
         self.loggers = []
         self.injection_urls = None
+
+    def read_state(self):
+        try:
+            state = _read(self.state_path)
+        except (ValueError, RecursionError):
+            raise SandboxError("invalid_session_record", "cannot decode sandbox status.json") from None
+        if state is None and not self.state_path.exists():
+            return None
+        if (not isinstance(state, dict) or state.get("sessionId") != self.id
+                or not isinstance(state.get("status"), str) or not isinstance(state.get("input"), dict)
+                or not all(isinstance(state["input"].get(key), str) for key in ("project", "registry"))
+                or type(state.get("attempt", 1)) is not int or state.get("attempt", 1) < 1
+                or not isinstance(state.get("nodes"), dict)
+                or any(not isinstance(info, dict) or not isinstance(info.get("runner"), str)
+                       or not isinstance(info.get("endpoints"), dict) for info in state["nodes"].values())):
+            raise SandboxError("invalid_session_record", "invalid sandbox status.json")
+        worker = state.get("worker")
+        if worker is not None and (not isinstance(worker, dict) or type(worker.get("pid")) is not int
+                                   or worker["pid"] <= 0 or type(worker.get("createdAt")) not in (int, float)):
+            raise SandboxError("invalid_session_record", "invalid sandbox worker identity")
+        return state
 
     @property
     def attempt(self):
@@ -166,7 +190,8 @@ class Session:
         return path
 
     def emit(self, event):
-        if "node" in event:
+        # A full restart stops the previous graph after publishing the new plan.
+        if event.get("node") in self.state["nodes"]:
             self.state["nodes"][event["node"]]["phase"] = event["phase"]
         self.update(lastEvent=event)
 
@@ -262,27 +287,27 @@ def _worker_alive(state):
         return psutil.pid_exists(worker["pid"])
 
 
-def _status(session, inspection=None, *, probe=False):
+def _status(session, inspection=None, *, probe=False, manifest=None):
     state = {key: value for key, value in session.state.items()
              if key not in ("worker", "engine", "anonymousVolumes", "projects", "planFingerprint")}
     state.setdefault("attempt", 1)
     if state["status"] in STARTING:
         if not _worker_alive(session.state):
-            latest = _read(session.state_path)
+            latest = session.read_state()
             if latest and latest != session.state:
                 session.state = latest
                 return _status(session, probe=probe)
             state.update(status="interrupted", error={"code": "worker_exited", "message": "startup worker exited"})
         elif session.cancel_path.is_file():
             state["status"] = "cancelling"
+    if state["status"] in ("failed", "ready", "debug-ready"):
+        active = manifest if inspection is not None else runtime._session(session.directory)
     if state["status"] == "failed":
-        active = runtime._session(session.directory)
         if active and active["id"] == session.id and active.get("resources"):
             attempt = active.get("attempt", 1)
             if attempt < state["attempt"]:
                 state["runtimeAttempt"] = attempt
     if state["status"] in ("ready", "debug-ready"):
-        active = runtime._session(session.directory)
         if active is None:
             state["status"] = "interrupted"
         elif active["id"] != session.id:
@@ -455,7 +480,7 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
             else:
                 root = source_project(parameters["project"], registry=parameters["registry"])
                 data = load_registry(root, profile, registry=parameters["registry"])
-                report = {"status": "ready", "registryVersion": data["schemaVersion"]}
+                report = {"status": "ready", "registryVersion": data["schemaVersion"], "project": str(root)}
         except (OSError, ValueError, psutil.Error) as error:
             report = {"status": "blocked", "error": _diagnostic(error, "invalid_plan")}
             result["status"] = "blocked"
@@ -480,7 +505,7 @@ def _begin(session, mode, launch_source):
     diagnostic = session.attempt_directory / "worker.log"
     runtime._artifact_path(session.directory, diagnostic)
     session.state["diagnostics"] = {"workerLog": str(diagnostic)}
-    flags = subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     # The worker waits for admission to persist its identity before reading the request.
     try:
         with open(diagnostic, "ab", opener=_private_file) as output:
@@ -511,7 +536,7 @@ def start(registry, target, profile=None, project=None, request_id=None, scenari
             raise SandboxError("request_conflict", "request ID already identifies a different sandbox input")
         return _status(session)
     with runtime._lock(session.directory):
-        session.state = _read(session.state_path)
+        session.state = session.read_state()
         if session.state:
             if session.state["input"] != spec:
                 raise SandboxError("request_conflict", "request ID already identifies a different sandbox input")
@@ -918,7 +943,7 @@ def _inventory_filters(registry, project, scope):
     return filters
 
 
-def _inventory_sessions(filters, session_id, *, best_effort=False):
+def _inventory_sessions(filters, session_id, *, issues=None):
     if session_id:
         yield _session(session_id, filters)
         return
@@ -931,14 +956,15 @@ def _inventory_sessions(filters, session_id, *, best_effort=False):
             session = Session(directory.name)
             if session.state and all(session.state["input"].get(key) == value for key, value in filters.items()):
                 yield session
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
-            if not best_effort:
-                raise
+        except (OSError, ValueError, RuntimeError):
+            # Unreadable metadata cannot establish that this session is in MCP scope.
+            if issues is not None and not filters:
+                issues.append({"code": "invalid_session_record", "sessionId": directory.name})
 
 
 def _port_ownership(error, scope, engine):
     candidates, visible = [], set()
-    for session in _inventory_sessions({}, None, best_effort=True):
+    for session in _inventory_sessions({}, None):
         try:
             nodes = {node for node, info in session.state["nodes"].items()
                      if any(entry["port"] == error.port and entry["protocol"] == error.transport
@@ -978,12 +1004,19 @@ def _legacy_inventory(locations):
                 continue
             seen.add(directory)
             runtime._artifact_path(path.parent, directory / "session.json")
-            manifest = runtime._session(directory)
+            try:
+                manifest = runtime._session(directory)
+            except runtime.InvalidManifest as error:
+                yield {"project": project, "registry": registry, "manifest": str(directory / "session.json"),
+                       "resources": [], "issues": [{"code": error.code}], "ports": [], "actions": []}, set()
+                continue
             if not manifest:
                 continue
             resources, issues, processes = sandbox_inventory.inspect(manifest["id"], manifest)
             ports = []
             try:
+                if not all(isinstance(manifest.get(key), str) for key in ("target", "profile")):
+                    raise RegistryError("missing target or profile")
                 data, plan = runtime.select_plan(root, manifest["target"], manifest["profile"], registry=path)
                 nodes = {node["id"]: node for node in data["nodes"]}
                 for step in plan["steps"]:
@@ -998,18 +1031,23 @@ def _legacy_inventory(locations):
 def inventory(*, doctor, scope=None, registry=None, project=None, session_id=None):
     filters = _inventory_filters(registry, project, scope)
     records, locations, process_ids, claims = [], set(), set(), set()
-    for session in _inventory_sessions(filters, session_id):
+    inventory_issues = []
+    for session in _inventory_sessions(filters, session_id, issues=inventory_issues):
         state = session.state
         spec = state["input"]
         locations.add((spec["project"], spec["registry"]))
-        manifest = runtime._session(session.directory)
+        try:
+            manifest = runtime._session(session.directory)
+        except runtime.InvalidManifest as error:
+            inventory_issues.append({"code": error.code, "sessionId": session.id})
+            continue
         mismatched = manifest and manifest["id"] != session.id
         # A stopped or reset session can still be inspected explicitly for leftovers.
         engine = state.get("engine") if doctor or (manifest and manifest.get("containerIdentity")) else None
         inspection = (([], [{"code": "manifest_identity_mismatch"}], set()) if mismatched
                       else sandbox_inventory.inspect(session.id, manifest, engine, include_children=doctor))
         resources, issues, processes = inspection
-        current = _status(session, inspection)
+        current = _status(session, inspection, manifest=manifest)
         issues = current.get("issues", issues)
         if state["status"] in ("ready", "debug-ready") and manifest is None:
             issues.append({"code": "missing_manifest"})
@@ -1027,6 +1065,8 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
             claims.update((port["protocol"], port["port"]) for port in ports)
             process_ids.update(processes)
     result = {"status": "ok", "sessions": records}
+    if inventory_issues:
+        result.update(issues=inventory_issues, partial=True)
     if doctor:
         from .sandbox_broker import broker_health
 
@@ -1037,7 +1077,7 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
                 root = Path(filters["project"]) if "project" in filters else source_project(registry=path)
                 locations.add((str(root), str(registry_path(root, path))))
             except RegistryError as error:
-                result["issues"] = [_diagnostic(error, "legacy_scope_unavailable")]
+                result.setdefault("issues", []).append(_diagnostic(error, "legacy_scope_unavailable"))
         legacy = []
         for row, processes in _legacy_inventory(locations):
             legacy.append(row)
@@ -1046,6 +1086,14 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
         listeners, available = sandbox_inventory.port_listeners(claims, process_ids)
         result.update(legacySessions=legacy, portListeners=listeners, portInspectionAvailable=available)
     return result
+
+
+def _spring_directories(session):
+    for attempt in range(1, session.attempt + 1):
+        path = session.directory_for_attempt(attempt) / "spring"
+        runtime._artifact_path(session.directory, path)
+        if path.exists():
+            yield attempt, path
 
 
 def cleanup(session, *, reset=False, preview=False):
@@ -1066,6 +1114,7 @@ def cleanup(session, *, reset=False, preview=False):
         objects = _reset_resources(session) if reset and engine else {"volumes": [], "networks": []}
         storage = session.directory / "data"
         runtime._artifact_path(session.directory, storage)
+        spring = list(_spring_directories(session)) if reset else []
         orphans = []
         if engine:
             expected = {item["node"] for item in active.get("resources", []) if item["type"] == "compose"}
@@ -1074,7 +1123,8 @@ def cleanup(session, *, reset=False, preview=False):
                        if item["Config"]["Labels"].get("io.injector.node") not in expected]
         if preview:
             return {"status": "preview", "resources": [item["node"] for item in active.get("resources", [])],
-                    "orphanedContainers": orphans, "scratch": str(storage) if storage.is_dir() else None, **objects}
+                    "orphanedContainers": orphans, "scratch": str(storage) if storage.is_dir() else None,
+                    "springDirectories": [str(path) for _, path in spring], **objects}
         try:
             if engine and not session.state.get("engine"):
                 session.set_engine(engine)
@@ -1092,13 +1142,10 @@ def cleanup(session, *, reset=False, preview=False):
             except OSError:
                 failures.append({"resource": str(storage), "kind": "scratch", "message": "scratch removal failed"})
         if reset:
-            for attempt in range(1, session.attempt + 1):
+            for attempt, configs in spring:
                 try:
-                    configs = session.directory_for_attempt(attempt) / "spring"
-                    runtime._artifact_path(session.directory, configs)
-                    if configs.exists():
-                        shutil.rmtree(configs)
-                except (OSError, RegistryError):
+                    shutil.rmtree(configs)
+                except OSError:
                     failures.append({"kind": "spring_config", "attempt": attempt,
                                      "message": "Spring configuration removal failed"})
             if not any(item["kind"] == "spring_config" for item in failures):

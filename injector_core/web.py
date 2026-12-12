@@ -337,7 +337,7 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
                 if length <= 0 or length > limit:
                     raise ValueError()
                 content = self.rfile.read(length)
-                body = _parse_json(content.decode("utf-8")) if comparison else json.loads(content)
+                body = _parse_json(content.decode("utf-8"))
                 if not isinstance(body, dict):
                     raise ValueError()
                 if comparison:

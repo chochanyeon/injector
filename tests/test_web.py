@@ -512,6 +512,29 @@ class WebTests(unittest.TestCase):
         self.assertEqual(json.loads(filename.read_text(encoding='utf-8')), node)
         self.assertEqual(self.request('/api/project')[0], 200)
 
+    def test_node_save_requires_the_parent_registry_seen_when_opened(self):
+        root = Path(self.temporary.name)
+        registry = root / 'registry.json'
+        data = json.loads(registry.read_bytes())
+        node = data['nodes'].pop(0)
+        data['nodeFiles'] = ['app.json']
+        registry.write_text(json.dumps(data), encoding='utf-8')
+        path = root / 'app.json'
+        old = json.dumps(node).encode()
+        path.write_bytes(old)
+        _, opened = self.registry_request('open', file='app.json')
+        data['profiles']['different'] = data['profiles'].pop('dummy')
+        registry.write_text(json.dumps(data), encoding='utf-8')
+        draft = json.dumps(node, indent=2)
+        status, error = self.registry_request('save', file='app.json', text=draft, revision=opened['revision'])
+        self.assertEqual(status, 409)
+        self.assertIn('changed on disk', error['error'])
+        self.assertEqual(path.read_bytes(), old)
+        _, fresh = self.registry_request('open', file='app.json')
+        status, saved = self.registry_request('save', file='app.json', text=draft, revision=fresh['revision'])
+        self.assertEqual(status, 200)
+        self.assertEqual(saved['revision'], self.registry_request('open', file='app.json')[1]['revision'])
+
     def test_registry_editor_validates_schema_references_and_cycles(self):
         original = json.loads((Path(self.temporary.name) / 'registry.json').read_bytes())
         for key, pattern in (('schema', '/nodes/0'), ('missing', 'unknown dependency'), ('cycle', 'dependency cycle')):

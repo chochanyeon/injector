@@ -126,7 +126,7 @@ Expand **Autocomplete** (**자동완성**) in the root file to search for unregi
 
 Under **Injection rules** (**주입 규칙**), select an existing rule to edit its key, channel or source, or remove it from the draft. Validation identifies a conflicting key and its settings layer in the affected profile.
 
-**Collapse** (**접기**) keeps the draft, and reopening the editor for the same selection restores it. **Close** (**닫기**) and Esc ask before discarding unsaved edits. If the file changed on disk, use **Reload file** (**파일 다시 읽기**) to review the newer version.
+**Collapse** (**접기**) keeps the draft, and reopening the editor for the same selection restores it. **Close** (**닫기**) and Esc ask before discarding unsaved edits. Saving checks both the open file and its parent registry for changes on disk. On a conflict the draft stays open. Copy any edits you want to keep before choosing **Reload file** (**파일 다시 읽기**).
 
 The native file and folder dialogs open on the desktop running Injector. When using a remote preview, type the path if the host desktop is inaccessible. Restart an existing Injector server after installing an update to use its new API.
 

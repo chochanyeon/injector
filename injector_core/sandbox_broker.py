@@ -171,7 +171,7 @@ def _serve():
 
 
 def _spawn(automatic):
-    flags = subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     if automatic and os.name == "nt":
         flags |= subprocess.CREATE_BREAKAWAY_FROM_JOB
     try:

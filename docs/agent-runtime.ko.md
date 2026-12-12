@@ -73,17 +73,19 @@ python <injector>/injector.py sandbox doctor --registry <file> --project <checko
 python <injector>/injector.py sandbox doctor --session <id>
 ```
 
-`restart`는 같은 세션 ID와 Compose 프로젝트 이름으로 워크로드를 다시 만든다. 기록한 계획이 그대로이고 의존성이 준비된 경우 `restart-target`으로 process 또는 Compose 대상만 다시 만든다. 소스가 바뀌면 필요한 앱 산출물을 먼저 빌드한다. 계획 기록이 없는 이전 세션은 전체 재시작으로 시작한다.
+`restart`는 같은 세션 ID와 Compose 프로젝트 이름으로 워크로드를 다시 만든다. 기록한 계획이 그대로이고 의존성이 준비된 경우 `restart-target`으로 process 또는 Compose 대상만 다시 만든다. 소스가 바뀌면 필요한 앱 산출물을 먼저 빌드한다. 의존성을 삭제하거나 이름을 바꾸면 전체 재시작을 사용한다. Injector는 저장한 소유권 기록을 기준으로 기존 그래프를 종료한다. 계획 기록이 없는 이전 세션은 전체 재시작으로 시작한다.
 
 재시작에 실패하고 이전 워크로드 기록이 남으면 `status`에 실패한 시도 `attempt`와 기록에 남은 시도 `runtimeAttempt`가 함께 표시된다. 실제 실행 중인 리소스는 `doctor --session`에서 확인한다.
 
-`status.springConfigs`에서 현재 시도가 생성한 headless Spring YAML을 찾을 수 있다. 이전 시도는 `outcome.json`에 해당 경로를 기록한다. YAML에는 해석된 값을 포함해 실행에 적용한 설정이 들어 있다. Stop과 재시작은 파일을 보존하며, RESET을 확인하면 모든 시도의 생성 YAML이 제거된다. 로그 커서는 세션 단위로 이어진다.
+`status.springConfigs`에서 현재 시도가 생성한 headless Spring YAML을 찾을 수 있다. 이전 시도는 `outcome.json`에 해당 경로를 기록한다. YAML에는 해석된 값을 포함해 실행에 적용한 설정이 들어 있다. Stop과 재시작은 파일을 보존한다. RESET 미리보기의 `springDirectories`는 모든 시도의 생성 폴더를 보여준다. RESET을 확인하면 해당 폴더와 내용이 함께 제거된다. 로그 커서는 세션 단위로 이어진다.
 
 Stop은 소유 컨테이너와 쓰기 레이어를 제거한다. 프로젝트 소유의 이름 있는 볼륨, `INJECTOR_SANDBOX_DATA`의 프로세스 스크래치, 증거는 보존한다. 재시작 후에도 필요한 상태는 이름 있는 볼륨에 저장한다. 익명 볼륨이 RESET까지 남을 수 있지만 새 컨테이너에서는 재사용되지 않는다. RESET은 세션 소유 컨테이너와 폐기 대상 볼륨·네트워크·스크래치를 제거한다. 로그와 보고서는 보존하고 같은 세션의 로그 커서는 재시작 후에도 사용할 수 있다.
 
 `cancel`은 롤백을 요청하고 상태를 `cancelling`으로 표시한다. `cancelled`를 기다리고, 롤백이 `cleanup_failed`를 반환하면 `doctor`를 확인한다. readiness 대기와 포트 대기는 취소할 수 있다. 실행 중인 Podman 명령은 종료되거나 자체 제한 시간에 도달한 뒤 롤백한다. 새 시도가 워크로드를 변경하기 전에 취소하면 이전 시도의 워크로드가 남을 수 있다. 남은 워크로드도 정리하려면 `stop` 또는 RESET을 사용한다.
 
 `doctor`는 매니페스트를 검증 가능한 프로세스 식별 정보와 선택한 Podman 연결에 대조한다. 누락된 컨테이너와 추적 리소스, OS 권한이 허용하는 호스트 리스너 PID를 보여준다. 선택한 registry와 체크아웃의 일반 `prepare` 매니페스트도 검사한다. 기존 실행 환경은 `injector.py stop --registry <file> --project <checkout>`으로 종료한다. 이전 리소스가 사라지고 기록만 남은 것을 확인했다면 같은 범위에서 `injector.py recover`를 실행한다. 이후 샌드박스를 시작하면 독립된 소유권 기록을 만든다.
+
+`list`나 세션 조회용 `doctor`가 `partial: true`를 반환하면 `issues`를 먼저 확인한다. `status.json`이나 소유권 기록이 손상된 세션도 실제로 실행 중일 수 있다. 파일을 보존하고 호스트에서 실행 상태를 확인한 뒤 정상 기록을 복원한다. MCP가 승인된 체크아웃에 속하는지 확인할 수 없는 상태 파일은 필터 없는 로컬 `sandbox list`에서 확인한다.
 
 ## 별칭, 그룹, Spring 프로세스 등록
 

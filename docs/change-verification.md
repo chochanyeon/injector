@@ -12,8 +12,11 @@ Create a reviewed verification policy for the target checkout. Start with the [G
 
 ```sh
 python3 /path/to/injector/scripts/devin_setup.py --change-only
+python3 /path/to/injector/scripts/devin_setup.py --change-only --check --project /path/to/project --change-policy /path/to/policy.json
 python3 /path/to/injector/scripts/devin_setup.py --change-only --mcp-config --project /path/to/project --change-policy /path/to/policy.json
 ```
+
+Run `verify-change doctor --project PROJECT --policy POLICY` or call `change_doctor(project)` to discover checks and claims before choosing a baseline. The setup check above includes this result in `changeDiagnostics`. It inspects the Git checkout, unresolved index conflicts, policy, platform commands and scenario files without launching a build. A ready result covers only these prerequisites. Verify task names, actual runtime dependencies and test results through the planned run.
 
 Use the generated STDIO entry on the machine running the agent. If an Injector sandbox MCP already serves that checkout, pass `--change-policy` with its normal setup flags to add `change_*` tools to the same server. On Windows, when the MCP client owns a Job Object, start `injector.py sandbox broker start` once from the session shell before connecting. Refresh a running broker after updating Injector. If using `INJECTOR_VERIFIER_DATA`, set the same value for the broker, CLI, and MCP.
 
@@ -58,6 +61,8 @@ Before completion, pass the saved run ID to `change_gate` or run the following i
 ```sh
 python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/to/project --policy /path/to/policy.json
 ```
+
+The gate checks the run ID, ordered results, attempts supporting successful checks, suite cases, required claims and the policy summary. A damaged or inconsistent record returns `blocked`. Preserve the report for diagnosis and run again. These checks assume trusted local storage and do not authenticate the origin of the evidence.
 
 Poll running jobs with MCP `change_status(compact=true)` or CLI `status --compact` to read progress and verdicts. Use `change_evidence` or regular CLI `status` for individual results and report paths.
 

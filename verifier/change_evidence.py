@@ -1,0 +1,135 @@
+"""Check a saved decision against its ordered results and the reviewed policy."""
+
+
+class InvalidEvidence(ValueError):
+    pass
+
+
+def validate_record(report, run_id, evidence_version):
+    if (report.get("runId") != run_id or report.get("state") not in ("queued", "running", "blocked", "cancelled", "complete")
+            or not isinstance(report.get("checks"), list) or not isinstance(report.get("results", []), list)):
+        raise InvalidEvidence("Invalid verification run record")
+    if report["state"] == "complete" and (
+            not all(isinstance(report.get(key), str) for key in ("head", "policySha256", "candidateSha256", "verdict"))
+            or not isinstance(report.get("claims", []), list)
+            or any(not isinstance(claim, dict) or "verdict" not in claim for claim in report.get("claims", []))
+            or report.get("evidenceVersion") == evidence_version and not isinstance(report.get("inputSha256"), dict)):
+        raise InvalidEvidence("Incomplete verification run record")
+
+
+def _consistent_success(check, result):
+    kind = check["kind"]
+    if kind == "scenario":
+        # The current suite names are checked after the scenario fingerprints match.
+        return result["verdict"] == "passed"
+    if kind == "regression":
+        count = check.get("repeat", 2)
+        if result["verdict"] != "proved":
+            return False
+        for side, expected in (("baseline", "expected_failure"), ("candidate", "passed")):
+            attempts = result[side]["attempts"]
+            if len(attempts) != count or result[side]["verdict"] != expected:
+                return False
+            if any(item["verdict"] != expected or item["test"] != check["test"] for item in attempts):
+                return False
+            if side == "baseline" and not all(item["assertionMatched"] and item["exitCode"] != 0 for item in attempts):
+                return False
+            if side == "candidate" and not all(item["exitCode"] == 0 for item in attempts):
+                return False
+        return True
+    attempts = result["attempts"]
+    if result["verdict"] != "passed" or len(attempts) != check.get("repeat", 1):
+        return False
+    for item in attempts:
+        if item["verdict"] != "passed" or item["exitCode"] != 0:
+            return False
+        if kind == "mutation":
+            if item["mutations"] <= 0 or item["gaps"] or item["executionErrors"]:
+                return False
+        elif item["executed"] <= 0 or item["failedTests"]:
+            return False
+        if kind == "resilience" and item["faultTraffic"]["after"] <= item["faultTraffic"]["before"]:
+            return False
+    return True
+
+
+def validate_results(report, checks, claims):
+    """Rebuild the decision from the reviewed policy and the ordered check results."""
+    try:
+        selected_ids = {item["id"] for item in report["checks"]}
+        selected = [item for item in checks if item["id"] in selected_ids]
+        expected = [{"id": item["id"], "kind": item["kind"]} for item in selected]
+        completed = [{"id": item["id"], "kind": item["kind"]} for item in report["results"]]
+        if not expected or expected != report["checks"] or completed != expected:
+            raise InvalidEvidence("Verification results do not match the selected checks. Run verification again.")
+        for check, result in zip(selected, report["results"]):
+            if result["verdict"] in {"passed", "proved"} and not _consistent_success(check, result):
+                raise InvalidEvidence(f"{check['id']}: success does not match the recorded attempts")
+        missing = sorted(item["id"] for item in checks if item["id"] not in selected_ids)
+        if report["claimId"] is not None:
+            claims = [claim for claim in claims if claim["id"] == report["claimId"]]
+            if not claims:
+                raise InvalidEvidence("The recorded claim is missing from the policy")
+        summary = summarize_results({**report, "missingPolicyChecks": missing, "claims": claims})
+        if (missing != report["missingPolicyChecks"] or report.get("claimVerdict") != summary.get("claimVerdict")
+                or any(report.get(key) != value for key, value in summary.items())):
+            raise InvalidEvidence("Verification summary does not match the results and policy. Run verification again.")
+        return selected
+    except (KeyError, TypeError) as error:
+        raise InvalidEvidence("Incomplete verification evidence. Run verification again.") from error
+
+
+def summarize_results(plan):
+    results = {item["id"]: item["verdict"] for item in plan["results"]}
+    successful = {name for name, verdict in results.items() if verdict in {"passed", "proved"}}
+    checks_verdict = "supported" if successful == results.keys() else "needs_attention"
+    policy_verdict = "incomplete" if plan["missingPolicyChecks"] else checks_verdict
+    claims = []
+    for claim in plan["claims"]:
+        required = set(claim["requiredChecks"])
+        missing = sorted(required - results.keys())
+        unsuccessful = sorted((required & results.keys()) - successful)
+        verdict = "needs_attention" if unsuccessful else "inconclusive" if missing else "supported"
+        claims.append({**claim, "verdict": verdict, "missingChecks": missing, "unsuccessfulChecks": unsuccessful})
+    summary = {"checksVerdict": checks_verdict, "policyVerdict": policy_verdict, "claims": claims}
+    claim_verdict = None
+    if plan["claimId"] is not None:
+        claim_verdict = claims[0]["verdict"]
+    elif plan["claim"]:
+        claim_verdict = "unmapped"
+    if claim_verdict is not None:
+        summary["claimVerdict"] = claim_verdict
+    if checks_verdict != "supported" or claim_verdict not in {None, "supported"}:
+        summary["verdict"] = "needs_attention"
+    else:
+        summary["verdict"] = "supported" if claim_verdict == "supported" else policy_verdict
+    return summary
+
+
+def check_completion(report, claim_id=None):
+    decision = {"schemaVersion": 1, "runId": report["runId"], "state": report["state"],
+                "scope": "claim" if claim_id is not None else "policy", "verdict": "needs_attention"}
+    if claim_id is not None:
+        decision["claimId"] = claim_id
+    if report["state"] != "complete":
+        return {**decision, "reason": report.get("reason", "Verification has not completed")}
+    decision["currentness"] = report["currentness"]
+    if report["currentness"] != "current":
+        return {**decision, "reason": report["currentnessReason"]}
+    if claim_id is not None:
+        for claim in report["claims"]:
+            if claim["id"] == claim_id:
+                return {**decision, "verdict": claim["verdict"], "missingChecks": claim["missingChecks"],
+                        "unsuccessfulChecks": claim["unsuccessfulChecks"]}
+        return {**decision, "reason": "This run has no evidence for the requested claim"}
+    return {**decision, "verdict": report["policyVerdict"], "missingChecks": report["missingPolicyChecks"],
+            "unsuccessfulChecks": [item["id"] for item in report["results"]
+                                   if item["verdict"] not in {"passed", "proved"}]}
+
+
+def compact_status(report):
+    keys = ("schemaVersion", "runId", "state", "verdict", "reason", "currentness", "currentnessReason",
+            "checksVerdict", "policyVerdict", "claimVerdict", "recordedVerdict",
+            "recordedChecksVerdict", "recordedPolicyVerdict", "recordedClaimVerdict")
+    return {**{key: report[key] for key in keys if key in report}, "completedChecks": len(report.get("results", [])),
+            "totalChecks": len(report.get("checks", []))}

@@ -14,6 +14,8 @@ PYTHON = ROOT / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/p
 
 def prepare_environment(*, check, mcp, change_only=False):
     mcp = mcp or change_only
+    if change_only and not shutil.which("git"):
+        raise RuntimeError("Add Git to PATH on the machine running Verifier.")
     requirements = "requirements-mcp.txt" if mcp else "requirements.txt"
     if not change_only:
         if shutil.which("podman") is None:
@@ -42,6 +44,8 @@ def prepare_environment(*, check, mcp, change_only=False):
                        cwd=ROOT, stdout=sys.stderr, check=True)
 
     probe = f"import {', '.join(modules)}\n"
+    if mcp:
+        probe += "from mcp.server import MCPServer\nfrom mcp.types import ToolAnnotations\n"
     if not change_only:
         probe += (
             "import subprocess\n"
@@ -107,6 +111,17 @@ def diagnose(args):
     return json.loads(result.stdout)
 
 
+def diagnose_change(project, policy):
+    if not project:
+        raise RuntimeError("Select --project for the change policy check.")
+    command = [str(PYTHON), str(ROOT / "injector.py"), "verify-change", "doctor",
+               "--project", str(project), "--policy", str(policy)]
+    result = subprocess.run(command, capture_output=True, timeout=180)
+    if not result.stdout:
+        raise RuntimeError("Verifier diagnostics exited without a report. Check the selected Python environment.")
+    return json.loads(result.stdout)
+
+
 def main():
     parser = argument_parser()
     args = parser.parse_args()
@@ -122,11 +137,18 @@ def main():
         return 0
     result = {"schemaVersion": 1, "operation": "devin-setup"}
     try:
-        result.update(prepare_environment(check=args.check, mcp=args.mcp, change_only=args.change_only))
+        result.update(prepare_environment(check=args.check, mcp=args.mcp or bool(args.change_policy),
+                                          change_only=args.change_only))
         if not args.change_only and (args.check or args.registry or args.target or args.java_min is not None or args.port or args.fixture):
             report = result["diagnostics"] = diagnose(args)
             if report["status"] != "ready":
                 result.update(status="blocked", reason="Host or registry diagnostics reported a blocker.")
+        if args.change_policy:
+            project = args.project or result.get("diagnostics", {}).get("registryCheck", {}).get("project")
+            if project or result["status"] == "ready":
+                change = result["changeDiagnostics"] = diagnose_change(project, args.change_policy)
+                if change["state"] != "ready":
+                    result.update(status="blocked", reason="Check the reported diagnostics before starting verification.")
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
         result.update(status="blocked", reason=str(error))
     print(json.dumps(result))

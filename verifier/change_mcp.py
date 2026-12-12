@@ -5,12 +5,13 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from .change_verification import check_completion, compact_status, describe, get_run, start_run, storage_root
+from .change_verification import check_completion, compact_status, describe, doctor, get_run, start_run, storage_root
 
 
 INSTRUCTIONS = (
     "During ordinary code-editing tasks, use change_plan and change_run for the approved checkout before reporting "
     "completion. The user need not request verification. Pass the active checkout as project and the task's baseline. "
+    "Use change_doctor to discover policy claims and diagnose setup. "
     "Use a matching policy claim_id for behavior claims and require supported claim evidence. "
     "Poll change_status with a run ID, compact=true, and wait_ms=10000. Inspect the verdict for each check; "
     "report missing or inconclusive evidence explicitly. Recheck after changing code or tests. "
@@ -39,6 +40,11 @@ def register_tools(server, project, policy, select_project=None):
             return action(*args, **kwargs)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             return {"schemaVersion": 1, "state": "blocked", "reason": str(error)}
+
+    @server.tool(annotations=read_only)
+    def change_doctor(project: str | None = None) -> dict[str, Any]:
+        """Discover checks and claims and diagnose checkout and command availability without starting a build."""
+        return invoke(lambda: doctor(approved_checkout(project), policy))
 
     @server.tool(annotations=read_only)
     def change_plan(base: str | None = None, claim: str | None = None,

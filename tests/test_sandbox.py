@@ -23,6 +23,60 @@ from test_runtime import fixture, free_port, process_variant, write_registry
 
 
 class SandboxTests(unittest.TestCase):
+    def test_restart_after_removing_a_running_dependency_and_preview_all_spring_attempts(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            session = dispatch("start", registry=str(root / "registry.json"), target="main")["sessionId"]
+            directory = Session(session).directory
+            try:
+                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                previous = runtime._session(directory)
+                data["nodes"].pop()
+                data["nodes"][0]["variants"]["local"]["dependencies"] = []
+                data["profiles"]["dummy"]["selections"].pop("dependency")
+                write_registry(root, data)
+                dispatch("restart", session=session)
+                status = self.wait_for_start(session)
+                self.assertEqual(status["status"], "ready", status)
+                self.assertEqual(status["order"], ["main"])
+                self.assertTrue(all(runtime._owned_process(item) is None for item in previous["resources"]))
+                spring = [directory / "spring", directory / "attempt-2/spring"]
+                for path in spring:
+                    path.mkdir()
+                    (path / "main.yml").write_text("flag: true")
+                preview = dispatch("reset", session=session)
+                self.assertEqual(preview["springDirectories"], [str(path) for path in spring])
+                self.assertTrue(all((path / "main.yml").exists() for path in spring))
+                self.assertEqual(dispatch("reset", session=session, confirm=True)["status"], "reset")
+                self.assertFalse(any(path.exists() for path in spring))
+            finally:
+                runtime._stop(directory, lambda event: None)
+                dispatch("reset", session=session, confirm=True)
+
+    def test_inventory_isolates_broken_records_and_respects_scope(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            scope = {"registry": str(sandbox.ROOT / "registry.json"), "project": str(sandbox.ROOT)}
+            good, broken, invalid = [Session(uuid4().hex) for _ in range(3)]
+            for session in (good, broken, invalid):
+                session.directory.mkdir(parents=True)
+                session.state = {"sessionId": session.id, "input": scope, "status": "stopped", "nodes": {}}
+                session.update()
+            broken.state_path.write_text('{"private-value":', encoding="utf-8")
+            manifest = invalid.directory / "session.json"
+            original = json.dumps({"id": invalid.id, "resources": [{"type": "process", "node": "main"}]})
+            manifest.write_text(original, encoding="utf-8")
+            result = dispatch("list")
+            self.assertEqual([item["sessionId"] for item in result["sessions"]], [good.id])
+            self.assertEqual({issue["code"] for issue in result["issues"]}, {"invalid_session_record", "invalid_manifest"})
+            self.assertNotIn("private-value", json.dumps(result))
+            scoped = dispatch("list", scope=scope)
+            self.assertNotIn(broken.id, json.dumps(scoped))
+            self.assertEqual(scoped["issues"][0]["sessionId"], invalid.id)
+            self.assertEqual(dispatch("status", session=broken.id)["error"]["code"], "invalid_session_record")
+            self.assertEqual(dispatch("reset", session=invalid.id, confirm=True)["error"]["code"], "invalid_manifest")
+            self.assertEqual(manifest.read_text(encoding="utf-8"), original)
+
     def wait_for_start(self, session):
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
@@ -465,8 +519,9 @@ class SandboxTests(unittest.TestCase):
         with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
             session = Session(uuid4().hex)
             session.directory.mkdir(parents=True)
-            session.state = {"status": "queued", "attempt": 1, "launchMode": "full",
-                             "input": {"target": "main", "scenario": None}}
+            session.state = {"sessionId": session.id, "status": "queued", "attempt": 1, "launchMode": "full",
+                             "nodes": {}, "input": {"target": "main", "scenario": None, "project": folder,
+                                                    "registry": str(Path(folder) / "registry.json")}}
             session.update()
             with patch.object(sandbox.sys, "stdin", TextIOWrapper(BytesIO(b"1"))), \
                     patch.object(sandbox, "_launch_plan", side_effect=RuntimeError("test worker crash")), \

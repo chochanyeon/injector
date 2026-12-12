@@ -12,8 +12,11 @@
 
 ```sh
 python3 /path/to/injector/scripts/devin_setup.py --change-only
+python3 /path/to/injector/scripts/devin_setup.py --change-only --check --project /path/to/project --change-policy /path/to/policy.json
 python3 /path/to/injector/scripts/devin_setup.py --change-only --mcp-config --project /path/to/project --change-policy /path/to/policy.json
 ```
+
+기준 커밋을 고르기 전에 `verify-change doctor --project PROJECT --policy POLICY` 또는 `change_doctor(project)`로 검사 목록과 동작별 요구 사항을 확인한다. 위 설치 검사에서는 같은 결과가 `changeDiagnostics`에 들어 있다. 빌드 실행 없이 Git 체크아웃, 인덱스 충돌, 정책, 운영체제별 명령과 시나리오 파일을 점검한다. `ready`는 이 사전 조건의 충족을 의미한다. 태스크 이름과 실제 런타임 의존성, 테스트 결과는 계획한 검사를 실행해서 확인한다.
 
 생성된 STDIO 설정은 에이전트가 실행되는 머신에 등록한다. 기존 Injector sandbox MCP가 같은 체크아웃을 사용한다면 기존 설정 플래그에 `--change-policy`를 추가해 같은 서버에서 `change_*` 도구를 제공할 수 있다. Windows에서 MCP 클라이언트가 Job Object를 사용한다면 세션 셸에서 `injector.py sandbox broker start`를 먼저 실행한다. Injector를 업데이트했다면 실행 중인 브로커를 갱신한다. `INJECTOR_VERIFIER_DATA`를 지정할 때 중계 프로세스, CLI, MCP에 같은 값을 사용한다.
 
@@ -58,6 +61,8 @@ python3 /path/to/injector/injector.py verify-change run --project /path/to/proje
 ```sh
 python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/to/project --policy /path/to/policy.json
 ```
+
+완료 검사에서 실행 ID, 순서대로 기록된 결과, 성공 판정의 근거가 된 반복 기록, 시나리오 목록, 동작별 요구 사항과 정책 요약을 대조한다. 기록이 손상되거나 일치하지 않으면 `blocked`를 반환한다. 진단용 기록을 보존하고 다시 실행한다. 신뢰할 수 있는 로컬 저장소를 전제로 하며 증거의 출처를 인증하는 기능은 없다.
 
 실행 중에는 MCP의 `change_status(compact=true)` 또는 CLI의 `status --compact`로 진행률과 판정을 조회한다. 검사별 결과와 보고서 경로는 `change_evidence`나 기본 CLI `status`에서 확인한다.
 

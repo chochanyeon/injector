@@ -18,6 +18,11 @@ from uuid import uuid4
 
 import psutil
 
+from injector_core.state_io import state_io
+from injector_core.strict_json import decode_json
+
+from .change_evidence import (InvalidEvidence, check_completion, compact_status, summarize_results,
+                              validate_record, validate_results)
 from .change_impact import recommend, validate_impact
 from .change_reports import MAX_REPORT_BYTES, evaluate_reports
 
@@ -36,23 +41,28 @@ class Cancelled(Exception):
 
 
 def write_json(path, value):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
-        temporary = Path(stream.name)
-        json.dump(value, stream, indent=2)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8")
+    temporary = Path(stream.name)
     try:
-        temporary.replace(path)
+        with stream:
+            json.dump(value, stream, indent=2, allow_nan=False)
+        state_io(lambda: temporary.replace(path))
     finally:
-        temporary.unlink(missing_ok=True)
+        state_io(lambda: temporary.unlink(missing_ok=True))
 
 
 def read_json(path):
     if path.stat().st_size > MAX_REPORT_BYTES:
         raise VerificationError(f"JSON too large: {path.name}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    document = decode_json(state_io(lambda: path.read_text(encoding="utf-8")))
+    if not isinstance(document, dict):
+        raise VerificationError(f"Expected a JSON object in {path.name}")
+    return document
 
 
 def git(project, *args):
-    proc = subprocess.run(["git", "-C", str(project), *map(str, args)], capture_output=True, timeout=120)
+    proc = subprocess.run(["git", "-C", str(project), *map(str, args)], capture_output=True, timeout=120,
+                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     if proc.returncode:
         raise VerificationError(proc.stderr.decode(errors="replace").strip() or f"Git failed: {args[0]}")
     return proc.stdout
@@ -78,10 +88,11 @@ def _strings(values):
     return isinstance(values, list) and bool(values) and all(isinstance(value, str) and value for value in values)
 
 
-def load_policy(path):
-    body = path.read_bytes()
-    content = json.loads(body)
-    if not isinstance(content, dict) or content.get("schemaVersion") != 1:
+def load_policy(path, *, body=None):
+    if body is None:
+        body = path.read_bytes()
+    content = decode_json(body.decode("utf-8-sig"))
+    if not isinstance(content, dict) or type(content.get("schemaVersion")) is not int or content["schemaVersion"] != 1:
         raise VerificationError("Expected change verification policy schemaVersion 1")
     checks = content.get("checks")
     if not isinstance(checks, list) or not checks or len(checks) > 32:
@@ -150,11 +161,57 @@ def load_policy(path):
     return checks, claims, modules, hashlib.sha256(body).hexdigest()
 
 
-def describe(project, policy, base=None, selected=None, claim=None, claim_id=None, affected=False):
+def _checkout_root(project):
     project = project.resolve(strict=True)
-    policy = policy.resolve(strict=True)
     if Path(os.fsdecode(git(project, "rev-parse", "--show-toplevel").strip())).resolve() != project:
         raise VerificationError("Select a Git checkout root")
+    return project
+
+
+def _executable(checkout, name):
+    local = checkout / name
+    if local.is_file():
+        return str(local)
+    return sys.executable if name == "{python}" else name
+
+
+def doctor(project, policy):
+    """Check the configured inputs without invoking build tools or creating a run."""
+    project = _checkout_root(project)
+    policy = policy.resolve(strict=True)
+    checks, claims, _, digest = load_policy(policy)
+    platform = "windows" if os.name == "nt" else "posix"
+    issues = []
+    if git(project, "ls-files", "-u"):
+        issues.append({"code": "index_conflict", "message": "Resolve Git index conflicts before verification"})
+    for check in checks:
+        if check["kind"] == "scenario":
+            try:
+                _scenario_inputs([check], case_names={})
+            except (OSError, ValueError) as error:
+                issues.append({"code": "invalid_scenario_inputs", "check": check["id"], "message": str(error)})
+            continue
+        command = check["command"].get(platform)
+        if not command:
+            issues.append({"code": "missing_platform_command", "check": check["id"],
+                           "message": f"Configure command.{platform}"})
+            continue
+        executable = _executable(project, command[0])
+        if not Path(executable).is_absolute() and ("/" in executable or "\\" in executable):
+            executable = str(project / executable)
+        if not shutil.which(executable):
+            issues.append({"code": "executable_unavailable", "check": check["id"],
+                           "message": "Check the executable path, PATH and execute permission"})
+    return {"schemaVersion": 1, "state": "blocked" if issues else "ready",
+            "project": str(project), "policySha256": digest, "platform": platform,
+            "head": git(project, "rev-parse", "HEAD").decode().strip(),
+            "checks": [{"id": item["id"], "kind": item["kind"]} for item in checks],
+            "claims": claims, "issues": issues}
+
+
+def describe(project, policy, base=None, selected=None, claim=None, claim_id=None, affected=False):
+    project = _checkout_root(project)
+    policy = policy.resolve(strict=True)
     checks, claims, modules, digest = load_policy(policy)
     if affected and selected:
         raise VerificationError("Select affected checks or specify check IDs")
@@ -229,7 +286,7 @@ def _file_hash(path):
     return digest.hexdigest()
 
 
-def _scenario_inputs(checks):
+def _scenario_inputs(checks, *, case_names=None):
     scenarios = [check for check in checks if check["kind"] == "scenario"]
     if not scenarios:
         return {}
@@ -259,8 +316,16 @@ def _scenario_inputs(checks):
     for check in scenarios:
         suite = Path(check["suite"])
         add(suite)
+        names = []
         for case in read_document(suite, "suite")["cases"]:
-            add(suite.parent / case["scenario"])
+            path = suite.parent / case["scenario"]
+            add(path)
+            if case_names is not None:
+                names.append(read_document(path, "scenario")["name"])
+        if case_names is not None:
+            if len(set(names)) != len(names):
+                raise VerificationError("Duplicate scenario names in suite")
+            case_names[check["id"]] = names
         registry_inputs(Path(check["registry"]))
     return fingerprints
 
@@ -314,15 +379,23 @@ def _current_verdict(report):
         if git(project, "rev-parse", "HEAD").decode().strip() != report["head"]:
             return stale("Checkout HEAD changed")
         policy = Path(report["policy"])
-        if _file_hash(policy) != report["policySha256"]:
+        body = policy.read_bytes()
+        if hashlib.sha256(body).hexdigest() != report["policySha256"]:
             return stale("Verification policy changed")
-        if report["inputSha256"]:
-            selected = {item["id"] for item in report["checks"]}
-            checks, _, _, _ = load_policy(policy)
-            if _scenario_inputs([check for check in checks if check["id"] in selected]) != report["inputSha256"]:
-                return stale("Scenario configuration changed")
+        checks, claims, _, _ = load_policy(policy, body=body)
+        selected = validate_results(report, checks, claims)
+        case_names = {}
+        if _scenario_inputs(selected, case_names=case_names) != report["inputSha256"]:
+            return stale("Scenario configuration changed")
+        for item in report["results"]:
+            if item["kind"] == "scenario" and item["verdict"] == "passed":
+                expected = [{"scenario": name, "verdict": "PASS"} for name in case_names[item["id"]]]
+                if item.get("cases") != expected:
+                    raise InvalidEvidence("Recorded scenario results do not match the reviewed suite")
         if snapshot(report)[1] != report["candidateSha256"]:
             return stale("Working tree changed")
+    except InvalidEvidence:
+        raise
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return stale(str(error), "unknown")
     return {**report, "currentness": "current"}
@@ -396,12 +469,7 @@ def _stop(process):
 def _execute(command, checkout, step, run, timeout):
     _cancelled(run)
     deadline = time.monotonic() + timeout
-    executable, *arguments = command
-    local = checkout / executable
-    if local.is_file():
-        command = [str(local), *arguments]
-    elif executable == "{python}":
-        command = [sys.executable, *arguments]
+    command = [_executable(checkout, command[0]), *command[1:]]
     with (step / "output.log").open("wb") as log:
         with subprocess.Popen(command, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                               start_new_session=os.name == "posix",
@@ -567,7 +635,7 @@ def run_checks(run):
                         {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}
             plan["results"].append({**item, **result})
             write_json(report_path, plan)
-        plan.update(state="complete", **_summarize_results(plan))
+        plan.update(state="complete", **summarize_results(plan))
     except (Cancelled, KeyboardInterrupt):
         plan.update(state="cancelled", verdict="inconclusive")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -576,33 +644,6 @@ def run_checks(run):
         shutil.rmtree(run / "inputs", ignore_errors=True)
     write_json(report_path, plan)
     return _current_verdict(plan)
-
-
-def _summarize_results(plan):
-    results = {item["id"]: item["verdict"] for item in plan["results"]}
-    successful = {name for name, verdict in results.items() if verdict in {"passed", "proved"}}
-    checks_verdict = "supported" if successful == results.keys() else "needs_attention"
-    policy_verdict = "incomplete" if plan["missingPolicyChecks"] else checks_verdict
-    claims = []
-    for claim in plan["claims"]:
-        required = set(claim["requiredChecks"])
-        missing = sorted(required - results.keys())
-        unsuccessful = sorted((required & results.keys()) - successful)
-        verdict = "needs_attention" if unsuccessful else "inconclusive" if missing else "supported"
-        claims.append({**claim, "verdict": verdict, "missingChecks": missing, "unsuccessfulChecks": unsuccessful})
-    summary = {"checksVerdict": checks_verdict, "policyVerdict": policy_verdict, "claims": claims}
-    claim_verdict = None
-    if plan["claimId"] is not None:
-        claim_verdict = claims[0]["verdict"]
-    elif plan["claim"]:
-        claim_verdict = "unmapped"
-    if claim_verdict is not None:
-        summary["claimVerdict"] = claim_verdict
-    if checks_verdict != "supported" or claim_verdict not in {None, "supported"}:
-        summary["verdict"] = "needs_attention"
-    else:
-        summary["verdict"] = "supported" if claim_verdict == "supported" else policy_verdict
-    return summary
 
 
 def prepare_run(storage, plan, *, save_inputs=False):
@@ -631,7 +672,7 @@ def prepare_run(storage, plan, *, save_inputs=False):
 def start_run(storage, plan):
     run = prepare_run(storage, plan)
     try:
-        flags = subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         with (run / "worker.log").open("wb") as log:
             worker = subprocess.Popen([sys.executable, str(ROOT / "injector.py"), "verify-change", "_worker", str(run)],
                                       stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -657,58 +698,39 @@ def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
     run = storage / run_id
     if run.resolve() != run or not (run / "report.json").is_file():
         raise VerificationError("Unknown verification run")
+
+    def read_report():
+        report = read_json(run / "report.json")
+        if report.get("project") != str(project) or report.get("policy") != str(policy):
+            raise VerificationError("Unknown verification run")
+        validate_record(report, run_id, EVIDENCE_VERSION)
+        return report
+
     deadline = time.monotonic() + min(max(wait_ms, 0), 20000) / 1000
     while True:
-        report = read_json(run / "report.json")
-        if report["project"] != str(project) or report["policy"] != str(policy):
-            raise VerificationError("Unknown verification run")
+        report = read_report()
         if report["state"] not in {"queued", "running"}:
             return _current_verdict(report)
-        if cancel:
-            (run / "cancel").touch()
-            return {**report, "cancelRequested": True}
         try:
             worker = read_json(run / "worker.json")
+            if type(worker.get("pid")) is not int or worker["pid"] <= 0 or type(worker.get("created")) not in (int, float):
+                raise InvalidEvidence("Invalid worker record")
             proc = psutil.Process(worker["pid"])
             if proc.create_time() != worker["created"] or proc.status() == psutil.STATUS_ZOMBIE:
                 raise psutil.NoSuchProcess(worker["pid"])
         except (psutil.NoSuchProcess, FileNotFoundError):
-            report = read_json(run / "report.json")
+            report = read_report()
             if report["state"] in {"queued", "running"}:
                 report.update(state="blocked", verdict="inconclusive", reason="Worker exited. See worker.log.")
             return _current_verdict(report)
+        except psutil.AccessDenied as error:
+            raise VerificationError("Cannot verify the worker identity") from error
+        if cancel:
+            (run / "cancel").touch()
+            return {**report, "cancelRequested": True}
         if time.monotonic() >= deadline:
             return report
         time.sleep(0.2)
-
-
-def check_completion(report, claim_id=None):
-    decision = {"schemaVersion": 1, "runId": report["runId"], "state": report["state"],
-                "scope": "claim" if claim_id is not None else "policy", "verdict": "needs_attention"}
-    if claim_id is not None:
-        decision["claimId"] = claim_id
-    if report["state"] != "complete":
-        return {**decision, "reason": report.get("reason", "Verification has not completed")}
-    decision["currentness"] = report["currentness"]
-    if report["currentness"] != "current":
-        return {**decision, "reason": report["currentnessReason"]}
-    if claim_id is not None:
-        for claim in report["claims"]:
-            if claim["id"] == claim_id:
-                return {**decision, "verdict": claim["verdict"], "missingChecks": claim["missingChecks"],
-                        "unsuccessfulChecks": claim["unsuccessfulChecks"]}
-        return {**decision, "reason": "This run has no evidence for the requested claim"}
-    return {**decision, "verdict": report["policyVerdict"], "missingChecks": report["missingPolicyChecks"],
-            "unsuccessfulChecks": [item["id"] for item in report["results"]
-                                   if item["verdict"] not in {"passed", "proved"}]}
-
-
-def compact_status(report):
-    keys = ("schemaVersion", "runId", "state", "verdict", "reason", "currentness", "currentnessReason",
-            "checksVerdict", "policyVerdict", "claimVerdict", "recordedVerdict",
-            "recordedChecksVerdict", "recordedPolicyVerdict", "recordedClaimVerdict")
-    return {**{key: report[key] for key in keys if key in report}, "completedChecks": len(report.get("results", [])),
-            "totalChecks": len(report.get("checks", []))}
 
 
 def storage_root():

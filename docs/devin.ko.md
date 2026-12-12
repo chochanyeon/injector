@@ -16,7 +16,7 @@ python3 "$INJECTOR_ROOT/scripts/devin_setup.py"
 python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --check
 ```
 
-설치 검사에 `--java-min`, 반복 가능한 `--port`와 `--fixture`, 또는 `--registry`와 `--target`을 추가해 호스트와 실행 대상 진단을 포함할 수 있다. 호스트만 검사하려면 `sandbox doctor --host`를 직접 실행한다.
+설치 검사에 `--java-min`, 반복 가능한 `--port`와 `--fixture`, 또는 `--registry`와 `--target`을 추가해 호스트와 실행 대상 진단을 포함할 수 있다. 호스트만 검사하려면 `sandbox doctor --host`를 직접 실행한다. 샌드박스를 띄우지 않고 검증 환경을 확인하려면 [검증 정책 설치 검사](change-verification.ko.md)에 `--change-only --check --project PROJECT --change-policy POLICY`를 사용한다.
 
 설치 명령은 Injector 체크아웃의 가상 환경에 Python 의존성을 설치한다. 검사 명령은 Python 실행 파일, 진입점, Compose provider 버전 또는 차단 이유를 JSON 한 개로 출력한다. 반환된 경로를 [운영 가이드](agent-runtime.ko.md) 명령에 사용한다. 앱을 시작하고 상태를 확인한 뒤 실패한 노드의 로그를 읽는다. 검토된 시나리오나 스위트가 있으면 Verifier로 확인한다. 인계할 때 세션 ID, 검증 판정, 보고서 경로, 정리 결과를 남긴다.
 

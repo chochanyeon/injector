@@ -29,6 +29,14 @@ def _read(path):
     return content
 
 
+def _revision(content, root_text):
+    digest = sha256(content)
+    if root_text is not None:
+        # A node draft was opened against a specific profile and import context.
+        digest.update(b"\0" + root_text.encode("utf-8"))
+    return digest.hexdigest()
+
+
 def _document(registry, filename):
     _require_regular_file(registry)
     if not filename:
@@ -50,7 +58,7 @@ def open_registry(project, filename=None, *, registry=None):
     text = content.decode("utf-8")
     return {"project": str(root), "registry": str(selected) if registry is not None else "",
             "path": str(path), "files": declared_node_files(root_text if filename else text),
-            "text": text, "revision": sha256(content).hexdigest()}
+            "text": text, "revision": _revision(content, root_text)}
 
 
 def _validate(root, registry, root_text, filename, text):
@@ -81,8 +89,9 @@ def save_registry(project, text, revision, filename=None, *, registry=None):
         path, root_text = _document(selected, filename)
         original = _read(path)
         name = filename or selected.name
-        if sha256(original).hexdigest() != revision:
-            raise RegistryConflict(f"{name} changed on disk; reopen it before saving")
+        if _revision(original, root_text) != revision:
+            source = f"{name} or its parent registry" if filename else name
+            raise RegistryConflict(f"{source} changed on disk; reopen it before saving")
         summary = _validate(root, selected, root_text, filename, text)
         if b"\r" not in content and b"\r\n" in original and b"\n" not in original.replace(b"\r\n", b""):
             content = content.replace(b"\n", b"\r\n")
@@ -102,4 +111,4 @@ def save_registry(project, text, revision, filename=None, *, registry=None):
                 temporary.unlink(missing_ok=True)
     return {**summary, "project": str(root), "registry": str(selected) if registry is not None else "",
             "files": declared_node_files(root_text if filename else text),
-            "revision": sha256(content).hexdigest()}
+            "revision": _revision(content, root_text)}

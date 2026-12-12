@@ -88,7 +88,8 @@ class Verification:
 
     def command(self, name, arguments, *, cwd=ROOT, env=None):
         return self.stage(name, lambda log: subprocess.run(arguments, cwd=cwd, env=self.env if env is None else env,
-                                                         stdout=log, stderr=subprocess.STDOUT, check=True))
+                                                         stdout=log, stderr=subprocess.STDOUT, check=True,
+                                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0))
 
     def blocked(self, name, reason):
         self.stages.append({"id": name, "status": "NOT_RUN", "reason": reason})

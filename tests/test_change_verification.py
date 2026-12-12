@@ -131,6 +131,26 @@ class ChangeVerificationTest(unittest.TestCase):
                          ["inconclusive", "gaps_found", "flaky"])
         self.assertEqual(report["results"][1]["attempts"][0]["examples"][0]["line"], "7")
 
+    @unittest.skipUnless(os.name == "nt", "Windows may deny replacement while the report is open")
+    def test_report_write_retries_a_transient_sharing_failure(self):
+        from verifier.change_verification import read_json, write_json
+
+        path = self.project / "report.json"
+        write_json(path, {"state": "running"})
+        original = Path.replace
+        failures = 0
+
+        def replace_once_blocked(temporary, destination):
+            nonlocal failures
+            if failures == 0:
+                failures += 1
+                raise PermissionError(13, "file in use")
+            return original(temporary, destination)
+
+        with patch.object(Path, "replace", replace_once_blocked):
+            write_json(path, {"state": "complete"})
+        self.assertEqual(read_json(path), {"state": "complete"})
+
     def test_identical_effective_inputs_cannot_prove_a_fix(self):
         (self.project / "orders.txt").write_text("2", encoding="utf-8")
         self.configure(self.regression("flaky"))
@@ -361,6 +381,100 @@ class ChangeVerificationTest(unittest.TestCase):
         plan = json.loads(subprocess.check_output([sys.executable, *self.cli("plan")], text=True, timeout=15))
         self.assertEqual(plan["checks"], [{"id": "gradle-tests", "kind": "test"}])
 
+    def test_scenario_gate_requires_all_reviewed_cases_in_order(self):
+        from verifier import change_verification
+
+        demo = ROOT / "examples/demo/monorepo"
+        suite = demo / "scenarios/checkout-fix-suite.json"
+        cases = json.loads(suite.read_bytes())["cases"]
+        names = [json.loads((suite.parent / item["scenario"]).read_bytes())["name"] for item in cases]
+        self.configure({"kind": "scenario", "id": "checkout", "registry": str(demo / "registry.json"),
+                        "suite": str(suite)})
+        plan = change_verification.describe(self.project, self.policy, base=self.base)
+        storage = self.root / "runs"
+        directory = change_verification.prepare_run(storage, plan)
+        report = {"verdict": "PASS", "cases": [{"scenario": name, "verdict": "PASS"} for name in names]}
+        with patch("verifier.worktree_suite.verify_suite", return_value=report):
+            verified = change_verification.run_checks(directory)
+        self.assertEqual(verified["verdict"], "supported")
+        saved = directory / "report.json"
+        data = json.loads(saved.read_bytes())
+        data["results"][0]["cases"].pop()
+        saved.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "reviewed suite"):
+            change_verification.get_run(storage, directory.name, self.project, self.policy)
+
+    def test_gate_blocks_missing_inconsistent_and_misfiled_results(self):
+        self.configure(self.check("orders", "test", "dummy"), self.check("payments", "test", "dummy"),
+                       claims=[self.order_claim("orders")])
+        code, run = self.run_cli()
+        self.assertEqual(code, 0, run)
+        path = Path(run["evidencePath"]) / "report.json"
+        saved = json.loads(path.read_bytes())
+        results = saved["results"]
+        changes = [
+            {"results": results[:1]}, {"results": results[:1] * 2},
+            {"results": [{**results[0], "verdict": "failed"}, results[1]]},
+            {"results": [{**results[0], "attempts": []}, results[1]]},
+            {"results": [{**results[0], "attempts": [{"verdict": "failed"}]}, results[1]]},
+            {"claims": [{**saved["claims"][0], "requiredChecks": ["payments"]}]},
+            {"runId": "a" * 32}, {"checks": []}, {"state": "unknown"},
+        ]
+        for change in changes:
+            with self.subTest(fields=list(change)):
+                path.write_text(json.dumps({**saved, **change}), encoding="utf-8")
+                result = subprocess.run([sys.executable, *self.cli("gate", run["runId"])],
+                                        env=self.env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertEqual(json.loads(result.stdout)["state"], "blocked")
+
+    def test_doctor_checks_policy_and_commands_without_starting_checks(self):
+        valid = self.check("orders", "test", "slow")
+        missing = self.check("payments", "test", "dummy",
+                             command={"posix": ["./absent-wrapper"], "windows": ["absent-wrapper.bat"]})
+        self.configure(valid, missing, claims=[self.order_claim("orders")])
+
+        def doctor():
+            result = subprocess.run([sys.executable, *self.cli("doctor")], env=self.env,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertTrue(result.stdout, result.stderr)
+            return result.returncode, json.loads(result.stdout)
+
+        code, diagnostics = doctor()
+        self.assertEqual((code, diagnostics["state"]), (2, "blocked"))
+        self.assertEqual(diagnostics["issues"][0]["code"], "executable_unavailable")
+        self.assertEqual(diagnostics["issues"][0]["check"], "payments")
+        self.configure(valid, claims=[self.order_claim("orders")])
+        code, diagnostics = doctor()
+        self.assertEqual((code, diagnostics["state"]), (0, "ready"))
+        self.assertEqual(diagnostics["claims"][0]["requiredChecks"], ["orders"])
+        self.assertFalse(Path(self.env["INJECTOR_VERIFIER_DATA"]).exists())
+        body = self.policy.read_text(encoding="utf-8")
+        for replacement in ('"schemaVersion": 1, "schemaVersion": 1', '"schemaVersion": true'):
+            self.policy.write_text(body.replace('"schemaVersion": 1', replacement), encoding="utf-8")
+            code, diagnostics = doctor()
+            self.assertEqual((code, diagnostics["state"]), (2, "blocked"))
+
+    def test_devin_setup_surfaces_policy_blockers_without_podman_or_a_build(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from scripts import devin_setup
+
+        self.configure(self.check("orders", "test", "slow"))
+        argv = ["devin_setup.py", "--check", "--change-only", "--project", str(self.project),
+                "--change-policy", str(self.policy)]
+        with (patch.object(sys, "argv", argv), patch.object(devin_setup, "PYTHON", Path(sys.executable)),
+              patch.object(devin_setup, "prepare_environment", return_value={"status": "ready"}),
+              patch.object(devin_setup, "diagnose", side_effect=AssertionError("Podman not needed"))):
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(devin_setup.main(), 0)
+                self.assertEqual(json.loads(output.getvalue())["changeDiagnostics"]["state"], "ready")
+            self.policy.write_text('{"schemaVersion":1, "checks":[]}', encoding="utf-8")
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(devin_setup.main(), 1)
+                result = json.loads(output.getvalue())
+                self.assertEqual((result["status"], result["changeDiagnostics"]["state"]), ("blocked", "blocked"))
+
     def test_gate_requires_current_evidence_for_the_requested_scope(self):
         self.configure(self.check("orders", "test", "dummy"), self.check("payments", "test", "dummy"),
                        claims=[self.order_claim("orders")])
@@ -484,6 +598,10 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertIn("user need not request verification", initialized.instructions)
             refused = await call(client, "change_plan", {"project": str(self.root)})
             self.assertEqual(refused["state"], "blocked", refused)
+            doctor = await call(client, "change_doctor", {})
+            self.assertEqual(doctor["state"], "ready", doctor)
+            self.assertEqual(doctor["claims"][0]["id"], "order-once")
+            self.assertEqual((await call(client, "change_doctor", {"project": str(self.root)}))["state"], "blocked")
             run = await call(client, "change_run", {"base": self.base, "claim_id": "order-once", "affected": True,
                                                      "project": str(self.project)})
             self.assertIn("runId", run)

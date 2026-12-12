@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import subprocess
 
-from .change_verification import check_completion, compact_status, describe, get_run, prepare_run, run_checks, storage_root
+from .change_verification import (check_completion, compact_status, describe, doctor, get_run, prepare_run,
+                                  run_checks, storage_root)
 
 
 def main(argv):
@@ -16,7 +17,7 @@ def main(argv):
 
     parser = argparse.ArgumentParser(prog="injector.py verify-change", description=__doc__)
     operations = parser.add_subparsers(dest="action", required=True)
-    for action in ("init", "plan", "run", "status", "cancel", "gate", "mcp"):
+    for action in ("init", "doctor", "plan", "run", "status", "cancel", "gate", "mcp"):
         command = operations.add_parser(action)
         command.add_argument("--project", type=Path, default=Path.cwd())
         if action == "init":
@@ -47,6 +48,10 @@ def main(argv):
             return int("draftPolicy" not in report)
         strict = args.action not in {"status", "cancel", "gate"}
         project, policy = args.project.resolve(strict=strict), args.policy.resolve(strict=strict)
+        if args.action == "doctor":
+            report = doctor(project, policy)
+            print(json.dumps(report))
+            return 0 if report["state"] == "ready" else 2
         if args.action == "mcp":
             from .change_mcp import serve
 
