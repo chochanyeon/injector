@@ -56,10 +56,18 @@ python3 /path/to/injector/injector.py verify-change run --project /path/to/proje
 
 깨끗한 체크아웃을 추적 브랜치에 이미 푸시했다면 변경 전 기준 커밋을 지정한다. 완료 보고에서 `change_evidence`나 CLI `status`로 현재 변경에 증거가 적용되는지 확인한다. HEAD, 작업 트리, 정책 또는 기록한 시나리오 구성이 바뀌면 현재 판정을 보류한다. 상세·간결 응답은 기존 판정을 `recordedVerdict`에 남긴다. 검사·정책·동작별 판정이 있으면 각각 `recordedChecksVerdict`, `recordedPolicyVerdict`, `recordedClaimVerdict`에 남긴다. 증거 형식 버전 4 이전에는 패턴별 실행 여부를 검사하지 않았으므로 다시 실행해야 한다. 시나리오 구성에는 스위트와 케이스, registry와 등록된 노드 파일이 포함된다. 실행 환경이나 인프라 상태가 달라지면 다시 검사한다.
 
-완료 전에 저장한 실행 ID를 `change_gate`에 넘기거나 같은 체크아웃에서 아래 명령을 실행한다. 기본값은 전체 정책에 해당하는 현재 증거를 요구한다. 동작 하나를 검사할 때만 `--claim-id` 또는 MCP의 `claim_id`를 지정한다. CI는 명령의 종료 코드를 사용하고 기존 실행 기록을 증거로 보존할 수 있다.
+재연결 후 실행 ID를 모르면 `change_list(project=...)` 또는 아래 명령으로 찾는다. 체크아웃과 정책 경로가 모두 일치하는 보고서를 최근 수정 순으로 보여주며 읽을 수 없는 기록은 건너뛴다. 기본 10건이며 `hasMore`가 참이면 최대 50건까지 조회할 수 있다. 기준 커밋, 검사 목록과 동작 ID가 작업과 일치하는지 확인한다. `recordedState`는 마지막으로 저장된 상태이므로 현재 상태는 `change_status`로 조회한다.
 
 ```sh
-python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/to/project --policy /path/to/policy.json
+python3 /path/to/injector/injector.py verify-change list --project /path/to/project --policy /path/to/policy.json --limit 10
+```
+
+Windows에서 브로커와 MCP의 저장 경로가 다르면 양쪽 환경에서 `INJECTOR_VERIFIER_DATA`를 같은 절대 경로로 지정한다. 설정한 셸에서 `python injector.py sandbox broker refresh`를 실행한다. 업데이트 전부터 실행 중인 브로커도 갱신한다.
+
+완료 전에 저장한 실행 ID를 `change_gate`에 넘기거나 같은 체크아웃에서 아래 명령을 실행한다. 기본값은 전체 정책에 해당하는 현재 증거를 요구한다. 동작 하나를 검사할 때만 `--claim-id` 또는 MCP의 `claim_id`를 지정한다. 작업 시작 시 정한 기준 커밋을 `--base` 또는 MCP의 `base`로 전달하면 저장된 기준 커밋과 대조한다. 기준이 누락됐거나 다르면 `needs_attention`을 반환한다. CI는 명령의 종료 코드를 사용하고 기존 실행 기록을 증거로 보존할 수 있다.
+
+```sh
+python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/to/project --policy /path/to/policy.json --base BASE_COMMIT
 ```
 
 완료 검사에서 실행 ID, 순서대로 기록된 결과, 성공 판정의 근거가 된 반복 기록, 시나리오 목록, 동작별 요구 사항과 정책 요약을 대조한다. 기록이 손상되거나 일치하지 않으면 `blocked`를 반환한다. 진단용 기록을 보존하고 다시 실행한다. 신뢰할 수 있는 로컬 저장소를 전제로 하며 증거의 출처를 인증하는 기능은 없다.

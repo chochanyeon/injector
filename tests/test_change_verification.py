@@ -475,6 +475,60 @@ class ChangeVerificationTest(unittest.TestCase):
                 result = json.loads(output.getvalue())
                 self.assertEqual((result["status"], result["changeDiagnostics"]["state"]), ("blocked", "blocked"))
 
+    def test_list_recovers_only_scoped_runs_without_approving_historical_evidence(self):
+        self.configure(self.check("orders", "test", "dummy"))
+        status, report = self.run_cli()
+        self.assertEqual(status, 0, report)
+        storage = Path(self.env["INJECTOR_VERIFIER_DATA"])
+
+        def listing(*options):
+            result = subprocess.run([sys.executable, *self.cli("list", *options)], env=self.env,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        for number, changes in enumerate(({"project": str(self.root)}, {"policy": str(self.root / "other.json")},
+                                          {"state": "cancelled"}, {"runId": "wrong"}), 1):
+            directory = storage / f"{number:032x}"
+            directory.mkdir()
+            path = directory / "report.json"
+            path.write_text(json.dumps({**report, "runId": directory.name, **changes}), encoding="utf-8")
+            os.utime(path, (2000000000 + number,) * 2)
+        (self.project / "orders.txt").write_text("3", encoding="utf-8")
+        page = listing("--limit", "1")
+        self.assertTrue(page["hasMore"])
+        self.assertEqual(page["runs"][0]["recordedState"], "cancelled")
+        result = listing()
+        self.assertEqual([item["runId"] for item in result["runs"]], [f"{3:032x}", report["runId"]])
+        self.assertFalse(result["hasMore"])
+        self.assertEqual(result["runs"][1]["checks"], ["orders"])
+        self.assertEqual(result["runs"][1]["base"], self.base)
+        self.assertNotIn("verdict", result["runs"][1])
+        self.assertNotIn("results", result["runs"][1])
+        self.assertEqual(self.status_cli(report)[1]["currentness"], "stale")
+        invalid = subprocess.run([sys.executable, *self.cli("list", "--limit", "51")],
+                                 env=self.env, capture_output=True, text=True, timeout=15)
+        self.assertEqual((invalid.returncode, json.loads(invalid.stdout)["state"]), (2, "blocked"))
+
+    def test_cancellation_during_last_result_collection_prevents_approval(self):
+        from verifier import change_verification as verification
+
+        self.configure(self.check("orders", "test", "dummy"))
+        plan = verification.describe(self.project, self.policy)
+        run = verification.prepare_run(self.root / "runs", plan)
+        original = verification.evaluate_reports
+
+        def cancel_during_collection(*args):
+            result = original(*args)
+            self.assertTrue(verification.get_run(run.parent, run.name, self.project, self.policy,
+                                                 cancel=True)["cancelRequested"])
+            return result
+
+        with patch.object(verification, "evaluate_reports", cancel_during_collection):
+            report = verification.run_checks(run)
+        self.assertEqual((report["state"], report["verdict"]), ("cancelled", "inconclusive"))
+        self.assertEqual(report["results"][0]["verdict"], "passed")
+
     def test_gate_requires_current_evidence_for_the_requested_scope(self):
         self.configure(self.check("orders", "test", "dummy"), self.check("payments", "test", "dummy"),
                        claims=[self.order_claim("orders")])
@@ -491,6 +545,11 @@ class ChangeVerificationTest(unittest.TestCase):
         code, full = self.run_cli()
         self.assertEqual(code, 0, full)
         self.assertEqual(gate(full)[0], 0)
+        self.assertEqual(gate(full, "--base", self.base[:10])[0], 0)
+        other = self.git("commit-tree", "HEAD^{tree}", "-m", "Different baseline").strip()
+        code, decision = gate(full, "--base", other)
+        self.assertEqual((code, decision["verdict"]), (1, "needs_attention"))
+        self.assertEqual((decision["base"], decision["expectedBase"]), (self.base, other))
         (self.project / "orders.txt").write_text("2", encoding="utf-8")
         code, decision = gate(full)
         self.assertEqual((code, decision["currentness"]), (1, "stale"))
@@ -593,6 +652,16 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertFalse(result.is_error, result)
             return json.loads(result.content[0].text)
 
+        if os.name == "nt":
+            other_env = {**self.env, "INJECTOR_VERIFIER_DATA": str(self.root / "other-storage")}
+            other = StdioServerParameters(command=sys.executable, args=parameters.args, env=other_env, cwd=str(entry.parent))
+            async with stdio_client(other) as streams, ClientSession(*streams) as client:
+                await asyncio.wait_for(client.initialize(), timeout=15)
+                refused = await call(client, "change_run", {"base": self.base, "checks": ["order-fix"]})
+                self.assertEqual(refused.get("state"), "blocked", refused)
+                self.assertIn("INJECTOR_VERIFIER_DATA", refused["reason"])
+                self.assertFalse(Path(self.env["INJECTOR_VERIFIER_DATA"]).exists())
+
         async with stdio_client(parameters) as streams, ClientSession(*streams) as client:
             initialized = await asyncio.wait_for(client.initialize(), timeout=15)
             self.assertIn("user need not request verification", initialized.instructions)
@@ -610,6 +679,10 @@ class ChangeVerificationTest(unittest.TestCase):
                           (active, (Path(run["evidencePath"]) / "worker.log").read_text(errors="replace")))
         async with stdio_client(parameters) as streams, ClientSession(*streams) as client:
             await asyncio.wait_for(client.initialize(), timeout=15)
+            history = await call(client, "change_list", {"limit": 1})
+            self.assertEqual(history["runs"][0]["runId"], run["runId"])
+            self.assertEqual(history["runs"][0]["claimId"], "order-once")
+            self.assertEqual((await call(client, "change_list", {"project": str(self.root)}))["state"], "blocked")
             result = await call(client, "change_status", {"run_id": run["runId"], "wait_ms": 10000, "compact": True})
             self.assertEqual(result.get("verdict"), "supported",
                              (result, (Path(run["evidencePath"]) / "worker.log").read_text(errors="replace")))
@@ -621,7 +694,7 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertEqual(saved["claimVerdict"], "supported")
             self.assertEqual(saved["policyVerdict"], "incomplete")
             self.assertEqual((await call(client, "change_gate", {"run_id": run["runId"]}))["verdict"], "incomplete")
-            gate = await call(client, "change_gate", {"run_id": run["runId"], "claim_id": "order-once"})
+            gate = await call(client, "change_gate", {"run_id": run["runId"], "claim_id": "order-once", "base": self.base})
             self.assertEqual(gate["verdict"], "supported", gate)
             slow = await call(client, "change_run", {"base": self.base, "checks": ["slow"]})
             await call(client, "change_cancel", {"run_id": slow["runId"]})

@@ -76,6 +76,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Verification efficiency | Implemented | Shares Git metadata within a run while keeping independent checkouts. Supports compact progress polling. | [T-800](work-items/T-800.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
+| Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |

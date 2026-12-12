@@ -56,10 +56,18 @@ Replace `BASE_COMMIT` with the task baseline or the PR merge base. When omitted,
 
 When a clean checkout has already been pushed to its tracking branch, specify the task's earlier baseline. At handoff, use `change_evidence` or CLI `status` to check applicability. A different HEAD, working tree, policy, or recorded scenario configuration leaves the current verdict inconclusive. Full and compact status retain the historical result in `recordedVerdict` and the corresponding `recordedChecksVerdict`, `recordedPolicyVerdict` and `recordedClaimVerdict` fields when available. Runs before evidence version 4 require a fresh run because they did not check execution per pattern. Scenario configuration includes the suite, its cases and registries, and registered node files. Environment and infrastructure state require a fresh run when they change.
 
-Before completion, pass the saved run ID to `change_gate` or run the following in the same checkout. The default gate requires current evidence for the entire policy. Use `--claim-id` or MCP `claim_id` only when checking a single behavior. CI can use the command's exit code and retain the original run as evidence.
+After a disconnect, call `change_list(project=...)` or run the command below to recover a lost ID. The list matches both checkout and policy paths, orders reports by modification time, and skips unreadable records. The default limit is 10. Increase it up to 50 when `hasMore` is true. Match the baseline, checks and claim to the task. Use `change_status` for live state because `recordedState` reflects the last saved report.
 
 ```sh
-python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/to/project --policy /path/to/policy.json
+python3 /path/to/injector/injector.py verify-change list --project /path/to/project --policy /path/to/policy.json --limit 10
+```
+
+On Windows, if the broker and MCP disagree on storage, set the same absolute `INJECTOR_VERIFIER_DATA` in both environments and run `python injector.py sandbox broker refresh` from the configured shell. Refresh an older broker after upgrading.
+
+Before completion, pass the saved run ID to `change_gate` or run the following in the same checkout. The default gate requires current evidence for the entire policy. Use `--claim-id` or MCP `claim_id` only when checking a single behavior. Pass `--base` or MCP `base` to require the task's original comparison commit. A missing or different recorded baseline returns `needs_attention`. CI can use the command's exit code and retain the original run as evidence.
+
+```sh
+python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/to/project --policy /path/to/policy.json --base BASE_COMMIT
 ```
 
 The gate checks the run ID, ordered results, attempts supporting successful checks, suite cases, required claims and the policy summary. A damaged or inconsistent record returns `blocked`. Preserve the report for diagnosis and run again. These checks assume trusted local storage and do not authenticate the origin of the evidence.

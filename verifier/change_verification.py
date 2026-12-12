@@ -209,6 +209,10 @@ def doctor(project, policy):
             "claims": claims, "issues": issues}
 
 
+def _resolve_base(project, base):
+    return git(project, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
+
+
 def describe(project, policy, base=None, selected=None, claim=None, claim_id=None, affected=False):
     project = _checkout_root(project)
     policy = policy.resolve(strict=True)
@@ -226,7 +230,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
         raise VerificationError(f"Unknown checks: {', '.join(sorted(unknown))}")
     head = git(project, "rev-parse", "HEAD").decode().strip()
     if base:
-        base = git(project, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
+        base = _resolve_base(project, base)
     impact = None
     if affected or modules or any(check.get("paths") for check in checks):
         paths = _impact_paths(project, base, head, _changed_paths(project, head))
@@ -635,6 +639,9 @@ def run_checks(run):
                         {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}
             plan["results"].append({**item, **result})
             write_json(report_path, plan)
+        # Publish the cutoff before checking for requests accepted during result collection.
+        (run / ".finalizing").touch()
+        _cancelled(run)
         plan.update(state="complete", **summarize_results(plan))
     except (Cancelled, KeyboardInterrupt):
         plan.update(state="cancelled", verdict="inconclusive")
@@ -692,23 +699,51 @@ def start_run(storage, plan):
     return _current_verdict(read_json(run / "report.json"))
 
 
+def _read_report(run, project, policy):
+    path = run / "report.json"
+    if path.resolve() != path or not path.is_file():
+        raise VerificationError("Unknown verification run")
+    report = read_json(path)
+    if report.get("project") != str(project) or report.get("policy") != str(policy):
+        raise VerificationError("Unknown verification run")
+    validate_record(report, run.name, EVIDENCE_VERSION)
+    return report
+
+
+def list_runs(storage, project, policy, limit=10):
+    """Discover recent run IDs without launching Git or treating saved verdicts as current."""
+    if not 1 <= limit <= 50:
+        raise VerificationError("Select a run limit from 1 to 50")
+    candidates = []
+    for path in storage.glob("*/report.json"):
+        if re.fullmatch("[0-9a-f]{32}", path.parent.name):
+            try:
+                candidates.append((path.stat().st_mtime_ns, path.parent))
+            except OSError:
+                continue
+    runs = []
+    for updated, run in sorted(candidates, reverse=True):
+        try:
+            report = _read_report(run, project, policy)
+        except (OSError, ValueError, RuntimeError):
+            # Unreadable reports cannot establish checkout and policy scope.
+            continue
+        if len(runs) == limit:
+            return {"schemaVersion": 1, "runs": runs, "hasMore": True}
+        runs.append({"runId": run.name, "updatedAt": updated / 1_000_000_000,
+                     "recordedState": report["state"], "base": report.get("base"), "head": report.get("head"),
+                     "claimId": report.get("claimId"), "checks": [item["id"] for item in report["checks"]],
+                     "completedChecks": len(report.get("results", []))})
+    return {"schemaVersion": 1, "runs": runs, "hasMore": False}
+
+
 def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
     if not re.fullmatch("[0-9a-f]{32}", run_id):
         raise VerificationError("Invalid verification run ID")
     run = storage / run_id
-    if run.resolve() != run or not (run / "report.json").is_file():
-        raise VerificationError("Unknown verification run")
-
-    def read_report():
-        report = read_json(run / "report.json")
-        if report.get("project") != str(project) or report.get("policy") != str(policy):
-            raise VerificationError("Unknown verification run")
-        validate_record(report, run_id, EVIDENCE_VERSION)
-        return report
-
     deadline = time.monotonic() + min(max(wait_ms, 0), 20000) / 1000
     while True:
-        report = read_report()
+        report = _read_report(run, project, policy)
         if report["state"] not in {"queued", "running"}:
             return _current_verdict(report)
         try:
@@ -719,7 +754,7 @@ def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
             if proc.create_time() != worker["created"] or proc.status() == psutil.STATUS_ZOMBIE:
                 raise psutil.NoSuchProcess(worker["pid"])
         except (psutil.NoSuchProcess, FileNotFoundError):
-            report = read_report()
+            report = _read_report(run, project, policy)
             if report["state"] in {"queued", "running"}:
                 report.update(state="blocked", verdict="inconclusive", reason="Worker exited. See worker.log.")
             return _current_verdict(report)
@@ -727,10 +762,23 @@ def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
             raise VerificationError("Cannot verify the worker identity") from error
         if cancel:
             (run / "cancel").touch()
+            if (run / ".finalizing").exists():
+                return _current_verdict(_read_report(run, project, policy))
             return {**report, "cancelRequested": True}
         if time.monotonic() >= deadline:
             return report
         time.sleep(0.2)
+
+
+def gate_run(storage, run_id, project, policy, *, claim_id=None, base=None):
+    report = get_run(storage, run_id, project, policy)
+    decision = check_completion(report, claim_id)
+    if base is not None:
+        expected = _resolve_base(project, base)
+        decision.update(base=report.get("base"), expectedBase=expected)
+        if report.get("base") != expected:
+            decision.update(verdict="needs_attention", reason="Run baseline differs from the requested commit")
+    return decision
 
 
 def storage_root():

@@ -7,7 +7,9 @@ class InvalidEvidence(ValueError):
 
 def validate_record(report, run_id, evidence_version):
     if (report.get("runId") != run_id or report.get("state") not in ("queued", "running", "blocked", "cancelled", "complete")
-            or not isinstance(report.get("checks"), list) or not isinstance(report.get("results", []), list)):
+            or not isinstance(report.get("checks"), list) or not isinstance(report.get("results", []), list)
+            or any(not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in report["checks"])
+            or any(report.get(key) is not None and not isinstance(report[key], str) for key in ("base", "head", "claimId"))):
         raise InvalidEvidence("Invalid verification run record")
     if report["state"] == "complete" and (
             not all(isinstance(report.get(key), str) for key in ("head", "policySha256", "candidateSha256", "verdict"))

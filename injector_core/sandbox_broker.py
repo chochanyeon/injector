@@ -3,6 +3,7 @@ import argparse
 from http.server import BaseHTTPRequestHandler
 import json
 import os
+from pathlib import Path
 import secrets
 import shutil
 import subprocess
@@ -93,10 +94,16 @@ def mcp_launch(operation, scope, **options):
                 "error": _diagnostic(error, "broker_unavailable"), "diagnostics": {"brokerLog": str(DIAGNOSTICS)}}
 
 
-def start_change_in_broker(project, policy, *, base, claim, selected, claim_id=None, affected=False):
+def start_change_in_broker(project, policy, *, storage, base, claim, selected, claim_id=None, affected=False):
     record = _record()
     if record is None:
         _manage("start", automatic=True)
+        record = _record()
+    if not record or "verifierStorage" not in record:
+        raise SandboxError("broker_refresh_required", "Refresh the broker with injector.py sandbox broker refresh")
+    if storage != Path(record["verifierStorage"]):
+        raise SandboxError("broker_storage_mismatch", "Set the same absolute INJECTOR_VERIFIER_DATA for MCP and the "
+                           "broker, then run injector.py sandbox broker refresh")
     payload = {"project": str(project), "policy": str(policy), "base": base, "claim": claim, "selected": selected}
     if claim_id is not None:
         payload["claim_id"] = claim_id
@@ -135,7 +142,6 @@ def _serve():
                     if self.path in ("/start", "/restart", "/restart-target"):
                         data["launch_source"] = "broker"
                     if self.path == "/change-start":
-                        from pathlib import Path
                         from verifier.change_verification import describe, start_run, storage_root
 
                         try:
@@ -161,10 +167,12 @@ def _serve():
                 self.server.shutdown()
 
     with LoopbackHTTPServer(("127.0.0.1", 0), Handler) as server:
+        from verifier.change_verification import storage_root
+
         metadata = _runtime_metadata()
         metadata["launchSource"] = launch_source
         record = {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
-                  "port": server.server_port, "token": token, "runtime": metadata}
+                  "port": server.server_port, "token": token, "runtime": metadata, "verifierStorage": str(storage_root())}
         _write(RECORD, record)
         print(f"Broker start pid={os.getpid()} revision={metadata['revision']}", file=sys.stderr, flush=True)
         server.serve_forever()
