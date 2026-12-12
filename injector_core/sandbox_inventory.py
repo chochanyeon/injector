@@ -48,9 +48,9 @@ def inspect(session_id, manifest, engine=None, *, include_children=True):
         else:
             resource["pid"] = item["pid"]
             try:
-                process = runtime._owned_process(item)
-                state = "running" if process and process.status() != psutil.STATUS_ZOMBIE else "missing"
-                if state == "running":
+                process = runtime._live_owned_process(item)
+                state = "running" if process is not None else "missing"
+                if process is not None:
                     process_ids.add(process.pid)
                     if include_children:
                         process_ids.update(child.pid for child in process.children(recursive=True))

@@ -339,6 +339,16 @@ def _owned_process(resource):
         return None
 
 
+def _live_owned_process(resource):
+    process = _owned_process(resource)
+    try:
+        if process is not None and process.status() != psutil.STATUS_ZOMBIE:
+            return process
+    except psutil.NoSuchProcess:
+        pass
+    return None
+
+
 def _group_has_live_processes(group):
     for process in psutil.process_iter(["status"]):
         if process.pid == 0 or process.info["status"] == psutil.STATUS_ZOMBIE:
@@ -1076,7 +1086,7 @@ def _runtime_ready(session, prepared):
             continue
         if kind == "process":
             resource = resources.get(node)
-            if not resource or resource["type"] != kind or _owned_process(resource) is None:
+            if not resource or resource["type"] != kind or _live_owned_process(resource) is None:
                 return False
         if kind == "compose":
             ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + node)

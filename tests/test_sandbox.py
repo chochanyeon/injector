@@ -32,6 +32,7 @@ class SandboxTests(unittest.TestCase):
             try:
                 self.assertEqual(self.wait_for_start(session)["status"], "ready")
                 previous = runtime._session(directory)
+                removed_port = data["nodes"][1]["variants"]["local"]["endpoints"]["http"]["addresses"]["host"]["port"]
                 data["nodes"].pop()
                 data["nodes"][0]["variants"]["local"]["dependencies"] = []
                 data["profiles"]["dummy"]["selections"].pop("dependency")
@@ -40,7 +41,10 @@ class SandboxTests(unittest.TestCase):
                 status = self.wait_for_start(session)
                 self.assertEqual(status["status"], "ready", status)
                 self.assertEqual(status["order"], ["main"])
-                self.assertTrue(all(runtime._owned_process(item) is None for item in previous["resources"]))
+                self.assertTrue(all(runtime._live_owned_process(item) is None for item in previous["resources"]))
+                with socket.socket() as client:
+                    client.settimeout(1)
+                    self.assertNotEqual(client.connect_ex(("127.0.0.1", removed_port)), 0)
                 spring = [directory / "spring", directory / "attempt-2/spring"]
                 for path in spring:
                     path.mkdir()

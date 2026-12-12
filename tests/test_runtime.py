@@ -9,7 +9,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import psutil
 
@@ -601,6 +601,17 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(RegistryError, 'already in use'):
                 prepare(self.root, 'main', mode='dummy')
             self.assertEqual(listener.getsockname()[1], port)
+
+    def test_exited_runner_does_not_make_a_runtime_ready(self):
+        resource = {"type": "process", "node": "worker", "pid": 123, "created": 1.0}
+        session = {"resources": [resource]}
+        variant = {"execution": {"type": "process"}}
+        prepared = [("worker", variant, None, None, None, None)]
+        process = Mock()
+        process.status.return_value = runtime.psutil.STATUS_ZOMBIE
+        with (patch.object(runtime, "_owned_process", return_value=process),
+              patch.object(runtime, "_ready", return_value=True)):
+            self.assertFalse(runtime._runtime_ready(session, prepared))
 
     def test_intellij_target_ready_after_dependencies(self):
         main = self.data['nodes'][0]['variants']['local']
