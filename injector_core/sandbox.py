@@ -912,7 +912,7 @@ def _inventory_filters(registry, project, scope):
     return filters
 
 
-def _inventory_sessions(filters, session_id):
+def _inventory_sessions(filters, session_id, *, best_effort=False):
     if session_id:
         yield _session(session_id, filters)
         return
@@ -921,15 +921,19 @@ def _inventory_sessions(filters, session_id):
     for directory in sorted(base.glob("*")):
         if not re.fullmatch(r"[0-9a-f]{32}", directory.name):
             continue
-        session = Session(directory.name)
-        if session.state and all(session.state["input"].get(key) == value for key, value in filters.items()):
-            yield session
+        try:
+            session = Session(directory.name)
+            if session.state and all(session.state["input"].get(key) == value for key, value in filters.items()):
+                yield session
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            if not best_effort:
+                raise
 
 
 def _port_ownership(error, scope, engine):
     candidates, visible = [], set()
-    try:
-        for session in _inventory_sessions({}, None):
+    for session in _inventory_sessions({}, None, best_effort=True):
+        try:
             nodes = {node for node, info in session.state["nodes"].items()
                      if any(entry["port"] == error.port and entry["protocol"] == error.transport
                             for entry in _recorded_ports(info))}
@@ -940,9 +944,8 @@ def _port_ownership(error, scope, engine):
                 candidates.append((manifest, nodes))
                 if not scope or all(session.state["input"].get(key) == value for key, value in scope.items()):
                     visible.add(session.id)
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
-        # A broken inventory entry must not replace the port conflict diagnosis.
-        pass
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            continue
     matches = set(sandbox_inventory.port_owners(candidates, error.address, error.port, error.transport, engine))
     owners = [{"sessionId": session_id, "node": node, "runner": runner}
               for session_id, node, runner in sorted(matches) if session_id in visible]
@@ -954,7 +957,7 @@ def _port_ownership(error, scope, engine):
 def _recorded_ports(info):
     if "ports" in info:
         return info["ports"]
-    return [{"protocol": "tcp", **address} for address in info["endpoints"].values()]
+    return [{"protocol": "tcp", **address} for address in info.get("endpoints", {}).values()]
 
 
 def _legacy_inventory(locations):

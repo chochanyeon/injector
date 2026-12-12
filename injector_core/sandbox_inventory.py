@@ -77,11 +77,13 @@ def port_owners(candidates, host, port, transport, engine=None):
         session_id = manifest["id"]
         compose = set()
         for resource in manifest.get("resources", ()):
-            node = resource["node"]
+            node = resource.get("node")
             if node not in nodes:
                 continue
-            if resource["type"] == "compose":
+            if resource.get("type") == "compose":
                 compose.add(node)
+                continue
+            if resource.get("type") != "process":
                 continue
             process_ids = set()
             try:
@@ -92,7 +94,7 @@ def port_owners(candidates, host, port, transport, engine=None):
                 if matches(bindings) or (dual_candidate and
                         runtime._owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids)):
                     yield session_id, node, "process"
-            except (OSError, RegistryError, psutil.Error):
+            except (OSError, RegistryError, psutil.Error, KeyError, TypeError):
                 continue
         expected_engine = manifest.get("containerIdentity")
         if compose and expected_engine:

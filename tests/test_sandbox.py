@@ -272,6 +272,10 @@ class SandboxTests(unittest.TestCase):
                         self.assertEqual(blocked["status"], "error", blocked)
                         self.assertEqual(blocked["error"]["code"], "port_in_use")
                         self.assertEqual(blocked["error"]["portOwnership"], expected)
+                old = Mock(state={"nodes": {"old": {"phase": "stopped"}}})
+                with patch.object(sandbox, "_inventory_sessions", return_value=(old, Session(session))):
+                    blocked = dispatch("check", **inputs)
+                self.assertEqual(blocked["error"]["portOwnership"], expected)
                 other = root / "other"
                 other.mkdir()
                 blocked = dispatch("check", target="main", scope={"registry": registry, "project": str(other)})
