@@ -10,6 +10,7 @@ import sys
 import tempfile
 from threading import Thread
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 
@@ -330,6 +331,20 @@ class ChangeVerificationTest(unittest.TestCase):
         code, decision = gate(full)
         self.assertEqual((code, decision["currentness"]), (1, "stale"))
 
+    def test_repeats_reuse_git_metadata_and_keep_each_checkout_fresh(self):
+        from verifier import change_verification
+
+        self.configure(self.regression())
+        plan = change_verification.describe(self.project, self.policy, base=self.base)
+        run = change_verification.prepare_run(self.root / "runs", plan)
+        with patch.object(change_verification, "git", wraps=change_verification.git) as git:
+            result = change_verification.run_checks(run)
+        self.assertEqual(result["verdict"], "supported", result)
+        calls = [call.args for call in git.call_args_list]
+        self.assertEqual(sum("--git-path" in args for args in calls), 1)
+        self.assertEqual(sum(args[1] == "ls-tree" for args in calls), 1)
+        self.assertEqual(len({args[0] for args in calls if args[1] == "init"}), 4)
+
     def test_resilience_removes_only_its_own_fault_after_a_failed_command(self):
         requests = []
 
@@ -427,11 +442,14 @@ class ChangeVerificationTest(unittest.TestCase):
                           (active, (Path(run["evidencePath"]) / "worker.log").read_text(errors="replace")))
         async with stdio_client(parameters) as streams, ClientSession(*streams) as client:
             await asyncio.wait_for(client.initialize(), timeout=15)
-            result = await call(client, "change_status", {"run_id": run["runId"], "wait_ms": 10000})
+            result = await call(client, "change_status", {"run_id": run["runId"], "wait_ms": 10000, "compact": True})
             self.assertEqual(result.get("verdict"), "supported",
                              (result, (Path(run["evidencePath"]) / "worker.log").read_text(errors="replace")))
+            self.assertEqual((result["completedChecks"], result["totalChecks"]), (1, 1))
+            self.assertNotIn("results", result)
             saved = await call(client, "change_evidence", {"run_id": run["runId"]})
-            self.assertEqual(saved["candidateSha256"], result["candidateSha256"])
+            self.assertEqual(saved["candidateSha256"], run["candidateSha256"])
+            self.assertIn("results", saved)
             self.assertEqual(saved["claimVerdict"], "supported")
             self.assertEqual(saved["policyVerdict"], "incomplete")
             self.assertEqual((await call(client, "change_gate", {"run_id": run["runId"]}))["verdict"], "incomplete")

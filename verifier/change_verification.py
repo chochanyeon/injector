@@ -330,14 +330,26 @@ def _current_verdict(report):
     return {**report, "currentness": "current"}
 
 
-def _checkout(project, revision, path, overlay=None, changes=()):
+def _checkout_runner(project):
+    objects = git(project, "rev-parse", "--path-format=absolute", "--git-path", "objects").rstrip(b"\r\n")
+    has_submodules = {}
+
+    def checkout(revision, path, overlay=None, changes=()):
+        if revision not in has_submodules:
+            entries = git(project, "ls-tree", "-r", "-z", "--full-tree", revision).split(b"\0")
+            has_submodules[revision] = any(entry.startswith(b"160000 ") for entry in entries)
+        if has_submodules[revision]:
+            raise VerificationError("Verification snapshots require a checkout without submodules")
+        _checkout(objects, revision, path, overlay, changes)
+
+    return checkout
+
+
+def _checkout(objects, revision, path, overlay, changes):
     path.mkdir()
     git(path, "init", "--quiet")
-    objects = git(project, "rev-parse", "--path-format=absolute", "--git-path", "objects").rstrip(b"\r\n")
     (path / ".git/objects/info/alternates").write_bytes(objects + b"\n")
     git(path, "-c", "advice.detachedHead=false", "checkout", "--detach", revision)
-    if any(line.startswith(b"160000 ") for line in git(path, "ls-files", "--stage", "-z").split(b"\0")):
-        raise VerificationError("Verification snapshots require a checkout without submodules")
     added = []
     for name in changes:
         if (overlay / name).is_file():
@@ -515,8 +527,7 @@ def _observe(check, checkout, run, label, command):
 
 
 def _has_input_difference(project, plan, baseline, candidate, copied):
-    paths = set(plan["changedFiles"]) | _paths(git(project, "diff", "--no-renames", "--name-only", "-z",
-                                                 plan["base"], plan["head"]))
+    paths = _impact_paths(project, plan["base"], plan["head"], plan["changedFiles"])
     for name in paths - set(copied):
         left, right = _inside(baseline, name), _inside(candidate, name)
         if left.is_symlink() or right.is_symlink():
@@ -530,23 +541,23 @@ def _has_input_difference(project, plan, baseline, candidate, copied):
     return False
 
 
-def _verify_regression(check, plan, run, scratch, overlay, command):
+def _verify_regression(check, plan, run, scratch, overlay, command, checkout):
     project = Path(plan["project"])
     results = {"baseline": [], "candidate": []}
     for attempt in range(check.get("repeat", 2)):
         _cancelled(run)
         with tempfile.TemporaryDirectory(prefix="pair-", dir=scratch) as pair:
             baseline, candidate = Path(pair) / "baseline", Path(pair) / "candidate"
-            _checkout(project, plan["base"], baseline)
-            _checkout(project, plan["head"], candidate, overlay, plan["changedFiles"])
+            checkout(plan["base"], baseline)
+            checkout(plan["head"], candidate, overlay, plan["changedFiles"])
             for name in check["testFiles"]:
                 _copy_file(candidate, baseline, name)
             if attempt == 0 and not _has_input_difference(project, plan, baseline, candidate, check["testFiles"]):
                 return {"verdict": "inconclusive", "reason": "Baseline and candidate inputs are identical"}
             sides = [("baseline", baseline), ("candidate", candidate)]
-            for side, checkout in sides if attempt % 2 == 0 else reversed(sides):
+            for side, directory in sides if attempt % 2 == 0 else reversed(sides):
                 suffix = f"-{attempt + 1}" if attempt else ""
-                results[side].append(_observe(check, checkout, run, f"{check['id']}-{side}{suffix}", command))
+                results[side].append(_observe(check, directory, run, f"{check['id']}-{side}{suffix}", command))
     before, after = ({item["verdict"] for item in results[side]} for side in ("baseline", "candidate"))
     if "flaky" in before | after or any({"expected_failure", "passed"} <= outcomes for outcomes in (before, after)):
         verdict = "flaky"
@@ -559,17 +570,16 @@ def _verify_regression(check, plan, run, scratch, overlay, command):
     return {"verdict": verdict, **{side: {**items[0], "attempts": items} for side, items in results.items()}}
 
 
-def _verify(check, plan, run, scratch, *, overlay):
+def _verify(check, plan, run, scratch, *, overlay, checkout):
     check_id = check["id"]
-    project = Path(plan["project"])
     changed = plan["changedFiles"]
     kind = check["kind"]
     if kind == "scenario":
         from .worktree_suite import verify_suite
 
         baseline, candidate = scratch / "baseline", scratch / "candidate"
-        _checkout(project, plan["base"], baseline)
-        _checkout(project, plan["head"], candidate, overlay, changed)
+        checkout(plan["base"], baseline)
+        checkout(plan["head"], candidate, overlay, changed)
         step = run / check_id
         step.mkdir()
         deadline = time.monotonic() + check.get("timeoutSeconds", 300)
@@ -591,13 +601,13 @@ def _verify(check, plan, run, scratch, *, overlay):
         ]}
     command = check["command"]["windows" if os.name == "nt" else "posix"]
     if kind == "regression":
-        return _verify_regression(check, plan, run, scratch, overlay, command)
+        return _verify_regression(check, plan, run, scratch, overlay, command, checkout)
     attempts = []
     outcomes_by_test = defaultdict(set)
     for attempt in range(check.get("repeat", 1)):
         _cancelled(run)
         candidate = scratch / f"candidate-{attempt}"
-        _checkout(project, plan["head"], candidate, overlay, changed)
+        checkout(plan["head"], candidate, overlay, changed)
         result = _observe(check, candidate, run, f"{check_id}-{attempt + 1}", command)
         for test, outcome in result.pop("_tests", {}).items():
             outcomes_by_test[test].add(outcome)
@@ -626,12 +636,14 @@ def run_checks(run):
         by_id = {check["id"]: check for check in checks}
         if _scenario_inputs([by_id[item["id"]] for item in plan["checks"]]) != plan.get("inputSha256"):
             raise VerificationError("Scenario inputs changed after planning. Start a new run.")
+        _cancelled(run)
+        checkout = _checkout_runner(Path(plan["project"]))
         for item in plan["checks"]:
             _cancelled(run)
             check = by_id[item["id"]]
             with tempfile.TemporaryDirectory(prefix="check-", dir=run) as step:
                 try:
-                    result = _verify(check, plan, run, Path(step), overlay=run / "inputs")
+                    result = _verify(check, plan, run, Path(step), overlay=run / "inputs", checkout=checkout)
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     result = {"verdict": "inconclusive", "reason": str(error), **(
                         {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}
@@ -771,6 +783,13 @@ def check_completion(report, claim_id=None):
     return {**decision, "verdict": report["policyVerdict"], "missingChecks": report["missingPolicyChecks"],
             "unsuccessfulChecks": [item["id"] for item in report["results"]
                                    if item["verdict"] not in {"passed", "proved"}]}
+
+
+def compact_status(report):
+    keys = ("schemaVersion", "runId", "state", "verdict", "reason", "currentness", "currentnessReason",
+            "checksVerdict", "policyVerdict", "claimVerdict", "recordedVerdict")
+    return {**{key: report[key] for key in keys if key in report}, "completedChecks": len(report.get("results", [])),
+            "totalChecks": len(report.get("checks", []))}
 
 
 def storage_root():

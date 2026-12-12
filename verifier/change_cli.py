@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from .change_verification import check_completion, describe, get_run, prepare_run, run_checks, storage_root
+from .change_verification import check_completion, compact_status, describe, get_run, prepare_run, run_checks, storage_root
 
 
 def main(argv):
@@ -35,6 +35,8 @@ def main(argv):
             command.add_argument("run_id")
         if action == "gate":
             command.add_argument("--claim-id", help="Check one behavior claim instead of the full policy")
+        if action == "status":
+            command.add_argument("--compact", action="store_true", help="Print progress and verdicts only")
     args = parser.parse_args(argv)
     try:
         if args.action == "init":
@@ -59,6 +61,8 @@ def main(argv):
             report = get_run(storage, args.run_id, project, policy, cancel=args.action == "cancel")
             if args.action == "gate":
                 report = check_completion(report, args.claim_id)
+            elif args.action == "status" and args.compact:
+                report = compact_status(report)
         print(json.dumps(report))
         return int(report.get("verdict") not in {None, "supported"})
     except (ImportError, OSError, ValueError, subprocess.SubprocessError) as error:
