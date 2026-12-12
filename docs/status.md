@@ -78,6 +78,8 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |
 | Stable comparison inputs | Implemented | The sandbox preserves baseline observations at admission. Verifier checks JUnit failure and error counts against recorded test cases. Version 5 evidence is required for approval. | [T-840](work-items/T-840.md) |
+| Agent verification roadmap | In progress | Eight priorities, each with a reproduction target and a resume point. | [T-850](work-items/T-850.md) |
+| JUnit test preservation | Implemented | Opt-in comparison of passing cases by module report directory, class, name and count. | [T-860](work-items/T-860.md) |
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |
@@ -127,6 +129,8 @@ The installed skill copy lives outside Git. Synchronize changes from the reposit
 See the [verification history](validation-history.md) for historical environments and procedures. Each work item records its latest evidence.
 
 ## 5. Handoff
+
+For agent verification, follow [T-850](work-items/T-850.md). The [T-865](work-items/T-865.md) PIT experiment reproduced a lost detection. Next, add paired XML tests before implementing the comparison.
 
 Both platforms share the local UI. See T-170 for editing and T-180 for the graph. The portable integration fixture verified registration and mixed execution. Verify the same flow with a work monorepo and a real macOS IntelliJ session. [T-110](work-items/T-110.md) · [T-120](work-items/T-120.md)
 

@@ -35,10 +35,13 @@ Regression fixtures must record the assertion type and message in the JUnit `fai
 | Kind | Evidence |
 | --- | --- |
 | `test` | JUnit XML. JUnit retry failure markers and mixed results across repeated runs show instability. |
+| `test-preservation` | Run the same command once in each fresh checkout. Every passing baseline JUnit case must pass on the candidate. New cases are allowed. |
 | `regression` | Copy the declared `testFiles` to the baseline. Run the named `Class#method` on each side twice by default, with `repeat` configurable from 2 to 10. The baseline must consistently report an assertion failure whose XML `message` contains `failureContains`, and the candidate must consistently pass. |
 | `mutation` | PIT `mutations.xml` reports surviving and uncovered mutations as gaps. Execution errors and timeouts leave the check inconclusive. Configure scope in the project's PIT task. |
 | `resilience` | JUnit XML and the byte counters for the affected Toxiproxy link. Configure `fault` with `controlPort`, `proxy`, `type` (`latency` or `timeout`), `milliseconds`, and optional `stream`. Launch the dedicated loopback test proxy with `-proxy-metrics` and route the app's dependency traffic through it. The runner removes the named fault after the command. [Toxiproxy metrics](https://github.com/Shopify/toxiproxy/blob/v2.12.0/METRICS.md) |
 | `scenario` | Existing paired Verifier suite. Set `suite` and `registry` to reviewed policy-relative or absolute files. Use a registry that supports a checkout override and the existing Podman prerequisites. The active checkout finishes cleanup before cancellation takes effect. |
+
+To enable preservation for a stable suite, set its reviewed `kind` to `test-preservation`, keep the command and report patterns, and omit `repeat`. Pass the task's `--base` (MCP `base`) to the run and gate. Budget for two builds with a separate timeout per build. A failing or unusable baseline is inconclusive. The comparison counts passing instances by checkout-relative report directory, class and test name. Check `lostCount` and up to 50 `lostTests` entries. Review renames, moved reports and dynamic names as possible losses. The check cannot detect a removed assertion under the same name. [T-860](work-items/T-860.md)
 
 An optional policy `claims` array declares behaviors with an `id`, `description`, and `requiredChecks` list. Use `--claim-id` in CLI or `claim_id` in MCP to run the required checks for one behavior. When a run selects only some of those checks, the claim remains inconclusive until all required evidence is available. A text-only `--claim` is recorded as unmapped. The report also shows `policyVerdict` and `missingPolicyChecks` for the whole policy.
 

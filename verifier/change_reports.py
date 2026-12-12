@@ -1,5 +1,5 @@
 """Evaluate fresh JUnit and PIT reports from a single verification attempt."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import xml.etree.ElementTree as ET
 
 
@@ -12,7 +12,12 @@ def evaluate_reports(check, checkout, evidence, code):
     reports = _xml_reports(checkout, check["reports"], evidence, mutation)
     if mutation:
         return _mutation_results(reports, code)
-    return _observed_test(check, _test_results(reports), code)
+    inventory = defaultdict(Counter) if check["kind"] == "test-preservation" else None
+    result = _observed_test(check, _test_results(reports, inventory), code)
+    if inventory is not None:
+        result.pop("_tests", None)
+        result["_inventory"] = inventory
+    return result
 
 
 def _xml_reports(checkout, patterns, evidence, mutation):
@@ -40,15 +45,15 @@ def _xml_reports(checkout, patterns, evidence, mutation):
             executed = any(case.find("skipped") is None for case in root.iter("testcase"))
         if executed:
             missing.difference_update(files[path])
-        yield root
+        yield path.parent.relative_to(checkout).as_posix(), root
     if missing:
         required = "mutations" if mutation else "executed tests"
         raise ValueError(f"No {required} for report patterns: {', '.join(sorted(missing))}")
 
 
-def _test_results(reports):
+def _test_results(reports, inventory):
     cases = defaultdict(list)
-    for root in reports:
+    for directory, root in reports:
         if root.tag not in {"testsuite", "testsuites"}:
             raise ValueError("Expected JUnit XML")
         _validate_junit_totals(root)
@@ -64,6 +69,10 @@ def _test_results(reports):
                     break
             if any(child.tag in {"flakyFailure", "flakyError", "rerunFailure", "rerunError"} for child in case):
                 result = "flaky"
+            if inventory is not None:
+                if not case.get("name", "").strip():
+                    raise ValueError("Test preservation requires named JUnit cases")
+                inventory[directory, case.get("classname", ""), case.get("name")][result] += 1
             cases[name].append((result, message, failure_type))
     return cases
 
@@ -117,7 +126,7 @@ def _observed_test(check, cases, code):
 def _mutation_results(reports, code):
     total = gaps = errors = 0
     examples, error_examples = [], []
-    for root in reports:
+    for _, root in reports:
         if root.tag != "mutations":
             raise ValueError("Expected PIT mutations.xml")
         for mutant in root.iterfind("mutation"):

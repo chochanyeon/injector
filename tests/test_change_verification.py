@@ -33,6 +33,13 @@ if mode == "mutation":
 if mode == "slow":
     from time import sleep
     sleep(60)
+if mode == "modules":
+    count = int(Path("orders.txt").read_text())
+    for module, copies in (("orders", count), ("other", 3 - count)):
+        Path(module).mkdir()
+        cases = '<testcase classname="OrderTest" name="unique"/>' * copies
+        (Path(module) / report).write_text(f"<testsuite>{cases}</testsuite>")
+    raise SystemExit(0)
 from regression_test import check
 count = int(Path("orders.txt").read_text())
 if mode == "flaky":
@@ -231,6 +238,76 @@ class ChangeVerificationTest(unittest.TestCase):
         (self.project / "runner.py").write_text(
             f"from pathlib import Path\nPath('output.xml').write_text({xml!r})\nraise SystemExit({exit_code})\n",
             encoding="utf-8")
+
+    def preservation_base(self, cases, code=0):
+        self.replace_runner(f"<testsuite>{cases}</testsuite>", code)
+        self.git("add", "runner.py")
+        self.git("commit", "-qm", "Baseline suite")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.configure(self.check("orders", "test-preservation", "dummy"))
+
+    def preservation_gate(self, report):
+        result = subprocess.run([sys.executable, *self.cli("gate", report["runId"], "--base", self.base)],
+                                env=self.env, capture_output=True, text=True, timeout=15)
+        return result.returncode, json.loads(result.stdout)
+
+    def test_preservation_blocks_deletion_skip_and_replacement_with_equal_count(self):
+        kept = '<testcase name="kept"/>'
+        self.preservation_base(kept + '<testcase classname="OrderTest" name="unique"/>')
+        for extra, skipped in [("", 0), ('<testcase classname="OrderTest" name="unique"><skipped/></testcase>', 1),
+                               ('<testcase classname="OtherTest" name="unique"/>', 0)]:
+            with self.subTest(extra=extra):
+                self.replace_runner(f"<testsuite>{kept}{extra}</testsuite>", 0)
+                code, report = self.run_cli()
+                self.assertEqual(code, 1, report)
+                result = report["results"][0]
+                self.assertEqual((result["verdict"], result["lostCount"]), ("failed", 1))
+                self.assertEqual(result["lostTests"], [{"directory": ".", "className": "OrderTest", "name": "unique",
+                                                        "baselinePassed": 1, "candidatePassed": 0, "skipped": skipped}])
+                self.assertEqual(self.preservation_gate(report)[0], 1)
+
+    def test_preservation_tracks_duplicates_accepts_additions_and_checks_saved_counts(self):
+        case = '<testcase name="same"/>'
+        self.preservation_base(case * 2)
+        self.replace_runner(f'<testsuite>{case}<testcase name="new"/></testsuite>', 0)
+        code, report = self.run_cli()
+        self.assertEqual(code, 1, report)
+        self.assertEqual(report["results"][0]["lostCount"], 1)
+        self.replace_runner(f'<testsuite>{case * 2}<testcase name="new"/></testsuite>', 0)
+        code, report = self.run_cli()
+        self.assertEqual(code, 0, report)
+        self.assertEqual(self.preservation_gate(report)[0], 0)
+        result = report["results"][0]
+        self.assertEqual((result["preservedCount"], result["candidate"]["executed"]), (2, 3))
+        for side in ("baseline", "candidate"):
+            self.assertTrue((Path(report["evidencePath"]) / result[side]["evidence"] / "report-0.xml").is_file())
+        self.replace_runner("<testsuite/>", 0)
+        self.assertEqual(self.preservation_gate(report)[1]["currentness"], "stale")
+        path = Path(report["evidencePath"]) / "report.json"
+        saved = json.loads(path.read_bytes())
+        saved["results"][0]["preservedCount"] = 1
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        self.assertEqual(self.preservation_gate(report)[0], 2)
+
+    def test_preservation_cannot_approve_a_broken_baseline(self):
+        self.preservation_base('<testcase name="broken"><failure/></testcase>', 1)
+        self.replace_runner('<testsuite><testcase name="fixed"/></testsuite>', 0)
+        code, report = self.run_cli()
+        self.assertEqual(code, 1, report)
+        self.assertEqual(report["results"][0]["verdict"], "inconclusive")
+        self.assertNotIn("candidate", report["results"][0])
+        self.assertEqual(self.preservation_gate(report)[0], 1)
+
+    def test_preservation_requires_a_baseline_and_stable_names(self):
+        self.preservation_base('<testcase name="valid"/>')
+        result = subprocess.run([sys.executable, *self.cli("plan")], env=self.env, capture_output=True,
+                                text=True, timeout=15)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("--base", json.loads(result.stdout)["reason"])
+        self.replace_runner("<testsuite><testcase/></testsuite>", 0)
+        code, report = self.run_cli()
+        self.assertEqual(code, 1, report)
+        self.assertEqual(report["results"][0]["verdict"], "inconclusive")
 
     def test_unrelated_exception_cannot_prove_a_fix(self):
         self.replace_runner('<testsuite><testcase classname="OrderTest" name="unique">'
@@ -633,7 +710,10 @@ class ChangeVerificationTest(unittest.TestCase):
     def test_stdio_instructions_run_reconnect_and_cancel(self):
         self.configure({**self.regression(), "paths": ["orders.txt", "regression_test.py"]},
                        self.check("slow", "test", "slow", paths=["unrelated"]),
-                       claims=[self.order_claim("order-fix")])
+                       self.check("keep", "test-preservation", "modules", paths=["unrelated"],
+                                  reports=["*/output.xml"]),
+                       claims=[self.order_claim("order-fix"),
+                               {"id": "suite", "description": "Keep module tests", "requiredChecks": ["keep"]}])
         asyncio.run(self.exercise_stdio())
 
     async def exercise_stdio(self):
@@ -711,6 +791,12 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertEqual((await call(client, "change_gate", {"run_id": run["runId"]}))["verdict"], "incomplete")
             gate = await call(client, "change_gate", {"run_id": run["runId"], "claim_id": "order-once", "base": self.base})
             self.assertEqual(gate["verdict"], "supported", gate)
+            comparison = await call(client, "change_run", {"base": self.base, "claim_id": "suite"})
+            args = {"run_id": comparison["runId"]}
+            result = await call(client, "change_status", {**args, "wait_ms": 10000})
+            self.assertEqual(result["results"][0]["lostTests"][0]["directory"], "orders")
+            gate = await call(client, "change_gate", {**args, "claim_id": "suite", "base": self.base})
+            self.assertEqual(gate["verdict"], "needs_attention", gate)
             slow = await call(client, "change_run", {"base": self.base, "checks": ["slow"]})
             await call(client, "change_cancel", {"run_id": slow["runId"]})
             stopped = await call(client, "change_status", {"run_id": slow["runId"], "wait_ms": 10000})

@@ -24,6 +24,12 @@ def _consistent_success(check, result):
     if kind == "scenario":
         # The current suite names are checked after the scenario fingerprints match.
         return result["verdict"] == "passed"
+    if kind == "test-preservation":
+        before, after = result["baseline"], result["candidate"]
+        return (result["verdict"] == "passed" and result["lostCount"] == 0 and result["lostTests"] == []
+                and 0 < before["executed"] == result["preservedCount"] <= after["executed"]
+                and all(side["verdict"] == "passed" and side["exitCode"] == 0 and side["failedTests"] == []
+                        for side in (before, after)))
     if kind == "regression":
         count = check.get("repeat", 2)
         if result["verdict"] != "proved":
@@ -65,6 +71,8 @@ def validate_results(report, checks, claims):
         if not expected or expected != report["checks"] or completed != expected:
             raise InvalidEvidence("Verification results do not match the selected checks. Run verification again.")
         for check, result in zip(selected, report["results"]):
+            if check["kind"] == "test-preservation" and not report.get("base"):
+                raise InvalidEvidence("Missing test preservation baseline")
             if result["verdict"] in {"passed", "proved"} and not _consistent_success(check, result):
                 raise InvalidEvidence(f"{check['id']}: success does not match the recorded attempts")
         missing = sorted(item["id"] for item in checks if item["id"] not in selected_ids)

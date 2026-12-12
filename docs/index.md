@@ -97,6 +97,16 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-820](work-items/T-820.md) | Recovery and evidence consistency | Session recovery, editor conflicts and verification decisions | Implemented | [Test results](work-items/T-820.md#verification) |
 | [T-830](work-items/T-830.md) | Recover Verifier runs | Scoped history, task baseline and cancellation | Implemented | [Test results](work-items/T-830.md#verification) |
 | [T-840](work-items/T-840.md) | Stable comparison inputs | Sandbox baseline snapshots and JUnit report consistency | Implemented | [Test results](work-items/T-840.md#verification) |
+| [T-850](work-items/T-850.md) | Agent verification roadmap | Plan agreed | In progress | [Procedure](work-items/T-850.md#verification) |
+| [T-860](work-items/T-860.md) | Preserve passing JUnit tests | Complete · 1a/8 | Implemented | [Test results](work-items/T-860.md#verification) |
+| [T-865](work-items/T-865.md) | Detect weaker test assertions | Draft · 1b/8 | In progress | [Reproduced with PIT](work-items/T-865.md#verification) |
+| [T-870](work-items/T-870.md) | Architecture rules | Draft · 2/8 | Planned | [Planned checks](work-items/T-870.md#verification) |
+| [T-880](work-items/T-880.md) | Service compatibility | Draft · 3/8 | Planned | [Planned checks](work-items/T-880.md#verification) |
+| [T-890](work-items/T-890.md) | SQL and outbound call counts | Draft · 4/8 | Planned | [Planned checks](work-items/T-890.md#verification) |
+| [T-900](work-items/T-900.md) | Generate and minimize counterexamples | Draft · 5/8 | Planned | [Planned checks](work-items/T-900.md#verification) |
+| [T-910](work-items/T-910.md) | Database migration verification | Draft · 6/8 | Planned | [Planned checks](work-items/T-910.md#verification) |
+| [T-920](work-items/T-920.md) | Concurrency and consistency | Draft · 7/8 | Planned | [Planned checks](work-items/T-920.md#verification) |
+| [T-930](work-items/T-930.md) | Reduce failing changes | Draft · 8/8 | Planned | [Planned checks](work-items/T-930.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -112,6 +122,8 @@ Each `work-items/T-xxx.md` includes:
 Keep decisions and evidence under the same T-ID. Link larger supporting documents from the work item when needed.
 
 ## 3. Resume development
+
+Resume agent verification development using [T-850](work-items/T-850.md).
 
 Verify the local agent workflow on macOS. Exercise start, restart, cancel, diagnostics, Verifier and RESET in a registered work monorepo. [T-630](work-items/T-630.md) · [Existing agent workflow](work-items/T-380.md)
 

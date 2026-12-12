@@ -28,7 +28,7 @@ from .change_reports import MAX_REPORT_BYTES, evaluate_reports
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECK_TYPES = {"test", "regression", "mutation", "resilience", "scenario"}
+CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "resilience", "scenario"}
 EVIDENCE_VERSION = 5
 
 
@@ -244,7 +244,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
     for check in chosen:
         if check["kind"] != "scenario" and platform not in check["command"]:
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
-    needs_base = any(check["kind"] in {"regression", "scenario"} for check in chosen)
+    needs_base = any(check["kind"] in {"regression", "scenario", "test-preservation"} for check in chosen)
     if needs_base and not base:
         try:
             upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
@@ -560,6 +560,37 @@ def _verify_regression(check, plan, run, scratch, overlay, command, checkout):
     return {"verdict": verdict, **{side: {**items[0], "attempts": items} for side, items in results.items()}}
 
 
+def _verify_preservation(check, plan, run, scratch, overlay, command, checkout):
+    baseline, candidate = scratch / "baseline", scratch / "candidate"
+    checkout(plan["base"], baseline)
+    before = _observe(check, baseline, run, f"{check['id']}.baseline", command)
+    original = before.pop("_inventory", {})
+    if before["verdict"] != "passed":
+        return {"verdict": "inconclusive", "baseline": before, "reason": "A passing baseline is required"}
+    _cancelled(run)
+    checkout(plan["head"], candidate, overlay, plan["changedFiles"])
+    after = _observe(check, candidate, run, f"{check['id']}.candidate", command)
+    current = after.pop("_inventory", {})
+    result = {"verdict": after["verdict"], "baseline": before, "candidate": after}
+    if not current:
+        return result
+    lost, examples = 0, []
+    for key, counts in original.items():
+        observed = current.get(key, {})
+        passed = observed.get("passed", 0)
+        if passed >= counts["passed"]:
+            continue
+        lost += counts["passed"] - passed
+        if len(examples) < 50:
+            directory, class_name, name = key
+            examples.append({"directory": directory, "className": class_name, "name": name,
+                             "baselinePassed": counts["passed"], "candidatePassed": passed,
+                             "skipped": observed.get("skipped", 0)})
+    if lost and result["verdict"] == "passed":
+        result["verdict"] = "failed"
+    return {**result, "lostCount": lost, "lostTests": examples, "preservedCount": before["executed"] - lost}
+
+
 def _verify(check, plan, run, scratch, *, overlay, checkout):
     check_id = check["id"]
     changed = plan["changedFiles"]
@@ -590,6 +621,8 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
             {"scenario": case["scenario"], "verdict": case["verdict"]} for case in report.get("cases", [])
         ]}
     command = check["command"]["windows" if os.name == "nt" else "posix"]
+    if kind == "test-preservation":
+        return _verify_preservation(check, plan, run, scratch, overlay, command, checkout)
     if kind == "regression":
         return _verify_regression(check, plan, run, scratch, overlay, command, checkout)
     attempts = []
