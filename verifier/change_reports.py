@@ -16,10 +16,20 @@ def evaluate_reports(check, checkout, evidence, code):
     if mutation:
         return _mutation_results(reports, code, paired)
     inventory = defaultdict(Counter) if check["kind"] == "test-preservation" else None
-    result = _observed_test(check, _test_results(reports, inventory), code)
+    cases = _test_results(reports, inventory)
+    result = _observed_test(check, cases, code)
     if inventory is not None:
         result.pop("_tests", None)
         result["_inventory"] = inventory
+    if check["kind"] == "architecture":
+        result["architectureFailures"] = [
+            {"test": name, "message": message[:4096]}
+            for name, entries in sorted(cases.items()) for status, message, _ in entries
+            if status in {"failure", "error"}
+        ][:50]
+        if result["verdict"] == "passed" and any(status == "skipped" for entries in cases.values()
+                                                for status, _, _ in entries):
+            result.update(verdict="inconclusive", reason="The architecture reports include skipped tests")
     return result
 
 

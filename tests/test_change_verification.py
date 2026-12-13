@@ -43,6 +43,25 @@ if mode == "mutation-pair":
         counter.touch()
     report.write_text(xml)
     raise SystemExit(0)
+if mode == "architecture":
+    store = Path(os.environ["VERIFIER_ARCHUNIT_STORE"])
+    rules = store / "stored.rules"
+    violations = store / "forbidden-rule"
+    assert rules.read_text() == "forbidden=forbidden-rule\\n"
+    assert "Legacy" in violations.read_text()
+    case = Path("orders.txt").read_text()
+    suite = ET.Element("testsuite")
+    test = ET.SubElement(suite, "testcase", classname="ArchitectureTest", name="dependencies")
+    if case == "repair":
+        violations.write_text("")
+    if case == "unknown-rule":
+        rules.write_text("new=forbidden-rule\\n")
+    if case == "refreeze":
+        violations.write_text("demo.orders.New -> demo.catalog.Catalog\\n")
+    if case == "new-dependency":
+        ET.SubElement(test, "failure", message="demo.orders.New depends on demo.catalog.Catalog")
+    ET.ElementTree(suite).write(report)
+    raise SystemExit(test.find("failure") is not None)
 if mode == "slow":
     from time import sleep
     sleep(60)
@@ -386,6 +405,48 @@ class ChangeVerificationTest(unittest.TestCase):
         result = report["results"][0]
         self.assertEqual(result["verdict"], "inconclusive")
         self.assertEqual(result["changedScopeFiles"], [runner.name])
+
+    def architecture_store(self):
+        store = self.root / "reviewed-store"
+        store.mkdir()
+        (store / "stored.rules").write_bytes(b"forbidden=forbidden-rule\n")
+        detail = store / "forbidden-rule"
+        detail.write_bytes(b"demo.orders.Legacy -> demo.catalog.Catalog\\\n  at Legacy.java:3\n")
+        return detail, self.check("arch", "architecture", "architecture", violationStore=store.name)
+
+    def test_architecture_uses_a_private_store_and_invalidates_stale_approval(self):
+        detail, check = self.architecture_store()
+        self.configure(check)
+        original = detail.read_bytes()
+        (self.project / "orders.txt").write_text("repair", encoding="utf-8")
+        code, report = self.run_cli()
+        self.assertEqual(code, 0, report)
+        result = report["results"][0]
+        self.assertEqual(result["attempts"][0]["resolvedViolations"], 1)
+        self.assertEqual(detail.read_bytes(), original)
+        self.assertEqual(report["inputSha256"].keys(), {str(detail), str(detail.parent / "stored.rules")})
+        self.assertEqual(self.preservation_gate(report)[0], 0)
+        detail.write_bytes(b"")
+        self.assertEqual(self.preservation_gate(report)[1]["currentness"], "stale")
+
+    def test_architecture_blocks_missing_store_new_violations_and_rule_updates(self):
+        detail, check = self.architecture_store()
+        self.configure(check)
+        for case, expected in [("new-dependency", "failed"), ("unknown-rule", "inconclusive"),
+                               ("refreeze", "inconclusive")]:
+            with self.subTest(case=case):
+                (self.project / "orders.txt").write_text(case, encoding="utf-8")
+                code, report = self.run_cli()
+                self.assertEqual(code, 1, report)
+                observation = report["results"][0]["attempts"][0]
+                self.assertEqual(observation["verdict"], expected)
+                if case == "new-dependency":
+                    self.assertEqual(observation["architectureFailures"][0]["message"],
+                                     "demo.orders.New depends on demo.catalog.Catalog")
+        (detail.parent / "stored.rules").unlink()
+        code, report = self.run_cli()
+        self.assertEqual(code, 2, report)
+        self.assertIn("stored.rules", report["reason"])
 
     def test_unrelated_exception_cannot_prove_a_fix(self):
         self.replace_runner('<testsuite><testcase classname="OrderTest" name="unique">'
@@ -787,17 +848,20 @@ class ChangeVerificationTest(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "Install requirements-mcp.txt for STDIO coverage")
     def test_stdio_instructions_run_reconnect_and_cancel(self):
         fixture, pit = self.mutation_preservation_base(f'<mutations>{pit_mutant("KILLED", 4)}</mutations>')
+        detail, architecture = self.architecture_store()
         self.configure({**self.regression(), "paths": ["orders.txt", "regression_test.py"]},
                        self.check("slow", "test", "slow", paths=["unrelated"]),
                        self.check("keep", "test-preservation", "modules", paths=["unrelated"],
                                   reports=["*/output.xml"]),
                        {**pit, "paths": [fixture.name]},
+                       {**architecture, "paths": ["architecture-rules"]},
                        claims=[self.order_claim("order-fix"),
                                {"id": "suite", "description": "Keep module tests", "requiredChecks": ["keep"]},
-                               {"id": "strength", "description": "Preserve mutant kills", "requiredChecks": ["pit"]}])
-        asyncio.run(self.exercise_stdio(fixture))
+                               {"id": "strength", "description": "Preserve mutant kills", "requiredChecks": ["pit"]},
+                               {"id": "architecture", "description": "Preserve rules", "requiredChecks": ["arch"]}])
+        asyncio.run(self.exercise_stdio(fixture, detail))
 
-    async def exercise_stdio(self, mutation_fixture):
+    async def exercise_stdio(self, mutation_fixture, architecture_detail):
         from mcp.client.session import ClientSession
         from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -885,6 +949,14 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertEqual(result["results"][0]["lostMutants"][0]["candidateStatus"], "NO_COVERAGE")
             gate = await call(client, "change_gate", {**args, "claim_id": "strength", "base": self.base})
             self.assertEqual(gate["verdict"], "needs_attention", gate)
+            architecture = await call(client, "change_run", {"claim_id": "architecture"})
+            args = {"run_id": architecture["runId"]}
+            result = await call(client, "change_status", {**args, "wait_ms": 10000})
+            self.assertEqual(result["results"][0]["attempts"][0]["resolvedViolations"], 0)
+            gate_args = {**args, "claim_id": "architecture"}
+            self.assertEqual((await call(client, "change_gate", gate_args))["verdict"], "supported")
+            architecture_detail.write_bytes(b"")
+            self.assertEqual((await call(client, "change_gate", gate_args))["currentness"], "stale")
             slow = await call(client, "change_run", {"base": self.base, "checks": ["slow"]})
             await call(client, "change_cancel", {"run_id": slow["runId"]})
             stopped = await call(client, "change_status", {"run_id": slow["runId"], "wait_ms": 10000})

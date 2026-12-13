@@ -39,6 +39,7 @@ Regression fixtures must record the assertion type and message in the JUnit `fai
 | `regression` | Copy the declared `testFiles` to the baseline. Run the named `Class#method` on each side twice by default, with `repeat` configurable from 2 to 10. The baseline must consistently report an assertion failure whose XML `message` contains `failureContains`, and the candidate must consistently pass. |
 | `mutation` | PIT `mutations.xml` reports surviving and uncovered mutations as gaps. Execution errors and timeouts leave the check inconclusive. Configure scope in the project's PIT task. |
 | `mutation-preservation` | Run PIT on the same candidate code with reviewed baseline tests and candidate tests. A previously killed mutant that survives or loses coverage fails the check. |
+| `architecture` | Run reviewed ArchUnit JUnit rules using a copy of an external violation store. Detect new dependencies or cycles and report the number of old violations removed from the copy. |
 | `resilience` | JUnit XML and the byte counters for the affected Toxiproxy link. Configure `fault` with `controlPort`, `proxy`, `type` (`latency` or `timeout`), `milliseconds`, and optional `stream`. Launch the dedicated loopback test proxy with `-proxy-metrics` and route the app's dependency traffic through it. The runner removes the named fault after the command. [Toxiproxy metrics](https://github.com/Shopify/toxiproxy/blob/v2.12.0/METRICS.md) |
 | `scenario` | Existing paired Verifier suite. Set `suite` and `registry` to reviewed policy-relative or absolute files. Use a registry that supports a checkout override and the existing Podman prerequisites. The active checkout finishes cleanup before cancellation takes effect. |
 
@@ -47,6 +48,27 @@ To enable preservation for a stable suite, set its reviewed `kind` to `test-pres
 For `mutation-preservation`, list the exact reviewed test and test support paths under `testFiles`. Include added and removed files that affect the selected tests. Put the files that define PIT targets, mutators, build inputs and test filters under `scopeFiles`. Both builds use the candidate snapshot. Verifier restores the listed test files from `--base` on the baseline side and checks that the scope files match the base. Review the scope files and their dependencies before relying on the comparison. For planned scope or behavior changes that make the comparison unusable, use a separately reviewed baseline or require a focused regression check. [T-865](work-items/T-865.md)
 
 Use stable PIT report directories and a fresh command such as `gradlew test pitest --no-build-cache --rerun-tasks` with PIT history disabled. The check runs twice per side by default with a separate timeout for each execution. Set `repeat` from 2 to 10. A pass requires matching nonempty mutant inventories, stable results and at least one kill by the reviewed tests. Existing survivors can remain. Check `lostCount` and `lostMutants` for regressions and `missingCount` and `addedCount` when scopes differ.
+
+For `architecture`, point `violationStore` to a reviewed ArchUnit text store outside the candidate Git checkout. An absolute path or a path relative to the policy is accepted. Include `stored.rules` and its rule files in one directory. Configure the command to run the reviewed JUnit tests wrapping their rules in `FreezingArchRule`. Use a fresh JUnit report pattern for the dedicated test class. Verifier passes the copied store path as `VERIFIER_ARCHUNIT_STORE` and checks that its rule index and file inventory stay fixed and that ArchUnit only removes previously reviewed violations. A missing store blocks the run. A change to the reviewed store makes prior results inapplicable. [ArchUnit guide](https://www.archunit.org/userguide/html/000_Index.html#_freezing_arch_rules)
+
+For Gradle, forward the store path to the JVM that runs the dedicated tests. The example also supports initial recording from a reviewed checkout via `-ParchunitRecordStore=ABSOLUTE_PATH`. Create the external directory before recording and force fresh execution with `--no-build-cache --rerun-tasks`.
+
+```groovy
+test {
+    useJUnitPlatform()
+    doFirst {
+        def copy = System.getenv('VERIFIER_ARCHUNIT_STORE')
+        def store = copy ?: providers.gradleProperty('archunitRecordStore').orNull
+        if (!store) throw new GradleException('Provide an ArchUnit violation store')
+        systemProperty 'archunit.freeze.store.default.path', store
+        systemProperty 'archunit.freeze.store.default.allowStoreCreation', copy ? 'false' : 'true'
+        systemProperty 'archunit.freeze.store.default.allowStoreUpdate', 'true'
+        systemProperty 'archunit.freeze.refreeze', 'false'
+    }
+}
+```
+
+Read `architectureFailures` for rule messages and class pairs. `resolvedViolations` counts removals from the store copy. Compare `reviewed-store` and `evaluated-store` beside the JUnit XML in the check's evidence directory before approving an updated store. [T-870](work-items/T-870.md)
 
 An optional policy `claims` array declares behaviors with an `id`, `description`, and `requiredChecks` list. Use `--claim-id` in CLI or `claim_id` in MCP to run the required checks for one behavior. When a run selects only some of those checks, the claim remains inconclusive until all required evidence is available. A text-only `--claim` is recorded as unmapped. The report also shows `policyVerdict` and `missingPolicyChecks` for the whole policy.
 

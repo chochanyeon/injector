@@ -21,6 +21,7 @@ import psutil
 from injector_core.state_io import state_io
 from injector_core.strict_json import decode_json
 
+from .change_architecture import resolved_violations, store_files
 from .change_evidence import (InvalidEvidence, check_completion, compact_status, summarize_results,
                               validate_record, validate_results)
 from .change_impact import recommend, validate_impact
@@ -28,7 +29,8 @@ from .change_reports import MAX_REPORT_BYTES, compare_mutations, evaluate_report
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-preservation", "resilience", "scenario"}
+CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-preservation", "architecture",
+               "resilience", "scenario"}
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
 EVIDENCE_VERSION = 5
 
@@ -143,12 +145,17 @@ def load_policy(path, *, body=None):
                 if not _strings(check.get(field)):
                     raise VerificationError(f"{check_id}: configure {field} as reviewed files")
                 for name in check[field]:
-                    path = _relative(name)
-                    if name == "." or path.as_posix() != name or any(char in name for char in "*?[]"):
+                    relative = _relative(name)
+                    if name == "." or relative.as_posix() != name or any(char in name for char in "*?[]"):
                         raise VerificationError(f"{check_id}: use exact file paths in {field}")
                     paths.append(os.path.normcase(name))
             if len(paths) != len(set(paths)):
                 raise VerificationError(f"{check_id}: testFiles and scopeFiles must be distinct")
+        if kind == "architecture":
+            store = check.get("violationStore")
+            if not isinstance(store, str) or not store.strip():
+                raise VerificationError(f"{check_id}: configure a reviewed ArchUnit violationStore directory")
+            check["violationStore"] = str((path.parent / store).resolve())
         if kind == "resilience":
             from .change_faults import validate_fault
 
@@ -198,6 +205,11 @@ def doctor(project, policy):
     if git(project, "ls-files", "-u"):
         issues.append({"code": "index_conflict", "message": "Resolve Git index conflicts before verification"})
     for check in checks:
+        if check["kind"] == "architecture":
+            try:
+                _architecture_files(project, check)
+            except (OSError, ValueError) as error:
+                issues.append({"code": "invalid_violation_store", "check": check["id"], "message": str(error)})
         if check["kind"] == "scenario":
             try:
                 _scenario_inputs([check], case_names={})
@@ -269,7 +281,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
     report = {
         "schemaVersion": 1, "evidenceVersion": EVIDENCE_VERSION,
         "state": "planned", "project": str(project), "policy": str(policy),
-        "policySha256": digest, "base": base, "head": head, "inputSha256": _scenario_inputs(chosen),
+        "policySha256": digest, "base": base, "head": head, "inputSha256": _verification_inputs(project, chosen),
         "claim": claim, "claimId": claim_id, "claims": claims,
         "checks": [{"id": check["id"], "kind": check["kind"]} for check in chosen],
         "missingPolicyChecks": sorted(policy_checks - {check["id"] for check in chosen}),
@@ -347,6 +359,22 @@ def _scenario_inputs(checks, *, case_names=None):
     return fingerprints
 
 
+def _architecture_files(project, check):
+    directory = Path(check["violationStore"])
+    if directory.is_relative_to(project):
+        raise VerificationError("Keep the reviewed ArchUnit violation store outside the candidate checkout")
+    return store_files(directory)
+
+
+def _verification_inputs(project, checks, *, case_names=None):
+    fingerprints = _scenario_inputs(checks, case_names=case_names)
+    for check in checks:
+        if check["kind"] == "architecture":
+            for file in _architecture_files(project, check).values():
+                fingerprints[str(file)] = _file_hash(file)
+    return fingerprints
+
+
 def snapshot(plan, destination=None):
     project = Path(plan["project"])
     head = plan["head"]
@@ -402,8 +430,8 @@ def _current_verdict(report):
         checks, claims, _, _ = load_policy(policy, body=body)
         selected = validate_results(report, checks, claims)
         case_names = {}
-        if _scenario_inputs(selected, case_names=case_names) != report["inputSha256"]:
-            return stale("Scenario configuration changed")
+        if _verification_inputs(project, selected, case_names=case_names) != report["inputSha256"]:
+            return stale("Verification inputs changed")
         for item in report["results"]:
             if item["kind"] == "scenario" and item["verdict"] == "passed":
                 expected = [{"scenario": name, "verdict": "PASS"} for name in case_names[item["id"]]]
@@ -483,12 +511,12 @@ def _stop(process):
     process.wait(timeout=10)
 
 
-def _execute(command, checkout, step, run, timeout):
+def _execute(command, checkout, step, run, timeout, *, env=None):
     _cancelled(run)
     deadline = time.monotonic() + timeout
     command = [_executable(checkout, command[0]), *command[1:]]
     with (step / "output.log").open("wb") as log:
-        with subprocess.Popen(command, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+        with subprocess.Popen(command, cwd=checkout, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                               start_new_session=os.name == "posix",
                               creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0) as proc:
             try:
@@ -503,7 +531,7 @@ def _execute(command, checkout, step, run, timeout):
                     _stop(proc)
 
 
-def _observe(check, checkout, run, label, command):
+def _observe(check, checkout, run, label, command, *, env=None):
     step = run / label
     step.mkdir()
     code = None
@@ -518,7 +546,7 @@ def _observe(check, checkout, run, label, command):
         else:
             fault = nullcontext()
         with fault as traffic:
-            code = _execute(command, checkout, step, run, check.get("timeoutSeconds", 300))
+            code = _execute(command, checkout, step, run, check.get("timeoutSeconds", 300), env=env)
         result = evaluate_reports(check, checkout, step, code)
         if traffic is not None:
             result["faultTraffic"] = traffic
@@ -657,6 +685,37 @@ def _verify_mutation_preservation(check, plan, run, scratch, overlay, command, c
             "preservedCount": before["killed"] - lost}
 
 
+def _verify_architecture(check, plan, run, scratch, overlay, command, checkout):
+    label = f"{check['id']}-1"
+    reviewed, evaluated, candidate = (scratch / name for name in ("reviewed-store", "evaluated-store", "candidate"))
+    reviewed.mkdir()
+    files = _architecture_files(Path(plan["project"]), check)
+    directory = Path(check["violationStore"])
+    expected = {path.name: digest for name, digest in plan["inputSha256"].items()
+                if (path := Path(name)).parent == directory}
+    copied = {}
+    for name, source in files.items():
+        destination = reviewed / name
+        shutil.copyfile(source, destination)
+        copied[name] = _file_hash(destination)
+    if copied != expected:
+        raise VerificationError("ArchUnit violation store changed after planning")
+    shutil.copytree(reviewed, evaluated)
+    checkout(plan["head"], candidate, overlay, plan["changedFiles"])
+    observation = _observe(check, candidate, run, label, command,
+                           env={**os.environ, "VERIFIER_ARCHUNIT_STORE": str(evaluated)})
+    observation.pop("_tests", None)
+    evidence = run / label
+    try:
+        observation["resolvedViolations"] = resolved_violations(reviewed, evaluated)
+        evaluated.rename(evidence / evaluated.name)
+    except (OSError, ValueError) as error:
+        if observation["verdict"] == "passed":
+            observation.update(verdict="inconclusive", reason=str(error))
+    reviewed.rename(evidence / reviewed.name)
+    return {"verdict": observation["verdict"], "attempts": [observation]}
+
+
 def _verify(check, plan, run, scratch, *, overlay, checkout):
     check_id = check["id"]
     changed = plan["changedFiles"]
@@ -693,6 +752,8 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
         return _verify_mutation_preservation(check, plan, run, scratch, overlay, command, checkout)
     if kind == "regression":
         return _verify_regression(check, plan, run, scratch, overlay, command, checkout)
+    if kind == "architecture":
+        return _verify_architecture(check, plan, run, scratch, overlay, command, checkout)
     attempts = []
     outcomes_by_test = defaultdict(set)
     for attempt in range(check.get("repeat", 1)):
@@ -725,8 +786,8 @@ def run_checks(run):
         if digest != plan["policySha256"]:
             raise VerificationError("Policy changed after planning. Start a new run.")
         by_id = {check["id"]: check for check in checks}
-        if _scenario_inputs([by_id[item["id"]] for item in plan["checks"]]) != plan.get("inputSha256"):
-            raise VerificationError("Scenario inputs changed after planning. Start a new run.")
+        if _verification_inputs(Path(plan["project"]), [by_id[item["id"]] for item in plan["checks"]]) != plan.get("inputSha256"):
+            raise VerificationError("Verification inputs changed after planning. Start a new run.")
         _cancelled(run)
         checkout = _checkout_runner(Path(plan["project"]))
         for item in plan["checks"]:

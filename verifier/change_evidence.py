@@ -70,6 +70,9 @@ def _consistent_success(check, result):
                 return False
         elif item["executed"] <= 0 or item["failedTests"]:
             return False
+        if kind == "architecture" and (item["architectureFailures"] or type(item["resolvedViolations"]) is not int
+                                       or item["resolvedViolations"] < 0):
+            return False
         if kind == "resilience" and item["faultTraffic"]["after"] <= item["faultTraffic"]["before"]:
             return False
     return True
