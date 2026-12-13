@@ -24,6 +24,11 @@ def _consistent_success(check, result):
     if kind == "scenario":
         # The current suite names are checked after the scenario fingerprints match.
         return result["verdict"] == "passed"
+    if kind == "counterexample":
+        generation = result["generation"]
+        return (result["verdict"] == "passed" and generation["verdict"] == "passed"
+                and generation["exitCode"] == 0 and generation["test"] == check["property"]
+                and generation["observation"] == "passed" and "counterexample" not in result)
     if kind == "service-compatibility":
         from .service_compatibility import PAIRINGS
 
@@ -98,7 +103,7 @@ def validate_results(report, checks, claims):
         if not expected or expected != report["checks"] or completed != expected:
             raise InvalidEvidence("Verification results do not match the selected checks. Run verification again.")
         for check, result in zip(selected, report["results"]):
-            if check["kind"] in {"test-preservation", "mutation-preservation"} and not report.get("base"):
+            if check["kind"] in {"test-preservation", "mutation-preservation", "counterexample"} and not report.get("base"):
                 raise InvalidEvidence("Missing preservation baseline")
             if result["verdict"] in {"passed", "proved"} and not _consistent_success(check, result):
                 raise InvalidEvidence(f"{check['id']}: success does not match the recorded attempts")

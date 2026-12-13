@@ -30,7 +30,7 @@ from .change_reports import MAX_REPORT_BYTES, compare_mutations, evaluate_report
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-preservation", "architecture",
-               "resilience", "scenario", "service-compatibility"}
+               "resilience", "scenario", "service-compatibility", "counterexample"}
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
 REGISTRY_CHECKS = {"scenario", "service-compatibility"}
 EVIDENCE_VERSION = 5
@@ -136,15 +136,20 @@ def load_policy(path, *, body=None):
                 if not 200 <= expected["status"] < 300:
                     raise VerificationError(f"{check_id}: expect a successful consumer response")
             continue
-        command = check.get("command")
-        if (not isinstance(command, dict) or set(command) - {"windows", "posix"}
-                or not command or not all(_strings(argv) for argv in command.values())):
-            raise VerificationError(f"{check_id}: configure windows or posix command argument arrays")
+        for field in (("command", "replayCommand") if kind == "counterexample" else ("command",)):
+            command = check.get(field)
+            if (not isinstance(command, dict) or set(command) - {"windows", "posix"}
+                    or not command or not all(_strings(argv) for argv in command.values())):
+                raise VerificationError(f"{check_id}: configure windows or posix {field} argument arrays")
         reports = check.get("reports")
         if not _strings(reports):
             raise VerificationError(f"{check_id}: configure fresh XML report paths")
         for pattern in reports:
             _relative(pattern)
+        if kind == "counterexample":
+            if not _strings([check.get(key) for key in ("property", "replayTest", "failureContains", "counterexample")]):
+                raise VerificationError(f"{check_id}: configure property, replayTest, failureContains and counterexample")
+            _relative(check["counterexample"])
         if kind == "regression":
             if not _strings(check.get("testFiles")) or not _strings([check.get("test"), check.get("failureContains")]):
                 raise VerificationError(f"{check_id}: configure testFiles, test and failureContains")
@@ -229,17 +234,18 @@ def doctor(project, policy):
             if check["kind"] == "service-compatibility" and not shutil.which("oasdiff"):
                 issues.append({"code": "executable_unavailable", "check": check["id"], "message": "Add oasdiff to PATH"})
             continue
-        command = check["command"].get(platform)
-        if not command:
-            issues.append({"code": "missing_platform_command", "check": check["id"],
-                           "message": f"Configure command.{platform}"})
-            continue
-        executable = _executable(project, command[0])
-        if not Path(executable).is_absolute() and ("/" in executable or "\\" in executable):
-            executable = str(project / executable)
-        if not shutil.which(executable):
-            issues.append({"code": "executable_unavailable", "check": check["id"],
-                           "message": "Check the executable path, PATH and execute permission"})
+        for field in (("command", "replayCommand") if check["kind"] == "counterexample" else ("command",)):
+            command = check[field].get(platform)
+            if not command:
+                issues.append({"code": "missing_platform_command", "check": check["id"],
+                               "message": f"Configure {field}.{platform}"})
+                continue
+            executable = _executable(project, command[0])
+            if not Path(executable).is_absolute() and ("/" in executable or "\\" in executable):
+                executable = str(project / executable)
+            if not shutil.which(executable):
+                issues.append({"code": "executable_unavailable", "check": check["id"],
+                               "message": "Check the executable path, PATH and execute permission"})
     return {"schemaVersion": 1, "state": "blocked" if issues else "ready",
             "project": str(project), "policySha256": digest, "platform": platform,
             "head": git(project, "rev-parse", "HEAD").decode().strip(),
@@ -282,7 +288,10 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
     for check in chosen:
         if check["kind"] not in REGISTRY_CHECKS and platform not in check["command"]:
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
-    needs_base = any(check["kind"] in REPEATED_COMPARISONS | REGISTRY_CHECKS | {"test-preservation"} for check in chosen)
+        if check["kind"] == "counterexample" and platform not in check["replayCommand"]:
+            raise VerificationError(f"{check['id']}: no replayCommand configured for {platform}")
+    needs_base = any(check["kind"] in REPEATED_COMPARISONS | REGISTRY_CHECKS | {"test-preservation", "counterexample"}
+                     for check in chosen)
     if needs_base and not base:
         try:
             upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
@@ -786,6 +795,58 @@ def _verify_service_compatibility(check, plan, run, scratch, overlay, checkout):
     return {"verdict": verdict, "edge": edge, "schema": schema, "pairs": pairs, "evidence": check["id"]}
 
 
+def _verify_counterexample(check, plan, run, scratch, overlay, command, replay_command, checkout):
+    check_id = check["id"]
+    candidate = scratch / "generate"
+    checkout(plan["head"], candidate, overlay, plan["changedFiles"])
+    path = _inside(candidate, check["counterexample"])
+    if path.exists() or path.is_symlink():
+        raise VerificationError("Counterexample path already exists before generation")
+    generation = _observe({**check, "kind": "regression", "test": check["property"]}, candidate, run,
+                          f"{check_id}-generate", command)
+    result = {"verdict": "inconclusive", "generation": generation}
+    if generation["verdict"] == "passed" and not (path.exists() or path.is_symlink()):
+        return {**result, "verdict": "passed"}
+    if generation["verdict"] != "expected_failure":
+        return {**result, "reason": "Expected one passing property or a matching assertion failure"}
+    try:
+        path = _inside(candidate, check["counterexample"])
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 16 * 1024:
+            raise VerificationError("Missing or invalid bounded counterexample artifact")
+        data = read_json(path)
+        if not isinstance(data.get("seed"), str) or not data["seed"].strip() or len(data["seed"]) > 120:
+            raise VerificationError("The counterexample has no usable seed")
+        if (set(data) != {"property", "input", "seed", "tool", "version"} or data["property"] != check["property"]
+                or any(not isinstance(data[key], str) or not re.fullmatch(r"[A-Za-z0-9_.+-]{1,80}", data[key])
+                       for key in ("tool", "version"))):
+            raise VerificationError("The counterexample must identify the configured property, tool and version")
+    except (OSError, ValueError) as error:
+        return {**result, "reason": str(error)}
+    artifact = run / generation["evidence"] / "counterexample.json"
+    write_json(artifact, data)
+    replay_check = {**check, "kind": "regression", "test": check["replayTest"]}
+    result.update(counterexample=data, replayArtifact=artifact.relative_to(run).as_posix(),
+                  replayCommand=replay_command, replays={})
+    for side, revision in (("baseline", plan["base"]), ("candidate", plan["head"])):
+        _cancelled(run)
+        directory = scratch / side
+        if side == "baseline":
+            checkout(revision, directory)
+        else:
+            checkout(revision, directory, overlay, plan["changedFiles"])
+        input_path = scratch / f"{side}-counterexample.json"
+        write_json(input_path, data)
+        replay = _observe(replay_check, directory, run, f"{check_id}-{side}-replay", replay_command,
+                          env={**os.environ, "VERIFIER_COUNTEREXAMPLE": str(input_path)})
+        result["replays"][side] = {**replay, "revision": revision}
+    before, after = (result["replays"][side]["verdict"] for side in ("baseline", "candidate"))
+    if after != "expected_failure":
+        return {**result, "reason": "The saved counterexample did not reproduce the matching candidate assertion"}
+    if before not in {"passed", "expected_failure"}:
+        return {**result, "reason": "The baseline replay did not yield a usable verdict"}
+    return {**result, "verdict": "failed", "reproduction": "introduced" if before == "passed" else "pre-existing"}
+
+
 def _verify(check, plan, run, scratch, *, overlay, checkout):
     check_id = check["id"]
     changed = plan["changedFiles"]
@@ -817,7 +878,10 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
         return {"verdict": verdict, "evidence": check_id, "cases": [
             {"scenario": case["scenario"], "verdict": case["verdict"]} for case in report.get("cases", [])
         ]}
-    command = check["command"]["windows" if os.name == "nt" else "posix"]
+    platform = "windows" if os.name == "nt" else "posix"
+    command = check["command"][platform]
+    if kind == "counterexample":
+        return _verify_counterexample(check, plan, run, scratch, overlay, command, check["replayCommand"][platform], checkout)
     if kind == "test-preservation":
         return _verify_preservation(check, plan, run, scratch, overlay, command, checkout)
     if kind == "mutation-preservation":

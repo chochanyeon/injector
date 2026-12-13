@@ -1,0 +1,18 @@
+plugins { id 'java' }
+
+repositories { mavenCentral() }
+
+def jqwikVersion = '1.9.3'
+dependencies {
+    testImplementation "net.jqwik:jqwik:${jqwikVersion}"
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testImplementation 'com.fasterxml.jackson.core:jackson-databind:2.19.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+}
+
+tasks.withType(JavaCompile).configureEach { options.release = 17 }
+test {
+    useJUnitPlatform()
+    systemProperty 'example.jqwik.version', jqwikVersion
+    systemProperty 'jqwik.database', layout.buildDirectory.file('jqwik-database').get().asFile.absolutePath
+}

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INJECTOR = ROOT / "injector.py"
 FIXTURE = """\
 import os
+import json
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
@@ -26,6 +27,25 @@ mode = sys.argv[1]
 report = Path("output.xml")
 if mode == "crash" and Path("orders.txt").read_text().strip() == "2":
     raise SystemExit(42)
+if mode.startswith("coupon-"):
+    behavior = Path("orders.txt").read_text().strip()
+    generating = mode == "coupon-generate"
+    fails = behavior in ("1", "missing-seed", "unstable") if generating else behavior == "1"
+    if generating and fails:
+        artifact = {"property": "Coupon#appliesOnce", "seed": "424242", "tool": "jqwik",
+                    "version": "1.9.3", "input": [1, 1]}
+        if behavior == "missing-seed":
+            artifact.pop("seed")
+        Path("sample.json").write_text(json.dumps(artifact))
+    if not generating:
+        artifact = json.loads(Path(os.environ["VERIFIER_COUNTEREXAMPLE"]).read_text())
+        assert artifact["input"] == [1, 1]
+    suite = ET.Element("testsuite")
+    case = ET.SubElement(suite, "testcase", classname="Coupon", name="appliesOnce" if generating else "replay")
+    if fails:
+        ET.SubElement(case, "failure", type="AssertionError", message="coupon-applied-twice")
+    ET.ElementTree(suite).write(report)
+    raise SystemExit(fails)
 if mode == "mutation":
     report.write_text('<mutations><mutation status="SURVIVED"><mutatedClass>Order</mutatedClass>'
                       '<lineNumber>7</lineNumber><description>changed limit</description></mutation></mutations>')
@@ -154,6 +174,31 @@ class ChangeVerificationTest(unittest.TestCase):
         result = subprocess.run([sys.executable, *self.cli("status", run["runId"])],
                                 env=self.env, capture_output=True, text=True, timeout=15)
         return result.returncode, json.loads(result.stdout)
+
+    def test_counterexample_replays_and_requires_seed_and_reproduction(self):
+        replay = self.check("replay", "test", "coupon-replay")["command"]
+        self.configure(self.check("coupon", "counterexample", "coupon-generate", replayCommand=replay,
+                                  property="Coupon#appliesOnce", replayTest="Coupon#replay",
+                                  failureContains="coupon-applied-twice", counterexample="sample.json"))
+        code, report = self.run_cli()
+        self.assertEqual(code, 1, report)
+        result = report["results"][0]
+        self.assertEqual((result["verdict"], result["reproduction"]), ("failed", "introduced"))
+        self.assertEqual(result["replays"]["baseline"]["verdict"], "passed")
+        artifact = Path(report["evidencePath"]) / result["replayArtifact"]
+        self.assertEqual(json.loads(artifact.read_bytes())["input"], [1, 1])
+        self.assertFalse((self.project / "sample.json").exists())
+        for behavior, reason in (("missing-seed", "seed"), ("unstable", "did not reproduce")):
+            (self.project / "orders.txt").write_text(behavior, encoding="utf-8")
+            code, report = self.run_cli()
+            self.assertEqual(code, 1, report)
+            result = report["results"][0]
+            self.assertEqual(result["verdict"], "inconclusive")
+            self.assertIn(reason, result["reason"])
+        (self.project / "orders.txt").write_text("2", encoding="utf-8")
+        code, report = self.run_cli()
+        self.assertEqual(code, 0, report)
+        self.assertEqual(self.preservation_gate(report)[0], 0)
 
     def test_regression_uses_the_same_test_in_both_snapshots_and_keeps_the_checkout_intact(self):
         self.configure(self.regression(), claims=[self.order_claim("order-fix")])

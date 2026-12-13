@@ -43,6 +43,7 @@ Gradle 체크아웃에서 `python injector.py verify-change init --project PROJE
 | `resilience` | JUnit XML과 장애를 적용한 Toxiproxy 링크의 바이트 카운터를 확인한다. `fault`에 `controlPort`, `proxy`, `type`(`latency` 또는 `timeout`), `milliseconds`와 선택 항목인 `stream`을 지정한다. 전용 루프백 프록시를 `-proxy-metrics`로 띄우고 앱의 의존성 호출을 연결한다. 실행이 끝나면 추가한 장애를 제거한다. [Toxiproxy 메트릭](https://github.com/Shopify/toxiproxy/blob/v2.12.0/METRICS.md) |
 | `scenario` | 기존 Verifier 비교 스위트를 실행한다. `suite`와 `registry`에 검토된 절대경로 또는 정책 기준 상대경로를 지정한다. 체크아웃 변경을 지원하는 registry와 기존 Podman 환경이 필요하다. 취소 요청 후 현재 측의 정리를 마치고 중단한다. |
 | `service-compatibility` | oasdiff로 제공자의 OpenAPI 명세를 검증하고 비교한다. 검토한 HTTP 시나리오를 기준·수정본 소비자와 제공자의 네 조합에서 실행한다. |
+| `counterexample` | 검토한 속성 검사에서 지정된 단언이 실패하면 크기를 제한한 반례를 보관하고 양쪽 버전에 같은 입력을 재실행한다. [T-900](work-items/T-900.ko.md) |
 
 테스트 이름이 안정적인 스위트에 적용하려면 검토한 정책에서 `kind`를 `test-preservation`으로 지정한다. 명령과 보고서 패턴은 유지하고 `repeat`는 생략한다. 실행과 승인 검사에 같은 작업 기준 커밋을 `--base`(MCP는 `base`)로 전달한다. 빌드를 두 번 실행하고 각각에 제한 시간을 적용한다. 기준 빌드가 실패하거나 증거가 부족하면 판정을 보류한다. 체크아웃 기준 보고서 디렉터리, 클래스, 테스트 이름별로 통과 횟수를 비교한다. 누락 건수는 `lostCount`, 사례는 최대 50개까지 `lostTests`에서 확인한다. 이름 변경, 보고서 이동, 매번 달라지는 테스트 이름도 누락으로 나타날 수 있다. 이름을 유지하고 단언문만 지운 경우는 감지하지 못한다. [T-860](work-items/T-860.ko.md)
 

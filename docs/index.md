@@ -103,7 +103,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-870](work-items/T-870.md) | Architecture rules | Complete · 2/8 | Implemented | [Windows ArchUnit, CLI and MCP](work-items/T-870.md#verification) |
 | [T-880](work-items/T-880.md) | Service compatibility | Complete · 3/8 | Implemented for one reviewed HTTP edge | [Windows oasdiff, live pairs, CLI and MCP](work-items/T-880.md#verification) |
 | [T-890](work-items/T-890.md) | SQL and outbound call counts | Complete · 4/8 | Implemented | [Concurrent and Podman checks](work-items/T-890.md#verification) |
-| [T-900](work-items/T-900.md) | Generate and minimize counterexamples | Draft · 5/8 | Planned | [Planned checks](work-items/T-900.md#verification) |
+| [T-900](work-items/T-900.md) | Generate and minimize counterexamples | Complete · 5/8 | Implemented | [jqwik and replay verification](work-items/T-900.md#verification) |
 | [T-910](work-items/T-910.md) | Database migration verification | Draft · 6/8 | Planned | [Planned checks](work-items/T-910.md#verification) |
 | [T-920](work-items/T-920.md) | Concurrency and consistency | Draft · 7/8 | Planned | [Planned checks](work-items/T-920.md#verification) |
 | [T-930](work-items/T-930.md) | Reduce failing changes | Draft · 8/8 | Planned | [Planned checks](work-items/T-930.md#verification) |
