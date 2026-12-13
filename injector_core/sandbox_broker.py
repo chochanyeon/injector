@@ -133,7 +133,8 @@ def verifier_in_broker(operation, project, policy, *, storage, **options):
         record = _record()
     if record is None:
         raise SandboxError("broker_unavailable", "Start the broker from the intended verification environment")
-    if record.get("verifierEvidenceVersion") != EVIDENCE_VERSION or "verifierStorage" not in record:
+    if (record.get("verifierEvidenceVersion") != EVIDENCE_VERSION or "verifierStorage" not in record
+            or not record.get("verifierSparseCheckout")):
         raise SandboxError("broker_refresh_required", "Refresh the broker with injector.py sandbox broker refresh")
     if storage != Path(record["verifierStorage"]):
         raise SandboxError("broker_storage_mismatch", "Set the same absolute INJECTOR_VERIFIER_DATA for MCP and the "
@@ -211,7 +212,7 @@ def _serve():
         metadata["launchSource"] = launch_source
         record = {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
                   "port": server.server_port, "token": token, "runtime": metadata, "verifierStorage": str(storage_root()),
-                  "verifierEvidenceVersion": EVIDENCE_VERSION}
+                  "verifierEvidenceVersion": EVIDENCE_VERSION, "verifierSparseCheckout": True}
         _write(RECORD, record)
         print(f"Broker start pid={os.getpid()} revision={metadata['revision']}", file=sys.stderr, flush=True)
         server.serve_forever()

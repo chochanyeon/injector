@@ -24,7 +24,7 @@ from injector_core.strict_json import decode_json
 
 from .change_architecture import resolved_violations, store_files
 from .change_context import create_key, fingerprint
-from .change_evidence import (InvalidEvidence, check_completion, compact_status, summarize_results,
+from .change_evidence import (InvalidEvidence, check_completion, check_descriptor, compact_status, summarize_results,
                               validate_record, validate_results)
 from .change_history import index_run, scoped_runs
 from .change_impact import recommend, validate_impact
@@ -142,11 +142,13 @@ def load_policy(path, *, body=None):
         identifiers.add(check_id)
         if not isinstance(kind, str) or kind not in CHECK_TYPES:
             raise VerificationError(f"Unknown check kind for {check_id}")
-        if "excludeGitlinks" in check:
-            excluded = check["excludeGitlinks"]
-            if (not _strings(excluded) or len(set(excluded)) != len(excluded)
-                    or any(name == "." or _relative(name).as_posix() != name for name in excluded)):
-                raise VerificationError(f"{check_id}: excludeGitlinks requires distinct exact checkout-relative paths")
+        for field in ("excludeGitlinks", "sparseCheckout"):
+            if field not in check:
+                continue
+            names = check[field]
+            if (not _strings(names) or len(set(names)) != len(names)
+                    or any(name == "." or _relative(name).as_posix() != name for name in names)):
+                raise VerificationError(f"{check_id}: {field} requires distinct exact checkout-relative paths")
         if "environmentInputs" in check:
             names = check["environmentInputs"]
             if (not _strings(names) or not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name in names)
@@ -272,6 +274,60 @@ def _executable(checkout, name):
     return sys.executable if name == "{python}" else name
 
 
+def in_checkout_scope(name, directories, *, directory=False):
+    if not directories:
+        return True
+    # Cone mode includes files immediately inside each selected directory's ancestors.
+    parent = name if directory else name.rpartition("/")[0]
+    return (not parent or any(parent == root or parent.startswith(root + "/") or root.startswith(parent + "/")
+                              for root in directories))
+
+
+def _require_sparse_inputs(check, names):
+    directories = check.get("sparseCheckout")
+    if not directories:
+        return
+    for name in names:
+        if not in_checkout_scope(_relative(name).as_posix(), directories):
+            raise PreflightError(
+                "input_outside_sparse_checkout", f"{check['id']}: '{name}' is outside sparseCheckout. "
+                "Include the directory required by this check.",
+                check=check["id"], path=name,
+            )
+
+
+def _check_sparse_policy_inputs(project, check, platform, head):
+    directories = check.get("sparseCheckout")
+    if not directories:
+        return
+    missing = [name for name in directories if not _inside(project, name).is_dir()]
+    if missing:
+        entries = git(project, "ls-tree", "-dz", "--full-tree", head, "--", *(f":(literal){name}" for name in missing))
+        trees = {os.fsdecode(entry.split(b"\t", 1)[1]) for entry in entries.split(b"\0")
+                 if entry.startswith(b"040000 ")}
+        if name := next((name for name in missing if name not in trees), None):
+            raise PreflightError("sparse_directory_missing", f"{check['id']}: sparseCheckout directory does not exist: {name}",
+                                 check=check["id"], path=name)
+    names = []
+    kind = check["kind"]
+    if kind in REPEATED_COMPARISONS:
+        names.extend(check["testFiles"])
+    if kind == "mutation-preservation":
+        names.extend(check["scopeFiles"])
+    if kind == "service-compatibility":
+        names.append(check["openapi"])
+    if kind not in REGISTRY_CHECKS:
+        fields = ("command", "replayCommand") if kind == "counterexample" else ("command",)
+        for field in fields:
+            command = check[field].get(platform)
+            if not command:
+                continue
+            path = project / _executable(project, command[0])
+            if path.is_file() and path.resolve().is_relative_to(project):
+                names.append(path.resolve().relative_to(project).as_posix())
+    _require_sparse_inputs(check, names)
+
+
 def doctor(project, policy):
     """Check the configured inputs without invoking build tools or creating a run."""
     project = _checkout_root(project)
@@ -291,6 +347,7 @@ def doctor(project, policy):
     for check in checks:
         try:
             _review_gitlinks(check, head, links)
+            _check_sparse_policy_inputs(project, check, platform, head)
         except PreflightError as error:
             issues.append(error.issue)
         for name in check.get("environmentInputs", []):
@@ -330,7 +387,7 @@ def doctor(project, policy):
     return {"schemaVersion": 1, "state": "blocked" if issues else "ready",
             "project": str(project), "policySha256": digest, "platform": platform,
             "head": head,
-            "checks": [{"id": item["id"], "kind": item["kind"]} for item in checks],
+            "checks": [check_descriptor(item) for item in checks],
             "claims": claims, "issues": issues, "runTimeoutSeconds": run_timeout}
 
 
@@ -392,6 +449,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
         revisions[base] = _gitlinks(project, base)
     omitted = {}
     for check in chosen:
+        _check_sparse_policy_inputs(project, check, platform, head)
         for revision, links in revisions.items():
             if revision != head and not _needs_base(check):
                 continue
@@ -403,7 +461,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
         "state": "planned", "project": str(project), "policy": str(policy), "runTimeoutSeconds": run_timeout,
         "policySha256": digest, "base": base, "head": head, "inputSha256": _verification_inputs(project, chosen),
         "claim": claim, "claimId": claim_id, "claims": claims,
-        "checks": [{"id": check["id"], "kind": check["kind"]} for check in chosen],
+        "checks": [check_descriptor(check) for check in chosen],
         "missingPolicyChecks": sorted(policy_checks - {check["id"] for check in chosen}),
     }
     if impact is not None:
@@ -515,6 +573,7 @@ def _registry_launch_paths(project, check):
                 inputs[path.relative_to(project).as_posix()] = node
     except ExecutionRequirementError as error:
         raise PreflightError(error.code, str(error), check=check["id"], node=error.node) from error
+    _require_sparse_inputs(check, inputs)
     if inputs:
         included = _paths(git(project, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
                               *(f":(literal){name}" for name in inputs)))
@@ -543,13 +602,14 @@ def _verification_inputs(project, checks, *, case_names=None):
     return fingerprints
 
 
-def snapshot(plan, destination=None):
+def snapshot(plan, destination=None, *, save_all=False):
     project = Path(plan["project"])
     head = plan["head"]
     if git(project, "ls-files", "-u"):
         raise VerificationError("Resolve Git index conflicts before verification")
     _check_gitlink_index(project, head)
     changed = _changed_paths(project, head)
+    scopes = [check.get("sparseCheckout") for check in plan["checks"]]
     if destination is not None:
         destination.mkdir()
     digest = hashlib.sha256(head.encode())
@@ -561,7 +621,7 @@ def snapshot(plan, destination=None):
         digest.update(os.fsencode(name) + b"\0")
         if source.is_file():
             target = source
-            if destination is not None:
+            if destination is not None and (save_all or any(in_checkout_scope(name, scope) for scope in scopes)):
                 target = destination / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
@@ -619,7 +679,7 @@ def _current_verdict(report, run):
 
 
 def _gitlinks(project, revision):
-    entries = git(project, "ls-tree", "-rz", "--full-tree", revision).split(b"\0")
+    entries = git(project, "ls-tree", "-rdz", "--full-tree", revision).split(b"\0")
     return {os.fsdecode(entry.split(b"\t", 1)[1]) for entry in entries if entry.startswith(b"160000 ")}
 
 
@@ -635,7 +695,9 @@ def _check_gitlink_index(project, revision):
 
 
 def _review_gitlinks(check, revision, links):
-    unreviewed = links.difference(check.get("excludeGitlinks", ()))
+    directories = check.get("sparseCheckout")
+    unreviewed = {name for name in links.difference(check.get("excludeGitlinks", ()))
+                  if in_checkout_scope(name, directories, directory=True)}
     if unreviewed:
         path = min(unreviewed)
         raise PreflightError(
@@ -654,15 +716,17 @@ def _checkout_runner(project):
             gitlinks[revision] = _gitlinks(project, revision)
         links = gitlinks[revision]
         _review_gitlinks(check, revision, links)
-        _checkout(objects, revision, path, overlay, changes, links)
+        _checkout(objects, revision, path, overlay, changes, links, check.get("sparseCheckout"))
 
     return checkout
 
 
-def _checkout(objects, revision, path, overlay, changes, links):
+def _checkout(objects, revision, path, overlay, changes, links, directories):
     path.mkdir()
     git(path, "init", "--quiet")
     (path / ".git/objects/info/alternates").write_bytes(objects + b"\n")
+    if directories:
+        git(path, "sparse-checkout", "set", "--cone", "--", *directories)
     git(path, "-c", "advice.detachedHead=false", "checkout", "--no-recurse-submodules", "--detach", revision)
     for name in links:
         directory = _inside(path, name)
@@ -670,12 +734,18 @@ def _checkout(objects, revision, path, overlay, changes, links):
             directory.rmdir()
     added = []
     for name in changes:
+        if not in_checkout_scope(name, directories):
+            continue
         if (overlay / name).is_file():
             added.append(name)
         else:
             _inside(path, name).unlink(missing_ok=True)
     for name in added:
         _copy_file(overlay, path, name)
+    if directories and overlay is not None:
+        if name := next((name for name in directories if not _inside(path, name).is_dir()), None):
+            raise PreflightError("sparse_directory_missing", f"Sparse checkout directory is absent after applying edits: {name}",
+                                 path=name)
 
 
 def _copy_file(source, destination, name):
@@ -1184,11 +1254,16 @@ def run_checks(run):
             raise VerificationError("Policy changed after planning. Start a new run.")
         by_id = {check["id"]: check for check in checks}
         selected = [by_id[item["id"]] for item in plan["checks"]]
+        if [check_descriptor(check) for check in selected] != plan["checks"]:
+            raise VerificationError("Planned checkout scopes do not match the policy. Start a new run.")
         plan["executionInputs"] = fingerprint(run, selected)
         if _verification_inputs(Path(plan["project"]), selected) != plan.get("inputSha256"):
             raise VerificationError("Verification inputs changed after planning. Start a new run.")
         _cancelled(run)
-        checkout = _checkout_runner(Path(plan["project"]))
+        project = Path(plan["project"])
+        checkout = _checkout_runner(project)
+        changed = (_impact_paths(project, plan["base"], plan["head"], plan["changedFiles"])
+                   if any("sparseCheckout" in check for check in selected) else ())
         for item in plan["checks"]:
             _cancelled(run)
             check = by_id[item["id"]]
@@ -1215,6 +1290,9 @@ def run_checks(run):
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     result = {"verdict": "inconclusive", "reason": str(error), **(
                         {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}
+            if directories := check.get("sparseCheckout"):
+                outside = sorted(name for name in changed if not in_checkout_scope(name, directories))
+                result["outsideSparseCheckout"] = {"count": len(outside), "paths": outside[:50]}
             plan["results"].append({**item, **result, "timing": {
                 "elapsedSeconds": round(time.monotonic() - started, 3),
                 "checkoutCount": checkout_count,
@@ -1243,13 +1321,14 @@ def prepare_run(storage, plan, *, save_inputs=False):
     run = storage / uuid4().hex
     run.mkdir(parents=True, mode=0o700)
     timeout = plan["runTimeoutSeconds"]
+    modes = {"sparse" if "sparseCheckout" in check else "full" for check in plan["checks"]}
     report = {**plan, "state": "queued", "runId": run.name, "evidencePath": str(run),
-              "deadlineAt": time.time() + timeout, "checkoutMode": "full"}
+              "deadlineAt": time.time() + timeout, "checkoutMode": "mixed" if len(modes) > 1 else next(iter(modes))}
     started = time.monotonic()
     budget = RUN_DEADLINE.set(started + timeout)
     try:
         create_key(run)
-        changed, candidate = snapshot(plan, run / "inputs")
+        changed, candidate = snapshot(plan, run / "inputs", save_all=save_inputs)
         snapshot_seconds = round(time.monotonic() - started, 3)
         if plan.get("affectedSelection") and not plan["impact"]["fallback"]:
             project = Path(plan["project"])

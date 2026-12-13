@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 
 from .change_verification import (Cancelled, VerificationError, _cancelled, _checkout_runner, _copy_file,
-                                  _impact_paths, _inside, _observe, describe, git, load_policy, snapshot, write_json)
+                                  _impact_paths, _inside, _observe, describe, git, in_checkout_scope, load_policy,
+                                  snapshot, write_json)
 
 
 class ReductionStopped(Exception):
@@ -74,6 +75,8 @@ def reduce_change(project, policy, base, check_id, mode, max_trials, output):
               "project": str(project), "base": plan["base"], "head": plan["head"], "policySha256": digest,
               "check": check_id, "test": check["test"], "failureContains": check["failureContains"],
               "maxTrials": max_trials, "trials": [], "evidencePath": str(output)}
+    if "sparseCheckout" in check:
+        report["sparseCheckout"] = check["sparseCheckout"]
     command = check["command"]["windows" if os.name == "nt" else "posix"]
 
     def persist():
@@ -130,7 +133,8 @@ def reduce_change(project, policy, base, check_id, mode, max_trials, output):
                 return verdict
 
             if mode == "files":
-                all_files = tuple(sorted(_impact_paths(project, plan["base"], plan["head"], changed) - set(pinned)))
+                paths = _impact_paths(project, plan["base"], plan["head"], changed) - set(pinned)
+                all_files = tuple(sorted(name for name in paths if in_checkout_scope(name, check.get("sparseCheckout"))))
                 good, bad = (), all_files
             else:
                 good, bad = plan["base"], plan["head"]

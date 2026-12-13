@@ -999,6 +999,69 @@ class ChangeVerificationTest(unittest.TestCase):
         code, report = self.run_cli()
         self.assertEqual((code, report["issues"][0]["code"]), (2, "changed_gitlink"))
 
+    def test_sparse_checkout_materializes_only_reviewed_paths_on_both_sides(self):
+        from verifier.change_verification import describe, prepare_run
+
+        orders = self.project / "services/orders"
+        mobile = self.project / "services/mobile"
+        orders.mkdir(parents=True)
+        mobile.mkdir()
+        (orders / "count.txt").write_text("2", encoding="utf-8")
+        (orders / "obsolete.txt").write_text("remove", encoding="utf-8")
+        (self.project / "services/settings.txt").write_text("shared", encoding="utf-8")
+        (mobile / "asset.txt").write_text("unrelated", encoding="utf-8")
+        (self.project / "runner.py").write_text(
+            "from pathlib import Path\n"
+            "import sys\n"
+            "assert Path('services/mobile').exists() == (sys.argv[1] == 'full')\n"
+            "assert Path('services/settings.txt').read_text() == 'shared'\n"
+            "assert Path('services/orders/obsolete.txt').exists() == "
+            "(Path('services/orders/count.txt').read_text() == '2')\n"
+            + FIXTURE.replace('Path("orders.txt")', 'Path("services/orders/count.txt")'), encoding="utf-8")
+        self.git("add", "runner.py", "services")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * len(self.base)},services/mobile/stray")
+        self.git("commit", "-qm", "Multi-module baseline")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        (mobile / "committed.txt").write_text("candidate", encoding="utf-8")
+        self.git("add", "services/mobile/committed.txt")
+        self.git("commit", "-qm", "Change outside the selected cone")
+        (orders / "count.txt").write_text("1", encoding="utf-8")
+        (orders / "obsolete.txt").unlink()
+        (mobile / "local.txt").write_text("candidate overlay outside the cone", encoding="utf-8")
+        check = {**self.regression(), "sparseCheckout": ["services/orders"]}
+        self.configure(check)
+        staged = prepare_run(self.root / "queued", describe(self.project, self.policy, base=self.base))
+        self.assertFalse((staged / "inputs/services/mobile/local.txt").exists())
+        self.assertTrue((staged / "inputs/services/orders/count.txt").is_file())
+        code, report = self.run_cli("--save-inputs")
+        self.assertEqual((code, report.get("verdict")), (0, "supported"), report)
+        self.assertEqual(report["checkoutMode"], "sparse")
+        self.assertEqual(report["results"][0]["sparseCheckout"], ["services/orders"])
+        self.assertEqual(report["results"][0]["outsideSparseCheckout"]["paths"],
+                         ["services/mobile/committed.txt", "services/mobile/local.txt"])
+        with ZipFile(Path(report["evidencePath"]) / report["candidateInputs"]["archive"]) as archive:
+            self.assertIn("services/mobile/local.txt", archive.namelist())
+        self.assertTrue((mobile / "local.txt").is_file())
+        self.assertEqual(self.status_cli(report)[1]["currentness"], "current")
+        (mobile / "local.txt").write_text("modified after the sparse run", encoding="utf-8")
+        self.assertEqual(self.status_cli(report)[1]["currentness"], "stale")
+        full = self.check("full", "test", "full", excludeGitlinks=["services/mobile/stray"])
+        self.configure(check, full)
+        code, report = self.run_cli()
+        self.assertEqual((code, report["checkoutMode"]), (0, "mixed"), report)
+        self.assertNotIn("sparseCheckout", report["results"][1])
+
+        self.configure({**check, "sparseCheckout": ["services/typo"]})
+        code, report = self.run_cli()
+        self.assertEqual((code, report["issues"][0]["code"]), (2, "sparse_directory_missing"))
+
+        self.configure({**check, "testFiles": ["services/mobile/test.py"]})
+        code, report = self.run_cli()
+        self.assertEqual((code, report["issues"][0]["code"]), (2, "input_outside_sparse_checkout"))
+        self.configure({**check, "sparseCheckout": ["services"]})
+        code, report = self.run_cli()
+        self.assertEqual((code, report["issues"][0]["code"]), (2, "unreviewed_gitlink"))
+
     def test_registry_script_preflight_uses_selected_checkout_and_working_directory(self):
         from test_runtime import free_port
         from verifier.change_verification import describe, doctor
@@ -1033,6 +1096,10 @@ class ChangeVerificationTest(unittest.TestCase):
 
         self.assertEqual(describe(self.project, self.policy)["state"], "planned")
         self.assertEqual(doctor(self.project, self.policy)["state"], "ready")
+        (self.project / "other").mkdir()
+        self.configure({**check, "registry": str(registry), "sparseCheckout": ["other"]})
+        self.assertEqual(doctor(self.project, self.policy)["issues"][0]["code"], "input_outside_sparse_checkout")
+        self.configure({**check, "registry": str(registry), "sparseCheckout": ["examples/inventory"]})
         code, report = self.run_cli()
         self.assertEqual((code, report["verdict"]), (0, "supported"), report)
         (nested / ".gitignore").write_text("service.py\n", encoding="utf-8")
@@ -1107,12 +1174,16 @@ class ChangeVerificationTest(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "Install requirements-mcp.txt for STDIO coverage")
     def test_stdio_instructions_run_reconnect_and_cancel(self):
+        (self.project / "selected").mkdir()
+        (self.project / "selected/input.txt").write_text("required directory", encoding="utf-8")
+        self.git("add", "selected")
+        self.git("commit", "-qm", "Define sparse input directory")
         fixture, pit = self.mutation_preservation_base(f'<mutations>{pit_mutant("KILLED", 4)}</mutations>')
         detail, architecture = self.architecture_store()
         self.configure({**self.regression(), "paths": ["orders.txt", "regression_test.py"]},
                        self.check("slow", "test", "slow", paths=["unrelated"]),
                        self.check("keep", "test-preservation", "modules", paths=["unrelated"],
-                                  reports=["*/output.xml"]),
+                                  reports=["*/output.xml"], sparseCheckout=["selected"]),
                        {**pit, "paths": [fixture.name]},
                        {**architecture, "paths": ["architecture-rules"]},
                        claims=[self.order_claim("order-fix"),
@@ -1200,6 +1271,7 @@ class ChangeVerificationTest(unittest.TestCase):
             comparison = await call(client, "change_run", {"base": self.base, "claim_id": "suite"})
             args = {"run_id": comparison["runId"]}
             result = await call(client, "change_status", {**args, "wait_ms": 10000})
+            self.assertEqual(result["checkoutMode"], "sparse")
             self.assertEqual(result["results"][0]["lostTests"][0]["directory"], "orders")
             gate = await call(client, "change_gate", {**args, "claim_id": "suite", "base": self.base})
             self.assertEqual(gate["verdict"], "needs_attention", gate)

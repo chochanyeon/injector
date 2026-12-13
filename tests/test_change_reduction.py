@@ -70,12 +70,23 @@ class ChangeReductionTests(unittest.TestCase):
         return run.returncode, json.loads(run.stdout)
 
     def test_reduce_two_interacting_files_and_skip_a_nonbuilding_subset(self):
+        (self.project / "selected").mkdir()
+        (self.project / "other").mkdir()
+        self.write("selected/input.txt", "required directory")
+        self.write("other/input.txt", "outside the cone")
+        self.commit("Scoped modules")
+        self.base = self.git("rev-parse", "HEAD")
+        policy = json.loads(self.policy.read_bytes())
+        policy["checks"][0]["sparseCheckout"] = ["selected"]
+        self.policy.write_text(json.dumps(policy), encoding="utf-8")
+        self.write("other/input.txt", "unrelated edit")
         for name, value in (("left.txt", "1"), ("right.txt", "1"), ("z-build.txt", "broken"), ("z-unrelated.txt", "noise")):
             self.write(name, value)
         dirty = self.git("status", "--porcelain=v1")
         code, report = self.reduce("files")
         self.assertEqual(code, 0, report)
         self.assertEqual(report["files"], ["left.txt", "right.txt"])
+        self.assertTrue(all("other/input.txt" not in trial["files"] for trial in report["trials"]))
         self.assertTrue(report["oneMinimal"])
         self.assertTrue(any(trial["verdict"] == "inconclusive" for trial in report["trials"]))
         self.assertEqual(report["trials"][-1]["verdict"], "expected_failure")

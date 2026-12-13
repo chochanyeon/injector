@@ -77,6 +77,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Verifier first run and rollout | Implemented | Uses the active Python for the inventory demo, scopes monorepo discovery, reports stale brokers and missing MCP policy configuration, and measures full checkout costs. | [T-940](work-items/T-940.md) |
 | Verifier approval and operation | Implemented | Checks execution fingerprints, drafts service tasks, enforces a run budget and indexes histories with optional retention pruning. | [T-950](work-items/T-950.md) |
 | Monorepo snapshots and registry entry points | Implemented | Omits reviewed Git links and diagnoses missing snapshot entry points for registry-based process checks. | [T-960](work-items/T-960.md) |
+| Sparse Verifier checkouts | Implemented | Materializes reviewed directories per check and reports excluded changes and checkout timing. | [T-970](work-items/T-970.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |
@@ -139,6 +140,7 @@ See the [verification history](validation-history.md) for historical environment
 The [T-850](work-items/T-850.md) agent verification roadmap is implemented for the documented scope of each work item.
 
 Repeat the focused Verifier run in Wing with the reviewed Git link exclusion. Record checkout timing from the actual monorepo. [T-960](work-items/T-960.md#resume-point)
+Compare the full run against the reviewed sparse scope on the same Wing revisions. [T-970](work-items/T-970.md#resume-point)
 
 Both platforms share the local UI. See T-170 for editing and T-180 for the graph. The portable integration fixture verified registration and mixed execution. Verify the same flow with a work monorepo and a real macOS IntelliJ session. [T-110](work-items/T-110.md) · [T-120](work-items/T-120.md)
 

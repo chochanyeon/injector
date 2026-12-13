@@ -5,6 +5,13 @@ class InvalidEvidence(ValueError):
     pass
 
 
+def check_descriptor(check):
+    descriptor = {"id": check["id"], "kind": check["kind"]}
+    if "sparseCheckout" in check:
+        descriptor["sparseCheckout"] = check["sparseCheckout"]
+    return descriptor
+
+
 def validate_record(report, run_id, evidence_version):
     if (report.get("runId") != run_id or report.get("state") not in ("queued", "running", "blocked", "cancelled", "complete")
             or not isinstance(report.get("checks"), list) or not isinstance(report.get("results", []), list)
@@ -122,8 +129,8 @@ def validate_results(report, checks, claims):
     try:
         selected_ids = {item["id"] for item in report["checks"]}
         selected = [item for item in checks if item["id"] in selected_ids]
-        expected = [{"id": item["id"], "kind": item["kind"]} for item in selected]
-        completed = [{"id": item["id"], "kind": item["kind"]} for item in report["results"]]
+        expected = [check_descriptor(item) for item in selected]
+        completed = [check_descriptor(item) for item in report["results"]]
         if not expected or expected != report["checks"] or completed != expected:
             raise InvalidEvidence("Verification results do not match the selected checks. Run verification again.")
         for check, result in zip(selected, report["results"]):
