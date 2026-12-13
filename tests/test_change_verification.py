@@ -30,6 +30,19 @@ if mode == "mutation":
     report.write_text('<mutations><mutation status="SURVIVED"><mutatedClass>Order</mutatedClass>'
                       '<lineNumber>7</lineNumber><description>changed limit</description></mutation></mutations>')
     raise SystemExit(0)
+if mode == "mutation-pair":
+    assert Path("orders.txt").read_text().strip() == "1"
+    xml = Path("mutation-test.xml").read_text()
+    if xml == "compile error":
+        raise SystemExit(2)
+    if xml.startswith("flaky:"):
+        counter = Path(os.environ["VERIFIER_TEST_COUNTER"])
+        xml = xml.removeprefix("flaky:")
+        if counter.exists():
+            xml = xml.replace("KILLED", "SURVIVED")
+        counter.touch()
+    report.write_text(xml)
+    raise SystemExit(0)
 if mode == "slow":
     from time import sleep
     sleep(60)
@@ -55,6 +68,13 @@ except AssertionError as error:
 ET.ElementTree(suite).write(report)
 raise SystemExit(case.find("failure") is not None)
 """
+
+
+def pit_mutant(status, index):
+    return (f'<mutation status="{status}"><sourceFile>Order.java</sourceFile><mutatedClass>Order</mutatedClass>'
+            '<mutatedMethod>count</mutatedMethod><methodDescription>()I</methodDescription>'
+            '<mutator>PrimitiveReturnsMutator</mutator>'
+            f'<indexes><index>{index}</index></indexes><lineNumber>7</lineNumber></mutation>')
 
 
 @unittest.skipUnless(shutil.which("git"), "Git is required")
@@ -308,6 +328,64 @@ class ChangeVerificationTest(unittest.TestCase):
         code, report = self.run_cli()
         self.assertEqual(code, 1, report)
         self.assertEqual(report["results"][0]["verdict"], "inconclusive")
+
+    def mutation_preservation_base(self, baseline_xml):
+        fixture = self.project / "mutation-test.xml"
+        fixture.write_text(baseline_xml, encoding="utf-8")
+        self.git("add", fixture.name)
+        self.git("commit", "-qm", "Baseline PIT tests")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        return fixture, self.check("pit", "mutation-preservation", "mutation-pair",
+                                   testFiles=[fixture.name], scopeFiles=["runner.py"])
+
+    def test_mutation_preservation_compares_lost_kills_and_missing_mutants(self):
+        keep, gap = pit_mutant("KILLED", 4), pit_mutant("SURVIVED", 8)
+        fixture, check = self.mutation_preservation_base(f'<mutations partial="true">{keep}{gap}</mutations>')
+        self.configure(check)
+        candidates = [
+            ("unchanged", gap + keep, "passed", 0),
+            ("lost kill at equal score", pit_mutant("KILLED", 8) + pit_mutant("SURVIVED", 4), "failed", 1),
+            ("missing mutant", gap, "inconclusive", 0),
+            ("different index", gap + pit_mutant("KILLED", 5), "inconclusive", 0),
+            ("duplicate identity", gap + keep + keep, "inconclusive", 0),
+            ("timeout", gap + pit_mutant("TIMED_OUT", 4), "inconclusive", 0),
+            ("unstable", gap + keep, "flaky", 0),
+        ]
+        for name, xml, verdict, lost in candidates:
+            with self.subTest(case=name):
+                body = f'<mutations partial="true">{xml}</mutations>'
+                fixture.write_text("flaky:" + body if name == "unstable" else body, encoding="utf-8")
+                code, report = self.run_cli()
+                self.assertEqual(code, int(verdict != "passed"), report)
+                result = report["results"][0]
+                self.assertEqual(result["verdict"], verdict)
+                self.assertEqual(result.get("lostCount", 0), lost)
+                self.assertEqual(self.preservation_gate(report)[0], code)
+                if lost:
+                    self.assertEqual(result["lostMutants"][0]["indexes"], [4])
+                if verdict == "passed":
+                    path = Path(report["evidencePath"]) / "report.json"
+                    saved = json.loads(path.read_bytes())
+                    saved["results"][0]["candidate"][1]["outcomeSha256"] = "0" * 64
+                    path.write_text(json.dumps(saved), encoding="utf-8")
+                    self.assertEqual(self.preservation_gate(report)[0], 2)
+
+    def test_mutation_preservation_blocks_changed_scope_and_broken_baseline(self):
+        fixture, check = self.mutation_preservation_base("compile error")
+        fixture.write_text(f'<mutations>{pit_mutant("KILLED", 4)}</mutations>', encoding="utf-8")
+        self.configure(check)
+        code, report = self.run_cli()
+        self.assertEqual(code, 1, report)
+        result = report["results"][0]
+        self.assertEqual(result["verdict"], "inconclusive")
+        self.assertEqual(result["baseline"][0]["exitCode"], 2)
+        runner = self.project / "runner.py"
+        runner.write_text(FIXTURE + "\n# changed test filters\n", encoding="utf-8")
+        code, report = self.run_cli()
+        self.assertEqual(code, 1, report)
+        result = report["results"][0]
+        self.assertEqual(result["verdict"], "inconclusive")
+        self.assertEqual(result["changedScopeFiles"], [runner.name])
 
     def test_unrelated_exception_cannot_prove_a_fix(self):
         self.replace_runner('<testsuite><testcase classname="OrderTest" name="unique">'
@@ -708,15 +786,18 @@ class ChangeVerificationTest(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "Install requirements-mcp.txt for STDIO coverage")
     def test_stdio_instructions_run_reconnect_and_cancel(self):
+        fixture, pit = self.mutation_preservation_base(f'<mutations>{pit_mutant("KILLED", 4)}</mutations>')
         self.configure({**self.regression(), "paths": ["orders.txt", "regression_test.py"]},
                        self.check("slow", "test", "slow", paths=["unrelated"]),
                        self.check("keep", "test-preservation", "modules", paths=["unrelated"],
                                   reports=["*/output.xml"]),
+                       {**pit, "paths": [fixture.name]},
                        claims=[self.order_claim("order-fix"),
-                               {"id": "suite", "description": "Keep module tests", "requiredChecks": ["keep"]}])
-        asyncio.run(self.exercise_stdio())
+                               {"id": "suite", "description": "Keep module tests", "requiredChecks": ["keep"]},
+                               {"id": "strength", "description": "Preserve mutant kills", "requiredChecks": ["pit"]}])
+        asyncio.run(self.exercise_stdio(fixture))
 
-    async def exercise_stdio(self):
+    async def exercise_stdio(self, mutation_fixture):
         from mcp.client.session import ClientSession
         from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -796,6 +877,13 @@ class ChangeVerificationTest(unittest.TestCase):
             result = await call(client, "change_status", {**args, "wait_ms": 10000})
             self.assertEqual(result["results"][0]["lostTests"][0]["directory"], "orders")
             gate = await call(client, "change_gate", {**args, "claim_id": "suite", "base": self.base})
+            self.assertEqual(gate["verdict"], "needs_attention", gate)
+            mutation_fixture.write_text(f'<mutations>{pit_mutant("NO_COVERAGE", 4)}</mutations>', encoding="utf-8")
+            mutation = await call(client, "change_run", {"base": self.base, "claim_id": "strength"})
+            args = {"run_id": mutation["runId"]}
+            result = await call(client, "change_status", {**args, "wait_ms": 10000})
+            self.assertEqual(result["results"][0]["lostMutants"][0]["candidateStatus"], "NO_COVERAGE")
+            gate = await call(client, "change_gate", {**args, "claim_id": "strength", "base": self.base})
             self.assertEqual(gate["verdict"], "needs_attention", gate)
             slow = await call(client, "change_run", {"base": self.base, "checks": ["slow"]})
             await call(client, "change_cancel", {"run_id": slow["runId"]})

@@ -1,5 +1,7 @@
 """Evaluate fresh JUnit and PIT reports from a single verification attempt."""
 from collections import Counter, defaultdict
+import hashlib
+import json
 import xml.etree.ElementTree as ET
 
 
@@ -8,10 +10,11 @@ ASSERTION_TYPES = {"AssertionError", "AssertionFailedError", "ComparisonFailure"
 
 
 def evaluate_reports(check, checkout, evidence, code):
-    mutation = check["kind"] == "mutation"
+    paired = check["kind"] == "mutation-preservation"
+    mutation = paired or check["kind"] == "mutation"
     reports = _xml_reports(checkout, check["reports"], evidence, mutation)
     if mutation:
-        return _mutation_results(reports, code)
+        return _mutation_results(reports, code, paired)
     inventory = defaultdict(Counter) if check["kind"] == "test-preservation" else None
     result = _observed_test(check, _test_results(reports, inventory), code)
     if inventory is not None:
@@ -123,15 +126,23 @@ def _observed_test(check, cases, code):
     return {"verdict": verdict, "test": check["test"], "observation": result, "assertionMatched": matched}
 
 
-def _mutation_results(reports, code):
+def _mutation_results(reports, code, paired):
     total = gaps = errors = 0
     examples, error_examples = [], []
-    for _, root in reports:
+    outcomes, scopes = {}, []
+    for directory, root in reports:
         if root.tag != "mutations":
             raise ValueError("Expected PIT mutations.xml")
+        if paired:
+            scopes.append((directory, root.get("partial", "")))
         for mutant in root.iterfind("mutation"):
             total += 1
             status = mutant.get("status")
+            if paired:
+                key = _mutation_identity(directory, mutant)
+                if key in outcomes:
+                    raise ValueError("Duplicate PIT mutation identity")
+                outcomes[key] = status
             if status == "KILLED":
                 continue
             if status in {"SURVIVED", "NO_COVERAGE"}:
@@ -145,9 +156,44 @@ def _mutation_results(reports, code):
                                     line=mutant.findtext("lineNumber"), mutation=mutant.findtext("description")))
     verdict = "inconclusive"
     if total and not errors:
-        if gaps:
+        if gaps and not paired:
             verdict = "gaps_found"
         elif code == 0:
             verdict = "passed"
-    return {"verdict": verdict, "mutations": total, "gaps": gaps, "examples": examples,
-            "executionErrors": errors, "errorExamples": error_examples}
+    result = {"verdict": verdict, "mutations": total, "gaps": gaps, "examples": examples,
+              "executionErrors": errors, "errorExamples": error_examples}
+    if paired:
+        result.update(killed=total - errors - gaps, _mutants=outcomes,
+                      scopeSha256=_digest((sorted(scopes), sorted(outcomes))),
+                      outcomeSha256=_digest(sorted(outcomes.items())))
+    return result
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
+
+
+def _mutation_identity(directory, mutant):
+    fields = ("sourceFile", "mutatedClass", "mutatedMethod", "methodDescription", "mutator")
+    values = []
+    for field in fields:
+        nodes = mutant.findall(field)
+        if len(nodes) != 1 or not (value := (nodes[0].text or "").strip()):
+            raise ValueError("Incomplete or ambiguous PIT mutation identity")
+        values.append(value)
+    if len(mutant.findall("indexes")) != 1:
+        raise ValueError("Incomplete or ambiguous PIT mutation identity")
+    try:
+        indexes = tuple(sorted(int(index.text) for index in mutant.findall("indexes/index")))
+    except (TypeError, ValueError):
+        raise ValueError("Invalid PIT instruction index") from None
+    if not indexes or indexes[0] < 0 or len(set(indexes)) != len(indexes):
+        raise ValueError("Incomplete or ambiguous PIT mutation identity")
+    return (directory, *values, indexes)
+
+
+def compare_mutations(original, current):
+    lost = [key for key in sorted(original.keys() & current.keys())
+            if original[key] == "KILLED" and current[key] != "KILLED"]
+    fields = ("directory", "sourceFile", "className", "method", "descriptor", "mutator", "indexes")
+    return len(lost), [dict(zip(fields, key), candidateStatus=current[key]) for key in lost[:50]]

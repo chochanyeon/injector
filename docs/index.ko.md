@@ -99,7 +99,7 @@
 | [T-840](work-items/T-840.ko.md) | 비교 입력과 판정 일관성 | 샌드박스 기준 기록 보존, JUnit 보고서 검사 | 구현 | [검증 결과](work-items/T-840.ko.md#검증) |
 | [T-850](work-items/T-850.ko.md) | 에이전트 검증 로드맵 | 계획 확정 | 진행 중 | [검증 절차](work-items/T-850.ko.md#검증) |
 | [T-860](work-items/T-860.ko.md) | 기존 JUnit 통과 테스트 보존 | 완료 · 1a/8 | 구현 | [검증 결과](work-items/T-860.ko.md#검증) |
-| [T-865](work-items/T-865.ko.md) | 테스트 검증력 약화 감지 | 초안 · 1b/8 | 진행 중 | [PIT 재현](work-items/T-865.ko.md#검증) |
+| [T-865](work-items/T-865.ko.md) | 테스트 검증력 약화 감지 | 완료 · 1b/8 | 구현 | [Windows PIT, CLI, MCP 검증](work-items/T-865.ko.md#검증) |
 | [T-870](work-items/T-870.ko.md) | 아키텍처 규칙 | 초안 · 2/8 | 계획 | [검증 계획](work-items/T-870.ko.md#검증) |
 | [T-880](work-items/T-880.ko.md) | 서비스 호환성 | 초안 · 3/8 | 계획 | [검증 계획](work-items/T-880.ko.md#검증) |
 | [T-890](work-items/T-890.ko.md) | SQL·외부 호출 횟수 | 초안 · 4/8 | 계획 | [검증 계획](work-items/T-890.ko.md#검증) |

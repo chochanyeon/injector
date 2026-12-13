@@ -24,11 +24,12 @@ from injector_core.strict_json import decode_json
 from .change_evidence import (InvalidEvidence, check_completion, compact_status, summarize_results,
                               validate_record, validate_results)
 from .change_impact import recommend, validate_impact
-from .change_reports import MAX_REPORT_BYTES, evaluate_reports
+from .change_reports import MAX_REPORT_BYTES, compare_mutations, evaluate_reports
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "resilience", "scenario"}
+CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-preservation", "resilience", "scenario"}
+REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
 EVIDENCE_VERSION = 5
 
 
@@ -108,11 +109,11 @@ def load_policy(path, *, body=None):
         if not isinstance(kind, str) or kind not in CHECK_TYPES:
             raise VerificationError(f"Unknown check kind for {check_id}")
         timeout = check.get("timeoutSeconds", 300)
-        repeat = check.get("repeat", 2 if kind == "regression" else 1)
+        minimum = 2 if kind in REPEATED_COMPARISONS else 1
+        repeat = check.get("repeat", minimum)
         if type(timeout) is not int or not 1 <= timeout <= 1800:
             raise VerificationError(f"{check_id}: timeoutSeconds must be between 1 and 1800")
-        minimum = 2 if kind == "regression" else 1
-        maximum = 10 if kind in {"test", "regression"} else 1
+        maximum = 10 if kind == "test" or kind in REPEATED_COMPARISONS else 1
         if type(repeat) is not int or not minimum <= repeat <= maximum:
             raise VerificationError(f"{check_id}: repeat must be between {minimum} and {maximum}")
         if kind == "scenario":
@@ -136,6 +137,18 @@ def load_policy(path, *, body=None):
                 raise VerificationError(f"{check_id}: configure testFiles, test and failureContains")
             for name in check["testFiles"]:
                 _relative(name)
+        if kind == "mutation-preservation":
+            paths = []
+            for field in ("testFiles", "scopeFiles"):
+                if not _strings(check.get(field)):
+                    raise VerificationError(f"{check_id}: configure {field} as reviewed files")
+                for name in check[field]:
+                    path = _relative(name)
+                    if name == "." or path.as_posix() != name or any(char in name for char in "*?[]"):
+                        raise VerificationError(f"{check_id}: use exact file paths in {field}")
+                    paths.append(os.path.normcase(name))
+            if len(paths) != len(set(paths)):
+                raise VerificationError(f"{check_id}: testFiles and scopeFiles must be distinct")
         if kind == "resilience":
             from .change_faults import validate_fault
 
@@ -244,7 +257,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
     for check in chosen:
         if check["kind"] != "scenario" and platform not in check["command"]:
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
-    needs_base = any(check["kind"] in {"regression", "scenario", "test-preservation"} for check in chosen)
+    needs_base = any(check["kind"] in REPEATED_COMPARISONS | {"scenario", "test-preservation"} for check in chosen)
     if needs_base and not base:
         try:
             upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
@@ -591,6 +604,59 @@ def _verify_preservation(check, plan, run, scratch, overlay, command, checkout):
     return {**result, "lostCount": lost, "lostTests": examples, "preservedCount": before["executed"] - lost}
 
 
+def _verify_mutation_preservation(check, plan, run, scratch, overlay, command, checkout):
+    reviewed = scratch / "reviewed"
+    checkout(plan["base"], reviewed)
+    result = {"verdict": "inconclusive", "baseline": [], "candidate": []}
+    inventories = {}
+    for attempt in range(1, check.get("repeat", 2) + 1):
+        _cancelled(run)
+        with tempfile.TemporaryDirectory(prefix="pair-", dir=scratch) as pair:
+            baseline, candidate = Path(pair) / "baseline", Path(pair) / "candidate"
+            checkout(plan["head"], candidate, overlay, plan["changedFiles"])
+            if attempt == 1:
+                changed = []
+                for name in check["scopeFiles"]:
+                    before, after = _inside(reviewed, name), _inside(candidate, name)
+                    if (before.is_symlink() or after.is_symlink() or not before.is_file() or not after.is_file()
+                            or (before.stat().st_mode ^ after.stat().st_mode) & 0o111
+                            or not filecmp.cmp(before, after, shallow=False)):
+                        changed.append(name)
+                if changed:
+                    return {**result, "changedScopeFiles": changed, "reason": "Reviewed PIT or test scope files differ"}
+            checkout(plan["head"], baseline, overlay, plan["changedFiles"])
+            for name in check["testFiles"]:
+                original, target = _inside(reviewed, name), _inside(baseline, name)
+                if original.is_symlink() or target.is_symlink():
+                    raise VerificationError(f"Expected an ordinary test file: {name}")
+                if original.is_file():
+                    _copy_file(reviewed, baseline, name)
+                elif not original.exists() and target.is_file():
+                    target.unlink()
+                else:
+                    raise VerificationError(f"Expected a test file in the baseline or candidate: {name}")
+            for side, path in (("baseline", baseline), ("candidate", candidate)):
+                observation = _observe(check, path, run, f"{check['id']}-{side}-{attempt}", command)
+                mutants = observation.pop("_mutants", {})
+                result[side].append(observation)
+                if observation["verdict"] != "passed":
+                    return {**result, "reason": f"{side.capitalize()} PIT run did not yield usable results"}
+                if attempt == 1:
+                    inventories[side] = mutants
+                elif any(observation[field] != result[side][0][field] for field in ("scopeSha256", "outcomeSha256")):
+                    return {**result, "verdict": "flaky", "reason": f"{side.capitalize()} PIT results changed across runs"}
+    original, current = inventories["baseline"], inventories["candidate"]
+    before, after = result["baseline"][0], result["candidate"][0]
+    if before["scopeSha256"] != after["scopeSha256"]:
+        return {**result, "reason": "PIT mutation scopes differ", "missingCount": len(original.keys() - current.keys()),
+                "addedCount": len(current.keys() - original.keys())}
+    if not before["killed"]:
+        return {**result, "reason": "The reviewed tests must kill at least one mutation"}
+    lost, examples = compare_mutations(original, current)
+    return {**result, "verdict": "failed" if lost else "passed", "lostCount": lost, "lostMutants": examples,
+            "preservedCount": before["killed"] - lost}
+
+
 def _verify(check, plan, run, scratch, *, overlay, checkout):
     check_id = check["id"]
     changed = plan["changedFiles"]
@@ -623,6 +689,8 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
     command = check["command"]["windows" if os.name == "nt" else "posix"]
     if kind == "test-preservation":
         return _verify_preservation(check, plan, run, scratch, overlay, command, checkout)
+    if kind == "mutation-preservation":
+        return _verify_mutation_preservation(check, plan, run, scratch, overlay, command, checkout)
     if kind == "regression":
         return _verify_regression(check, plan, run, scratch, overlay, command, checkout)
     attempts = []

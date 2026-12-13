@@ -30,6 +30,20 @@ def _consistent_success(check, result):
                 and 0 < before["executed"] == result["preservedCount"] <= after["executed"]
                 and all(side["verdict"] == "passed" and side["exitCode"] == 0 and side["failedTests"] == []
                         for side in (before, after)))
+    if kind == "mutation-preservation":
+        before, after = result["baseline"], result["candidate"]
+        if (result["verdict"] != "passed" or result["lostCount"] != 0 or result["lostMutants"] != []
+                or len(before) != check.get("repeat", 2) or len(after) != len(before)):
+            return False
+        scope = before[0]["scopeSha256"]
+        total = before[0]["mutations"]
+        if not scope or not 0 < before[0]["killed"] == result["preservedCount"] <= after[0]["killed"]:
+            return False
+        return all(item["verdict"] == "passed" and item["exitCode"] == 0 and item["executionErrors"] == 0
+                   and item["scopeSha256"] == scope and item["mutations"] == total
+                   and item["killed"] == side[0]["killed"] and 0 <= item["gaps"] == total - item["killed"]
+                   and item["outcomeSha256"] and item["outcomeSha256"] == side[0]["outcomeSha256"]
+                   for side in (before, after) for item in side)
     if kind == "regression":
         count = check.get("repeat", 2)
         if result["verdict"] != "proved":
@@ -71,8 +85,8 @@ def validate_results(report, checks, claims):
         if not expected or expected != report["checks"] or completed != expected:
             raise InvalidEvidence("Verification results do not match the selected checks. Run verification again.")
         for check, result in zip(selected, report["results"]):
-            if check["kind"] == "test-preservation" and not report.get("base"):
-                raise InvalidEvidence("Missing test preservation baseline")
+            if check["kind"] in {"test-preservation", "mutation-preservation"} and not report.get("base"):
+                raise InvalidEvidence("Missing preservation baseline")
             if result["verdict"] in {"passed", "proved"} and not _consistent_success(check, result):
                 raise InvalidEvidence(f"{check['id']}: success does not match the recorded attempts")
         missing = sorted(item["id"] for item in checks if item["id"] not in selected_ids)

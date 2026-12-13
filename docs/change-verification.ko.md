@@ -38,10 +38,15 @@ Gradle 체크아웃에서 `python injector.py verify-change init --project PROJE
 | `test-preservation` | 양쪽 새 체크아웃에서 같은 명령을 한 번씩 실행한다. 기준본에서 통과한 JUnit 사례가 수정본에서도 모두 통과해야 한다. 새 테스트는 허용한다. |
 | `regression` | 수정본의 `testFiles`를 기준본에 복사하고 지정한 `Class#method`를 양쪽에서 기본 두 번씩 실행한다. `repeat`는 2~10으로 설정할 수 있다. 기준본의 단언 실패 XML `message`에 `failureContains`가 매번 포함되고 수정본이 매번 통과해야 한다. |
 | `mutation` | PIT `mutations.xml`에서 잡지 못했거나 실행 범위 밖인 변이를 검증 빈틈으로 기록한다. 실행 오류와 타임아웃은 판정 불가로 처리한다. 대상 범위는 프로젝트의 PIT 태스크에서 설정한다. |
+| `mutation-preservation` | 같은 수정본 코드에 검토된 기준 테스트와 수정본 테스트를 각각 적용해 PIT를 실행한다. 기준 테스트가 잡았던 변이가 살아남거나 커버리지에서 빠지면 실패한다. |
 | `resilience` | JUnit XML과 장애를 적용한 Toxiproxy 링크의 바이트 카운터를 확인한다. `fault`에 `controlPort`, `proxy`, `type`(`latency` 또는 `timeout`), `milliseconds`와 선택 항목인 `stream`을 지정한다. 전용 루프백 프록시를 `-proxy-metrics`로 띄우고 앱의 의존성 호출을 연결한다. 실행이 끝나면 추가한 장애를 제거한다. [Toxiproxy 메트릭](https://github.com/Shopify/toxiproxy/blob/v2.12.0/METRICS.md) |
 | `scenario` | 기존 Verifier 비교 스위트를 실행한다. `suite`와 `registry`에 검토된 절대경로 또는 정책 기준 상대경로를 지정한다. 체크아웃 변경을 지원하는 registry와 기존 Podman 환경이 필요하다. 취소 요청 후 현재 측의 정리를 마치고 중단한다. |
 
 테스트 이름이 안정적인 스위트에 적용하려면 검토한 정책에서 `kind`를 `test-preservation`으로 지정한다. 명령과 보고서 패턴은 유지하고 `repeat`는 생략한다. 실행과 승인 검사에 같은 작업 기준 커밋을 `--base`(MCP는 `base`)로 전달한다. 빌드를 두 번 실행하고 각각에 제한 시간을 적용한다. 기준 빌드가 실패하거나 증거가 부족하면 판정을 보류한다. 체크아웃 기준 보고서 디렉터리, 클래스, 테스트 이름별로 통과 횟수를 비교한다. 누락 건수는 `lostCount`, 사례는 최대 50개까지 `lostTests`에서 확인한다. 이름 변경, 보고서 이동, 매번 달라지는 테스트 이름도 누락으로 나타날 수 있다. 이름을 유지하고 단언문만 지운 경우는 감지하지 못한다. [T-860](work-items/T-860.ko.md)
+
+`mutation-preservation`의 `testFiles`에 검토된 테스트와 지원 파일의 정확한 경로를 지정한다. 검사 대상에 영향을 주는 추가·삭제 파일도 포함한다. PIT 대상과 변이 연산자, 빌드 입력 및 테스트 필터를 정의하는 파일은 `scopeFiles`에 지정한다. 양쪽 모두 수정본 스냅샷을 사용한다. Verifier는 기준 측에 `--base`의 테스트 파일을 복원하고 `scopeFiles`가 기준 커밋과 일치하는지 검사한다. 비교를 적용하기 전에 범위 파일과 그 의존성을 검토한다. 의도한 검사 범위나 동작 변경으로 비교가 어려우면 별도로 검토한 기준 커밋을 사용하거나 해당 동작의 회귀 검사를 요구한다. [T-865](work-items/T-865.ko.md)
+
+PIT 보고서 디렉터리를 고정하고 PIT 이력 재사용을 끈 상태에서 `gradlew test pitest --no-build-cache --rerun-tasks`처럼 새 결과를 만드는 명령을 사용한다. 양쪽을 기본 두 번씩 실행하고 실행마다 제한 시간을 적용한다. `repeat`는 2~10으로 지정할 수 있다. 통과하려면 양쪽의 변이 목록이 비어 있지 않고 일치해야 하며, 반복 결과가 안정적이고 기준 테스트가 변이를 하나 이상 잡아야 한다. 이미 살아남던 변이는 허용한다. 검출 손실은 `lostCount`와 `lostMutants`, 범위가 달라진 경우 누락·추가 건수는 `missingCount`와 `addedCount`에서 확인한다.
 
 정책의 선택 항목인 `claims` 배열에 동작별 `id`, `description`, `requiredChecks`를 지정한다. CLI의 `--claim-id` 또는 MCP의 `claim_id`로 동작 하나의 필수 검사를 실행할 수 있다. 필수 검사 일부만 선택하면 해당 동작은 판정 불가로 남는다. 자유 형식 `--claim`만 사용하면 연결된 검사가 없는 것으로 기록된다. 전체 정책의 판정과 빠진 검사는 `policyVerdict`와 `missingPolicyChecks`에 표시한다.
 
