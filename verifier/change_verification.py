@@ -37,6 +37,7 @@ CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
 REGISTRY_CHECKS = {"scenario", "service-compatibility", "concurrency"}
 EVIDENCE_VERSION = 6
+MIN_SPARSE_GIT = (2, 35, 0)
 DEFAULT_RUN_TIMEOUT = 3600
 RUN_DEADLINE = ContextVar("verification deadline", default=None)
 
@@ -98,6 +99,21 @@ def git(project, *args):
     if proc.returncode:
         raise VerificationError(proc.stderr.decode(errors="replace").strip() or f"Git failed: {args[0]}")
     return proc.stdout
+
+
+def _sparse_git(project):
+    executable = shutil.which("git")
+    version = git(project, "--version").decode(errors="replace").strip()
+    match = re.match(r"git version (\d+)\.(\d+)\.(\d+)(?=$|[. -])", version)
+    minimum = ".".join(map(str, MIN_SPARSE_GIT))
+    if match is None or tuple(map(int, match.groups())) < MIN_SPARSE_GIT:
+        raise PreflightError(
+            "sparse_git_unsupported",
+            f"Sparse checkout requires Git {minimum} or newer. PATH selects {executable} ({version}). "
+            "Put a supported Git first on PATH in the shell or broker that runs verification.",
+            executable=executable, version=version, minimumVersion=minimum,
+        )
+    return {"executable": executable, "version": version}
 
 
 def _relative(value):
@@ -335,6 +351,12 @@ def doctor(project, policy):
     checks, claims, _, digest, run_timeout = load_policy(policy)
     platform = "windows" if os.name == "nt" else "posix"
     issues = []
+    sparse_git = None
+    if any(check.get("sparseCheckout") for check in checks):
+        try:
+            sparse_git = _sparse_git(project)
+        except PreflightError as error:
+            issues.append(error.issue)
     head = git(project, "rev-parse", "HEAD").decode().strip()
     links = _gitlinks(project, head)
     if git(project, "ls-files", "-u"):
@@ -388,7 +410,8 @@ def doctor(project, policy):
             "project": str(project), "policySha256": digest, "platform": platform,
             "head": head,
             "checks": [check_descriptor(item) for item in checks],
-            "claims": claims, "issues": issues, "runTimeoutSeconds": run_timeout}
+            "claims": claims, "issues": issues, "runTimeoutSeconds": run_timeout,
+            **({"sparseGit": sparse_git} if sparse_git else {})}
 
 
 def _resolve_base(project, base):
@@ -429,6 +452,8 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
         selected = required
     platform = "windows" if os.name == "nt" else "posix"
     chosen = [check for check in checks if not selected or check["id"] in selected]
+    if any(check.get("sparseCheckout") for check in chosen):
+        _sparse_git(project)
     for check in chosen:
         if check["kind"] not in REGISTRY_CHECKS and platform not in check["command"]:
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
@@ -659,6 +684,11 @@ def _current_verdict(report, run):
             return stale("Verification policy changed")
         checks, claims, _, _, _ = load_policy(policy, body=body)
         selected = validate_results(report, checks, claims)
+        if any(check.get("sparseCheckout") for check in selected):
+            if "sparseGit" not in report:
+                return stale("Sparse checkout support was not verified for this run. Run verification again.")
+            if _sparse_git(project) != report["sparseGit"]:
+                return stale("Sparse checkout Git changed. Run verification again.")
         if fingerprint(run, selected) != report.get("executionInputs"):
             return stale("Execution inputs changed. Run verification again.")
         case_names = {}
@@ -727,7 +757,18 @@ def _checkout(objects, revision, path, overlay, changes, links, directories):
     (path / ".git/objects/info/alternates").write_bytes(objects + b"\n")
     if directories:
         git(path, "sparse-checkout", "set", "--cone", "--", *directories)
+        if not all(git(path, "config", "--type=bool", "--default=false", "--get", key).strip() == b"true"
+                   for key in ("core.sparseCheckout", "core.sparseCheckoutCone")):
+            raise PreflightError("sparse_cone_inactive", "Git did not enable cone mode for the verification snapshot")
     git(path, "-c", "advice.detachedHead=false", "checkout", "--no-recurse-submodules", "--detach", revision)
+    if directories:
+        for entry in git(path, "ls-tree", "-z", "--full-tree", revision).split(b"\0"):
+            if entry.startswith((b"100", b"120000 ")):
+                name = os.fsdecode(entry.split(b"\t", 1)[1])
+                root_file = path / name
+                if not (root_file.is_file() or root_file.is_symlink()):
+                    raise PreflightError("sparse_root_file_missing", f"Sparse checkout omitted tracked root file '{name}'",
+                                         path=name, revision=revision)
     for name in links:
         directory = _inside(path, name)
         if directory.exists():
@@ -1256,11 +1297,13 @@ def run_checks(run):
         selected = [by_id[item["id"]] for item in plan["checks"]]
         if [check_descriptor(check) for check in selected] != plan["checks"]:
             raise VerificationError("Planned checkout scopes do not match the policy. Start a new run.")
+        project = Path(plan["project"])
+        if any(check.get("sparseCheckout") for check in selected):
+            plan["sparseGit"] = _sparse_git(project)
         plan["executionInputs"] = fingerprint(run, selected)
         if _verification_inputs(Path(plan["project"]), selected) != plan.get("inputSha256"):
             raise VerificationError("Verification inputs changed after planning. Start a new run.")
         _cancelled(run)
-        project = Path(plan["project"])
         checkout = _checkout_runner(project)
         changed = (_impact_paths(project, plan["base"], plan["head"], plan["changedFiles"])
                    if any("sparseCheckout" in check for check in selected) else ())
@@ -1308,6 +1351,8 @@ def run_checks(run):
         plan.update(state="cancelled", verdict="inconclusive")
     except RunBudgetExceeded:
         plan.update(state="blocked", verdict="inconclusive", reasonCode="run_timeout", reason="Run time budget expired")
+    except PreflightError as error:
+        plan.update(state="blocked", verdict="inconclusive", reason=str(error), issues=[error.issue])
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         plan.update(state="blocked", verdict="inconclusive", reason=str(error))
     finally:

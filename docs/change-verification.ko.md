@@ -28,11 +28,15 @@ Gradle 모노레포에서는 `python injector.py verify-change init --project SE
 
 검사마다 고유한 `id`와 `kind`를 지정한다. 명령 기반 검사에는 `command.posix`와 `command.windows` 인자 배열, 체크아웃 기준 `reports` XML 패턴, 선택 항목인 `timeoutSeconds`를 지정한다. 실행 전 비어 있는 보고서 경로를 사용한다. Gradle 반복 테스트는 캐시를 끄고 태스크를 다시 실행하도록 설정한다.
 
+`init`은 `gradleRuntime`에 일반적인 wrapper 배포 버전과 `JAVA_HOME` 또는 PATH에서 선택된 실행 Java를 표시한다. wrapper 설정 파일을 읽고 Java를 직접 검사한다. 초안 실행 전에 두 버전이 프로젝트가 지원하는 조합인지 확인한다. JDK를 고정해야 하는 검사는 워커를 시작하는 셸이나 브로커에 `JAVA_HOME`을 설정하고, 다른 필수 입력과 함께 검사 정책의 `environmentInputs`에 추가한다. [Gradle Java 호환성](https://docs.gradle.org/current/userguide/compatibility.html#java_runtime)
+
 워커는 검사별로 Python 런타임과 상속한 환경을 지문화한다. 셸 내부 상태를 나타내는 변수는 제외한다. 검사가 참조하는 변수 범위를 좁히려면 `environmentInputs`에 변수 이름을 한 개 이상 지정한다. 지정된 변수는 모두 있어야 한다. 외부에서 제공하는 JDK, 서비스, 설정이 결과에 영향을 준다면 해당 버전 식별자를 포함한다. 보고서에는 키를 사용한 다이제스트를 남기고 비교 키는 실행 디렉터리에 보관한다. 검사 명령이 로그에 출력하는 값은 별도로 검토한다.
 
 큰 체크아웃에서는 `change_run(checks=[...])` 또는 `verify-change run --check CHECK_ID`로 검토한 모듈 태스크 하나부터 실행한다. `change_evidence` 또는 CLI의 상세 `status`에서 `candidateSnapshotSeconds`와 검사별 `timing`의 `checkoutCount`, `checkoutSeconds`, 전체 `elapsedSeconds`를 확인한다. 검사에 sparse 범위를 지정하지 않으면 매 시도에 전체 Git 트리를 체크아웃한다. 이 측정값으로 개별 Gradle 실행의 제한 시간과 실행 범위를 넓혔을 때의 소요 시간을 가늠한다. `repeat` 지원 검사에서 완료 판단에 증거를 쓰기 전에 반복별 결과를 확인한다.
 
 큰 모노레포에서는 검사 객체에 `"sparseCheckout": ["services/wing", "libs/shared", "gradle", "build-logic"]`처럼 검토한 디렉터리를 지정할 수 있다. 루트와 각 상위 디렉터리의 직속 파일도 포함된다. Gradle wrapper, 공통 모듈, `includeBuild` 및 settings 파일이 요구하는 프로젝트 디렉터리까지 고려해 범위를 정한다. `paths`와 `modules`는 검사 선택에 쓰이며 체크아웃 범위는 `sparseCheckout`에서 정한다.
+
+sparse 검증에는 Git 2.35 이상이 필요하다. `doctor`, 계획, 실행은 PATH에서 선택된 Git을 확인한다. `sparse_git_unsupported`가 반환되면 실행 셸의 PATH 앞에 지원하는 Git을 배치하거나 그 환경에서 Windows 브로커를 갱신한다. 스냅샷은 수정본을 적용하기 전에 cone 모드와 추적 중인 루트 파일을 확인한다. 이 확인 절차가 추가되기 전에 남긴 sparse 증거로 승인하려면 다시 실행한다. [Git 2.35 릴리스 노트](https://github.com/git/git/blob/v2.35.0/Documentation/RelNotes/2.35.0.txt#L70-L71)
 
 기준본과 수정본에 같은 범위를 적용한다. 범위 밖 gitlink는 별도 제외 설정 없이 생략된다. 범위 안 gitlink에는 `excludeGitlinks` 검토 규칙이 적용된다. 선언한 테스트 파일, OpenAPI 문서 또는 확인 가능한 실행 파일이 범위 밖이면 계획을 차단한다. 상세 결과의 `checkoutMode`는 `full`, `sparse`, `mixed` 중 하나다. 각 sparse 결과에는 범위와 `outsideSparseCheckout`이 있어 비교에서 제외된 변경 건수와 최대 50개 경로를 확인할 수 있다. 전체 수정본의 지문은 계속 기록한다.
 

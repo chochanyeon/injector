@@ -16,6 +16,18 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 INJECTOR = ROOT / "injector.py"
+
+
+def sparse_git_available(project):
+    from verifier.change_verification import PreflightError, _sparse_git
+
+    try:
+        _sparse_git(project)
+    except PreflightError:
+        return False
+    return True
+
+
 FIXTURE = """\
 import os
 import json
@@ -694,6 +706,23 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertIn(":custom:test", scoped["command"]["posix"])
         self.assertEqual(scoped["reports"], ["orders/build/test-results/test/TEST-*.xml"])
 
+    def test_init_reports_wrapper_version_and_path_java_without_running_wrapper(self):
+        from verifier import change_onboarding
+
+        for name in ("gradlew", "src/test/java/Test.java", "gradle/wrapper/gradle-wrapper.properties"):
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("distributionUrl=https\\://services.gradle.org/distributions/gradle-8.5-bin.zip\n",
+                            encoding="utf-8")
+        env = {name: value for name, value in os.environ.items() if name != "JAVA_HOME"}
+        with (patch.object(change_onboarding.os, "environ", env),
+              patch.object(change_onboarding, "_java_version", return_value=26),
+              patch.object(change_onboarding.shutil, "which", return_value="java-on-path")):
+            report = change_onboarding.draft_policy(self.project)
+        self.assertEqual(report["gradleRuntime"], {"wrapperVersion": "8.5", "javaSource": "PATH",
+                                                  "javaExecutable": "java-on-path", "javaMajor": 26})
+        self.assertTrue(any("JAVA_HOME" in note for note in report["review"]))
+
     def test_scenario_gate_requires_all_reviewed_cases_in_order(self):
         from verifier import change_verification
 
@@ -1002,6 +1031,8 @@ class ChangeVerificationTest(unittest.TestCase):
     def test_sparse_checkout_materializes_only_reviewed_paths_on_both_sides(self):
         from verifier.change_verification import describe, prepare_run
 
+        if not sparse_git_available(self.project):
+            self.skipTest("Successful cone checkout requires Git 2.35 or newer")
         orders = self.project / "services/orders"
         mobile = self.project / "services/mobile"
         orders.mkdir(parents=True)
@@ -1043,6 +1074,12 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertIn("services/mobile/local.txt", archive.namelist())
         self.assertTrue((mobile / "local.txt").is_file())
         self.assertEqual(self.status_cli(report)[1]["currentness"], "current")
+        evidence = Path(report["evidencePath"]) / "report.json"
+        previous = json.loads(evidence.read_bytes())
+        sparse_git = previous.pop("sparseGit")
+        evidence.write_text(json.dumps(previous), encoding="utf-8")
+        self.assertIn("Sparse checkout support was not verified", self.status_cli(report)[1]["currentnessReason"])
+        evidence.write_text(json.dumps({**previous, "sparseGit": sparse_git}), encoding="utf-8")
         (mobile / "local.txt").write_text("modified after the sparse run", encoding="utf-8")
         self.assertEqual(self.status_cli(report)[1]["currentness"], "stale")
         full = self.check("full", "test", "full", excludeGitlinks=["services/mobile/stray"])
@@ -1061,6 +1098,72 @@ class ChangeVerificationTest(unittest.TestCase):
         self.configure({**check, "sparseCheckout": ["services"]})
         code, report = self.run_cli()
         self.assertEqual((code, report["issues"][0]["code"]), (2, "unreviewed_gitlink"))
+
+    def test_sparse_requires_supported_git_in_doctor_plan_and_worker(self):
+        from verifier import change_verification as verification
+
+        scope = self.project / "service"
+        scope.mkdir()
+        (scope / "input.txt").touch()
+        self.configure(self.check("sparse", "test", "dummy", sparseCheckout=["service"]),
+                       self.check("full", "test", "dummy"))
+        git = verification.git
+        with patch.object(verification, "git", side_effect=lambda project, *args: (
+                b"git version 2.35.0\n" if args == ("--version",) else git(project, *args))):
+            plan = verification.describe(self.project, self.policy, selected=["sparse"])
+        run = verification.prepare_run(self.root / "queued", plan)
+
+        def git_233(project, *args):
+            if args == ("--version",):
+                return b"git version 2.33.0\n"
+            self.assertNotIn("sparse-checkout", args)
+            return git(project, *args)
+
+        with patch.object(verification, "git", git_233):
+            doctor = verification.doctor(self.project, self.policy)
+            self.assertEqual(doctor["state"], "blocked")
+            issue = doctor["issues"][0]
+            self.assertEqual(issue["code"], "sparse_git_unsupported")
+            self.assertEqual(issue["executable"], shutil.which("git"))
+            self.assertEqual(issue["minimumVersion"], "2.35.0")
+            self.assertIn("2.33.0", issue["version"])
+            with self.assertRaisesRegex(verification.PreflightError, "PATH selects"):
+                verification.describe(self.project, self.policy, selected=["sparse"])
+            full = verification.describe(self.project, self.policy, selected=["full"])
+            self.assertEqual([check["id"] for check in full["checks"]], ["full"])
+            report = verification.run_checks(run)
+        self.assertEqual((report["state"], report["issues"][0]["code"], report["results"]),
+                         ("blocked", "sparse_git_unsupported", []))
+
+    def test_sparse_never_executes_with_inactive_cone_or_missing_root_file(self):
+        from verifier import change_verification as verification
+
+        if not sparse_git_available(self.project):
+            self.skipTest("Successful cone setup requires Git 2.35 or newer")
+        scope = self.project / "service"
+        scope.mkdir()
+        (scope / "input.txt").touch()
+        self.configure(self.check("sparse", "test", "dummy", sparseCheckout=["service"]))
+        plan = verification.describe(self.project, self.policy)
+        git = verification.git
+        for cone_enabled, expected in ((False, "sparse_cone_inactive"), (True, "sparse_root_file_missing")):
+            with self.subTest(cone_enabled=cone_enabled):
+                run = verification.prepare_run(self.root / "queued", plan)
+
+                def incomplete_checkout(project, *args):
+                    if not cone_enabled and args[:2] == ("sparse-checkout", "set"):
+                        return b""
+                    output = git(project, *args)
+                    if "checkout" in args:
+                        (project / "runner.py").unlink()
+                    return output
+
+                with (patch.object(verification, "git", incomplete_checkout),
+                      patch.object(verification, "_observe") as observe):
+                    report = verification.run_checks(run)
+                observe.assert_not_called()
+                self.assertNotEqual(report["verdict"], "supported")
+                self.assertEqual(report["results"][0]["issues"][0]["code"], expected)
 
     def test_registry_script_preflight_uses_selected_checkout_and_working_directory(self):
         from test_runtime import free_port
@@ -1096,10 +1199,11 @@ class ChangeVerificationTest(unittest.TestCase):
 
         self.assertEqual(describe(self.project, self.policy)["state"], "planned")
         self.assertEqual(doctor(self.project, self.policy)["state"], "ready")
-        (self.project / "other").mkdir()
-        self.configure({**check, "registry": str(registry), "sparseCheckout": ["other"]})
-        self.assertEqual(doctor(self.project, self.policy)["issues"][0]["code"], "input_outside_sparse_checkout")
-        self.configure({**check, "registry": str(registry), "sparseCheckout": ["examples/inventory"]})
+        if sparse_git_available(self.project):
+            (self.project / "other").mkdir()
+            self.configure({**check, "registry": str(registry), "sparseCheckout": ["other"]})
+            self.assertEqual(doctor(self.project, self.policy)["issues"][0]["code"], "input_outside_sparse_checkout")
+            self.configure({**check, "registry": str(registry), "sparseCheckout": ["examples/inventory"]})
         code, report = self.run_cli()
         self.assertEqual((code, report["verdict"]), (0, "supported"), report)
         (nested / ".gitignore").write_text("service.py\n", encoding="utf-8")
@@ -1180,19 +1284,20 @@ class ChangeVerificationTest(unittest.TestCase):
         self.git("commit", "-qm", "Define sparse input directory")
         fixture, pit = self.mutation_preservation_base(f'<mutations>{pit_mutant("KILLED", 4)}</mutations>')
         detail, architecture = self.architecture_store()
+        sparse = {"sparseCheckout": ["selected"]} if sparse_git_available(self.project) else {}
         self.configure({**self.regression(), "paths": ["orders.txt", "regression_test.py"]},
                        self.check("slow", "test", "slow", paths=["unrelated"]),
                        self.check("keep", "test-preservation", "modules", paths=["unrelated"],
-                                  reports=["*/output.xml"], sparseCheckout=["selected"]),
+                                  reports=["*/output.xml"], **sparse),
                        {**pit, "paths": [fixture.name]},
                        {**architecture, "paths": ["architecture-rules"]},
                        claims=[self.order_claim("order-fix"),
                                {"id": "suite", "description": "Keep module tests", "requiredChecks": ["keep"]},
                                {"id": "strength", "description": "Preserve mutant kills", "requiredChecks": ["pit"]},
                                {"id": "architecture", "description": "Preserve rules", "requiredChecks": ["arch"]}])
-        asyncio.run(self.exercise_stdio(fixture, detail))
+        asyncio.run(self.exercise_stdio(fixture, detail, "sparse" if sparse else "full"))
 
-    async def exercise_stdio(self, mutation_fixture, architecture_detail):
+    async def exercise_stdio(self, mutation_fixture, architecture_detail, checkout_mode):
         from mcp.client.session import ClientSession
         from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -1271,7 +1376,7 @@ class ChangeVerificationTest(unittest.TestCase):
             comparison = await call(client, "change_run", {"base": self.base, "claim_id": "suite"})
             args = {"run_id": comparison["runId"]}
             result = await call(client, "change_status", {**args, "wait_ms": 10000})
-            self.assertEqual(result["checkoutMode"], "sparse")
+            self.assertEqual(result["checkoutMode"], checkout_mode)
             self.assertEqual(result["results"][0]["lostTests"][0]["directory"], "orders")
             gate = await call(client, "change_gate", {**args, "claim_id": "suite", "base": self.base})
             self.assertEqual(gate["verdict"], "needs_attention", gate)

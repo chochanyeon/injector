@@ -78,6 +78,7 @@
 | Verifier 승인과 운영 | 구현 | 실행 입력 지문을 확인하고 서비스 태스크를 제안한다. 전체 실행 시간을 제한하고 범위별 이력 조회와 선택적 정리를 제공한다. | [T-950](work-items/T-950.ko.md) |
 | 모노레포 스냅샷과 registry 실행 경로 | 구현 | 검토 후 지정한 gitlink를 제외하고 registry 기반 프로세스 검사의 실행 파일 누락을 진단한다. | [T-960](work-items/T-960.ko.md) |
 | Verifier sparse checkout | 구현 | 필요한 디렉터리를 검사별로 지정하고 제외된 변경 경로와 체크아웃 시간을 기록한다. | [T-970](work-items/T-970.ko.md) |
+| Sparse checkout 호환성 | 구현 | sparse 검사에 Git 2.35 이상을 요구하고 cone과 루트 파일을 확인한다. Gradle 초안에 실행 JDK를 표시한다. | [T-980](work-items/T-980.ko.md) |
 | 준비 상태와 검증 증거 | 구현 | Podman의 실제 소유권과 상태를 확인한다. 보고서 패턴마다 실행 증거가 필요하다. 이전 버전의 결과는 새로 검증해야 승인한다. | [T-810](work-items/T-810.ko.md) |
 | 실행 복구와 검증 기록의 일관성 | 구현 | 전체 재시작 시 삭제된 노드를 정리한다. 손상된 세션 기록을 별도로 표시한다. 편집기는 상위 registry 변경을 감지하고, Verifier는 정책과 저장된 판정을 검사한다. Windows 워커는 창을 숨겨 실행한다. | [T-820](work-items/T-820.ko.md) |
 | Verifier 실행 복구 | 구현 | CLI와 MCP에서 체크아웃과 정책별로 최근 실행을 조회한다. 승인 시 작업 기준 커밋을 지정할 수 있다. Windows에서 시작 전에 브로커의 저장 경로를 대조한다. | [T-830](work-items/T-830.ko.md) |
@@ -140,7 +141,7 @@
 [T-850](work-items/T-850.ko.md) 에이전트 검증 로드맵의 각 항목을 문서에 명시된 범위로 구현했다.
 
 Wing에서 gitlink 제외 경로를 검토한 뒤 모듈 검사 하나를 다시 실행하고 실제 체크아웃 시간을 기록한다. [T-960](work-items/T-960.ko.md#재개-지점)
-같은 Wing 리비전에서 전체 실행과 검토한 sparse 범위의 결과도 비교한다. [T-970](work-items/T-970.ko.md#재개-지점)
+Wing 현장 보고는 processor 모듈을 다뤘다. 실행 환경에 검토한 JDK를 설정한 뒤 전체 스위트 정책을 실측하고 동일 리비전에서 전체와 sparse 결과를 비교한다. [T-980](work-items/T-980.ko.md#wing-현장-보고와-다음-실행)
 
 - macOS와 Windows에서 같은 로컬 UI를 사용한다. registry 편집은 T-170, 의존성 그래프는 T-180에 기록했다.
 - 독립 샘플에서 등록과 혼합 실행을 확인했다. 업무 모노레포와 macOS IntelliJ에서 같은 흐름을 실제로 확인한다. [T-110](work-items/T-110.ko.md) · [T-120](work-items/T-120.ko.md)

@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from test_change_verification import sparse_git_available
+
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = """\
@@ -77,7 +79,9 @@ class ChangeReductionTests(unittest.TestCase):
         self.commit("Scoped modules")
         self.base = self.git("rev-parse", "HEAD")
         policy = json.loads(self.policy.read_bytes())
-        policy["checks"][0]["sparseCheckout"] = ["selected"]
+        sparse = sparse_git_available(self.project)
+        if sparse:
+            policy["checks"][0]["sparseCheckout"] = ["selected"]
         self.policy.write_text(json.dumps(policy), encoding="utf-8")
         self.write("other/input.txt", "unrelated edit")
         for name, value in (("left.txt", "1"), ("right.txt", "1"), ("z-build.txt", "broken"), ("z-unrelated.txt", "noise")):
@@ -86,7 +90,8 @@ class ChangeReductionTests(unittest.TestCase):
         code, report = self.reduce("files")
         self.assertEqual(code, 0, report)
         self.assertEqual(report["files"], ["left.txt", "right.txt"])
-        self.assertTrue(all("other/input.txt" not in trial["files"] for trial in report["trials"]))
+        if sparse:
+            self.assertTrue(all("other/input.txt" not in trial["files"] for trial in report["trials"]))
         self.assertTrue(report["oneMinimal"])
         self.assertTrue(any(trial["verdict"] == "inconclusive" for trial in report["trials"]))
         self.assertEqual(report["trials"][-1]["verdict"], "expected_failure")

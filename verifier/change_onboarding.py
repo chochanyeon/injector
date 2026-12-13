@@ -1,8 +1,25 @@
 """Draft a Gradle verification policy from source evidence without running builds."""
-from pathlib import PurePosixPath
+import os
+from pathlib import Path, PurePosixPath
 import re
+import shutil
+
+from injector_core.runtime import _java_version
 
 from .change_verification import VerificationError, _git_toplevel, _paths, _relative, git
+
+
+def _gradle_runtime(build):
+    home = os.environ.get("JAVA_HOME")
+    java = str(Path(home) / "bin" / ("java.exe" if os.name == "nt" else "java")) if home else shutil.which("java")
+    properties = build / "gradle/wrapper/gradle-wrapper.properties"
+    version = None
+    if properties.is_file():
+        match = re.search(r"(?m)^\s*distributionUrl\s*=.*?/gradle-([\w.-]+)-(?:bin|all)\.zip\s*$",
+                          properties.read_text(encoding="latin-1"))
+        version = match[1] if match else None
+    return {"wrapperVersion": version, "javaSource": "JAVA_HOME" if home else "PATH",
+            "javaExecutable": java, "javaMajor": _java_version(java) if java else None}
 
 
 def _gradle_task(project, build, module):
@@ -114,7 +131,10 @@ def draft_policy(project, build_root=None, *, task=None):
         "id": "gradle-tests", "kind": "test", "command": command, "timeoutSeconds": 600,
         "reports": [(PurePosixPath(path) / "build/test-results/test/TEST-*.xml").as_posix() for path in sorted(tests)],
     }]}
+    report["gradleRuntime"] = _gradle_runtime(project / selected)
     report["review"] = ["Confirm test tasks and XML locations for the listed modules.",
+                        "Verify the reported Java matches the project's requirements. Set JAVA_HOME in the shell "
+                        "or broker and include it in environmentInputs when the policy requires a pinned JDK.",
                         "Review module dependencies before enabling affected selection.",
                         "Bind behavior claims only after checking what the tests assert."]
     return report
