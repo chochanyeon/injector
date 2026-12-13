@@ -15,7 +15,8 @@ def validate_record(report, run_id, evidence_version):
             not all(isinstance(report.get(key), str) for key in ("head", "policySha256", "candidateSha256", "verdict"))
             or not isinstance(report.get("claims", []), list)
             or any(not isinstance(claim, dict) or "verdict" not in claim for claim in report.get("claims", []))
-            or report.get("evidenceVersion") == evidence_version and not isinstance(report.get("inputSha256"), dict)):
+            or report.get("evidenceVersion") == evidence_version
+            and not all(isinstance(report.get(key), dict) for key in ("inputSha256", "executionInputs"))):
         raise InvalidEvidence("Incomplete verification run record")
 
 
@@ -183,7 +184,8 @@ def check_completion(report, claim_id=None):
     if claim_id is not None:
         decision["claimId"] = claim_id
     if report["state"] != "complete":
-        return {**decision, "reason": report.get("reason", "Verification has not completed")}
+        return {**decision, "reason": report.get("reason", "Verification has not completed"),
+                **({"reasonCode": report["reasonCode"]} if "reasonCode" in report else {})}
     decision["currentness"] = report["currentness"]
     if report["currentness"] != "current":
         return {**decision, "reason": report["currentnessReason"]}
@@ -199,7 +201,7 @@ def check_completion(report, claim_id=None):
 
 
 def compact_status(report):
-    keys = ("schemaVersion", "runId", "state", "verdict", "reason", "currentness", "currentnessReason",
+    keys = ("schemaVersion", "runId", "state", "verdict", "reason", "reasonCode", "currentness", "currentnessReason",
             "checksVerdict", "policyVerdict", "claimVerdict", "recordedVerdict",
             "recordedChecksVerdict", "recordedPolicyVerdict", "recordedClaimVerdict")
     return {**{key: report[key] for key in keys if key in report}, "completedChecks": len(report.get("results", [])),

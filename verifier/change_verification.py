@@ -1,6 +1,7 @@
 """Run repository-defined checks against isolated Git snapshots."""
 from collections import defaultdict
 from contextlib import nullcontext
+from contextvars import ContextVar
 import filecmp
 import hashlib
 import json
@@ -22,8 +23,10 @@ from injector_core.state_io import state_io
 from injector_core.strict_json import decode_json
 
 from .change_architecture import resolved_violations, store_files
+from .change_context import create_key, fingerprint
 from .change_evidence import (InvalidEvidence, check_completion, compact_status, summarize_results,
                               validate_record, validate_results)
+from .change_history import index_run, scoped_runs
 from .change_impact import recommend, validate_impact
 from .change_reports import MAX_REPORT_BYTES, compare_mutations, evaluate_reports
 
@@ -33,7 +36,9 @@ CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-
                "resilience", "scenario", "service-compatibility", "counterexample", "migration", "concurrency"}
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
 REGISTRY_CHECKS = {"scenario", "service-compatibility", "concurrency"}
-EVIDENCE_VERSION = 5
+EVIDENCE_VERSION = 6
+DEFAULT_RUN_TIMEOUT = 3600
+RUN_DEADLINE = ContextVar("verification deadline", default=None)
 
 
 class VerificationError(ValueError):
@@ -41,6 +46,10 @@ class VerificationError(ValueError):
 
 
 class Cancelled(Exception):
+    pass
+
+
+class RunBudgetExceeded(Exception):
     pass
 
 
@@ -65,8 +74,14 @@ def read_json(path):
 
 
 def git(project, *args):
-    proc = subprocess.run(["git", "-C", str(project), *map(str, args)], capture_output=True, timeout=120,
-                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    timeout = min(120, _remaining_budget())
+    try:
+        proc = subprocess.run(["git", "-C", str(project), *map(str, args)], capture_output=True, timeout=timeout,
+                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    except subprocess.TimeoutExpired:
+        if timeout < 120:
+            raise RunBudgetExceeded from None
+        raise
     if proc.returncode:
         raise VerificationError(proc.stderr.decode(errors="replace").strip() or f"Git failed: {args[0]}")
     return proc.stdout
@@ -98,6 +113,9 @@ def load_policy(path, *, body=None):
     content = decode_json(body.decode("utf-8-sig"))
     if not isinstance(content, dict) or type(content.get("schemaVersion")) is not int or content["schemaVersion"] != 1:
         raise VerificationError("Expected change verification policy schemaVersion 1")
+    run_timeout = content.get("runTimeoutSeconds", DEFAULT_RUN_TIMEOUT)
+    if type(run_timeout) is not int or not 1 <= run_timeout <= 86400:
+        raise VerificationError("runTimeoutSeconds must be between 1 and 86400")
     checks = content.get("checks")
     if not isinstance(checks, list) or not checks or len(checks) > 32:
         raise VerificationError("Configure between one and 32 checks")
@@ -111,6 +129,11 @@ def load_policy(path, *, body=None):
         identifiers.add(check_id)
         if not isinstance(kind, str) or kind not in CHECK_TYPES:
             raise VerificationError(f"Unknown check kind for {check_id}")
+        if "environmentInputs" in check:
+            names = check["environmentInputs"]
+            if (not _strings(names) or not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name in names)
+                    or len(set(name.upper() if os.name == "nt" else name for name in names)) != len(names)):
+                raise VerificationError(f"{check_id}: environmentInputs must list distinct environment variable names")
         timeout = check.get("timeoutSeconds", 300)
         minimum = 2 if kind in REPEATED_COMPARISONS else 1
         repeat = check.get("repeat", minimum)
@@ -207,7 +230,7 @@ def load_policy(path, *, body=None):
         claim_ids.add(claim_id)
     modules = content.get("modules", {})
     validate_impact(modules, checks, _relative, _strings)
-    return checks, claims, modules, hashlib.sha256(body).hexdigest()
+    return checks, claims, modules, hashlib.sha256(body).hexdigest(), run_timeout
 
 
 def _git_toplevel(project):
@@ -235,12 +258,16 @@ def doctor(project, policy):
     """Check the configured inputs without invoking build tools or creating a run."""
     project = _checkout_root(project)
     policy = policy.resolve(strict=True)
-    checks, claims, _, digest = load_policy(policy)
+    checks, claims, _, digest, run_timeout = load_policy(policy)
     platform = "windows" if os.name == "nt" else "posix"
     issues = []
     if git(project, "ls-files", "-u"):
         issues.append({"code": "index_conflict", "message": "Resolve Git index conflicts before verification"})
     for check in checks:
+        for name in check.get("environmentInputs", []):
+            if name not in os.environ:
+                issues.append({"code": "missing_execution_input", "check": check["id"], "variable": name,
+                               "message": "Set the declared input in the execution environment"})
         if check["kind"] == "migration" and not shutil.which("podman"):
             issues.append({"code": "executable_unavailable", "check": check["id"], "message": "Add Podman to PATH"})
         if check["kind"] == "architecture":
@@ -272,7 +299,7 @@ def doctor(project, policy):
             "project": str(project), "policySha256": digest, "platform": platform,
             "head": git(project, "rev-parse", "HEAD").decode().strip(),
             "checks": [{"id": item["id"], "kind": item["kind"]} for item in checks],
-            "claims": claims, "issues": issues}
+            "claims": claims, "issues": issues, "runTimeoutSeconds": run_timeout}
 
 
 def _resolve_base(project, base):
@@ -282,7 +309,7 @@ def _resolve_base(project, base):
 def describe(project, policy, base=None, selected=None, claim=None, claim_id=None, affected=False):
     project = _checkout_root(project)
     policy = policy.resolve(strict=True)
-    checks, claims, modules, digest = load_policy(policy)
+    checks, claims, modules, digest, run_timeout = load_policy(policy)
     if affected and selected:
         raise VerificationError("Select affected checks or specify check IDs")
     required = []
@@ -325,7 +352,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
             raise VerificationError("The checkout already matches its upstream baseline. Specify an earlier comparison commit.")
     report = {
         "schemaVersion": 1, "evidenceVersion": EVIDENCE_VERSION,
-        "state": "planned", "project": str(project), "policy": str(policy),
+        "state": "planned", "project": str(project), "policy": str(policy), "runTimeoutSeconds": run_timeout,
         "policySha256": digest, "base": base, "head": head, "inputSha256": _verification_inputs(project, chosen),
         "claim": claim, "claimId": claim_id, "claims": claims,
         "checks": [{"id": check["id"], "kind": check["kind"]} for check in chosen],
@@ -443,6 +470,7 @@ def snapshot(plan, destination=None):
         destination.mkdir()
     digest = hashlib.sha256(head.encode())
     for name in sorted(changed):
+        _remaining_budget()
         source = _inside(project, name)
         if source.is_symlink() or (source.exists() and not source.is_file()):
             raise VerificationError(f"Snapshot requires an ordinary file: {name}")
@@ -460,7 +488,7 @@ def snapshot(plan, destination=None):
     return sorted(changed), digest.hexdigest()
 
 
-def _current_verdict(report):
+def _current_verdict(report, run):
     def stale(reason, currentness="stale"):
         result = {**report, "recordedVerdict": report["verdict"], "verdict": "inconclusive",
                   "currentness": currentness, "currentnessReason": reason}
@@ -485,8 +513,10 @@ def _current_verdict(report):
         body = policy.read_bytes()
         if hashlib.sha256(body).hexdigest() != report["policySha256"]:
             return stale("Verification policy changed")
-        checks, claims, _, _ = load_policy(policy, body=body)
+        checks, claims, _, _, _ = load_policy(policy, body=body)
         selected = validate_results(report, checks, claims)
+        if fingerprint(run, selected) != report.get("executionInputs"):
+            return stale("Execution inputs changed. Run verification again.")
         case_names = {}
         if _verification_inputs(project, selected, case_names=case_names) != report["inputSha256"]:
             return stale("Verification inputs changed")
@@ -543,9 +573,20 @@ def _copy_file(source, destination, name):
     shutil.copy2(original, target)
 
 
+def _remaining_budget():
+    deadline = RUN_DEADLINE.get()
+    if deadline is None:
+        return float("inf")
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RunBudgetExceeded
+    return remaining
+
+
 def _cancelled(run):
     if (run / "cancel").exists():
         raise Cancelled()
+    _remaining_budget()
 
 
 def _stop(process):
@@ -941,7 +982,13 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
         candidate = scratch / "candidate"
         checkout(plan["head"], candidate, overlay, changed)
         observation = InventoryObservation(check["workload"], check.get("timeoutSeconds", 300), lambda: _cancelled(run))
-        result = prepare(candidate, check["target"], check["profile"], registry=check["registry"], observation=observation)
+
+        def checkpoint(event):
+            if event["phase"] in {"planned", "starting", "waiting", "ready", "observing", "reused"}:
+                _cancelled(run)
+
+        result = prepare(candidate, check["target"], check["profile"], registry=check["registry"],
+                         observation=observation, emit=checkpoint)
         evidence = run / check_id
         evidence.mkdir()
         write_json(evidence / "history.json", result)
@@ -1009,17 +1056,22 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
 def run_checks(run):
     report_path = run / "report.json"
     plan = read_json(report_path)
+    if plan["state"] != "queued":
+        return _current_verdict(plan, run)
     plan.update(state="running", results=[])
     write_json(run / "worker.json", {"pid": os.getpid(), "created": psutil.Process().create_time()})
     write_json(report_path, plan)
+    budget = RUN_DEADLINE.set(time.monotonic() + (plan.get("deadlineAt", time.time()) - time.time()))
     try:
         if plan.get("evidenceVersion") != EVIDENCE_VERSION:
             raise VerificationError("The verifier changed after this run was queued. Start a new run.")
-        checks, _, _, digest = load_policy(Path(plan["policy"]))
+        checks, _, _, digest, _ = load_policy(Path(plan["policy"]))
         if digest != plan["policySha256"]:
             raise VerificationError("Policy changed after planning. Start a new run.")
         by_id = {check["id"]: check for check in checks}
-        if _verification_inputs(Path(plan["project"]), [by_id[item["id"]] for item in plan["checks"]]) != plan.get("inputSha256"):
+        selected = [by_id[item["id"]] for item in plan["checks"]]
+        plan["executionInputs"] = fingerprint(run, selected)
+        if _verification_inputs(Path(plan["project"]), selected) != plan.get("inputSha256"):
             raise VerificationError("Verification inputs changed after planning. Start a new run.")
         _cancelled(run)
         checkout = _checkout_runner(Path(plan["project"]))
@@ -1042,6 +1094,8 @@ def run_checks(run):
             with tempfile.TemporaryDirectory(prefix="check-", dir=run) as step:
                 try:
                     result = _verify(check, plan, run, Path(step), overlay=run / "inputs", checkout=timed_checkout)
+                except RunBudgetExceeded:
+                    result = {"verdict": "inconclusive", "reason": "Run time budget expired"}
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     result = {"verdict": "inconclusive", "reason": str(error), **(
                         {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}
@@ -1051,41 +1105,59 @@ def run_checks(run):
                 "checkoutSeconds": round(checkout_seconds, 3),
             }})
             write_json(report_path, plan)
+            _cancelled(run)
         # Publish the cutoff before checking for requests accepted during result collection.
         (run / ".finalizing").touch()
         _cancelled(run)
         plan.update(state="complete", **summarize_results(plan))
     except (Cancelled, KeyboardInterrupt):
         plan.update(state="cancelled", verdict="inconclusive")
+    except RunBudgetExceeded:
+        plan.update(state="blocked", verdict="inconclusive", reasonCode="run_timeout", reason="Run time budget expired")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         plan.update(state="blocked", verdict="inconclusive", reason=str(error))
     finally:
+        RUN_DEADLINE.reset(budget)
         shutil.rmtree(run / "inputs", ignore_errors=True)
     write_json(report_path, plan)
-    return _current_verdict(plan)
+    return _current_verdict(plan, run)
 
 
 def prepare_run(storage, plan, *, save_inputs=False):
     run = storage / uuid4().hex
     run.mkdir(parents=True, mode=0o700)
+    timeout = plan["runTimeoutSeconds"]
+    report = {**plan, "state": "queued", "runId": run.name, "evidencePath": str(run),
+              "deadlineAt": time.time() + timeout, "checkoutMode": "full"}
+    started = time.monotonic()
+    budget = RUN_DEADLINE.set(started + timeout)
     try:
-        started = time.monotonic()
-        changed, fingerprint = snapshot(plan, run / "inputs")
+        create_key(run)
+        changed, candidate = snapshot(plan, run / "inputs")
         snapshot_seconds = round(time.monotonic() - started, 3)
         if plan.get("affectedSelection") and not plan["impact"]["fallback"]:
             project = Path(plan["project"])
             if sorted(_impact_paths(project, plan["base"], plan["head"], changed)) != plan["impact"]["changedPaths"]:
                 raise VerificationError("Changed paths moved during planning. Start a new affected run.")
-        report = {**plan, "state": "queued", "runId": run.name, "evidencePath": str(run),
-                  "changedFiles": changed, "candidateSha256": fingerprint,
-                  "checkoutMode": "full", "candidateSnapshotSeconds": snapshot_seconds}
+        report.update(changedFiles=changed, candidateSha256=candidate, candidateSnapshotSeconds=snapshot_seconds)
         if save_inputs:
             report["candidateInputs"] = {"archive": "candidate-inputs.zip", "deleted": [
                 name for name in changed if not (run / "inputs" / name).is_file()
             ]}
             shutil.make_archive(str(run / "candidate-inputs"), "zip", run / "inputs")
-        write_json(run / "report.json", report)
+        _remaining_budget()
+    except RunBudgetExceeded:
+        shutil.rmtree(run / "inputs", ignore_errors=True)
+        report.update(state="blocked", verdict="inconclusive", reasonCode="run_timeout", reason="Run time budget expired")
     except (OSError, ValueError, subprocess.SubprocessError):
+        shutil.rmtree(run, ignore_errors=True)
+        raise
+    finally:
+        RUN_DEADLINE.reset(budget)
+    try:
+        index_run(run, plan["project"], plan["policy"])
+        write_json(run / "report.json", report)
+    except (OSError, ValueError):
         shutil.rmtree(run, ignore_errors=True)
         raise
     return run
@@ -1093,6 +1165,9 @@ def prepare_run(storage, plan, *, save_inputs=False):
 
 def start_run(storage, plan):
     run = prepare_run(storage, plan)
+    prepared = read_json(run / "report.json")
+    if prepared["state"] != "queued":
+        return prepared
     try:
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         with (run / "worker.log").open("wb") as log:
@@ -1111,7 +1186,7 @@ def start_run(storage, plan):
         shutil.rmtree(run / "inputs", ignore_errors=True)
         write_json(run / "report.json", {**read_json(run / "report.json"), "state": "blocked",
                                         "verdict": "inconclusive", "reason": str(error)})
-    return _current_verdict(read_json(run / "report.json"))
+    return _current_verdict(read_json(run / "report.json"), run)
 
 
 def _read_report(run, project, policy):
@@ -1129,15 +1204,8 @@ def list_runs(storage, project, policy, limit=10):
     """Discover recent run IDs without launching Git or treating saved verdicts as current."""
     if not 1 <= limit <= 50:
         raise VerificationError("Select a run limit from 1 to 50")
-    candidates = []
-    for path in storage.glob("*/report.json"):
-        if re.fullmatch("[0-9a-f]{32}", path.parent.name):
-            try:
-                candidates.append((path.stat().st_mtime_ns, path.parent))
-            except OSError:
-                continue
     runs = []
-    for updated, run in sorted(candidates, reverse=True):
+    for updated, run, _ in scoped_runs(storage, project, policy, read_json):
         try:
             report = _read_report(run, project, policy)
         except (OSError, ValueError, RuntimeError):
@@ -1152,6 +1220,31 @@ def list_runs(storage, project, policy, limit=10):
     return {"schemaVersion": 1, "runs": runs, "hasMore": False}
 
 
+def prune_runs(storage, project, policy, older_than_days, *, confirm=False):
+    if not 1 <= older_than_days <= 36500:
+        raise VerificationError("Select a retention age from 1 to 36500 days")
+    cutoff = time.time_ns() - older_than_days * 86400 * 1_000_000_000
+    removed, candidates = [], []
+    for updated, run, entry in scoped_runs(storage, project, policy, read_json):
+        if updated >= cutoff:
+            continue
+        try:
+            report = _read_report(run, project, policy)
+        except (OSError, ValueError, RuntimeError):
+            continue
+        if report["state"] not in {"complete", "blocked", "cancelled"}:
+            continue
+        candidates.append(run.name)
+        if confirm:
+            if run.resolve() != run or run.parent != storage:
+                raise VerificationError("Run evidence directory is outside the selected storage")
+            shutil.rmtree(run)
+            entry.unlink(missing_ok=True)
+            removed.append(run.name)
+    return {"schemaVersion": 1, "preview": not confirm, "olderThanDays": older_than_days,
+            "runIds": candidates, "removedRunIds": removed}
+
+
 def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
     if not re.fullmatch("[0-9a-f]{32}", run_id):
         raise VerificationError("Invalid verification run ID")
@@ -1160,7 +1253,7 @@ def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
     while True:
         report = _read_report(run, project, policy)
         if report["state"] not in {"queued", "running"}:
-            return _current_verdict(report)
+            return _current_verdict(report, run)
         try:
             worker = read_json(run / "worker.json")
             if type(worker.get("pid")) is not int or worker["pid"] <= 0 or type(worker.get("created")) not in (int, float):
@@ -1172,13 +1265,13 @@ def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
             report = _read_report(run, project, policy)
             if report["state"] in {"queued", "running"}:
                 report.update(state="blocked", verdict="inconclusive", reason="Worker exited. See worker.log.")
-            return _current_verdict(report)
+            return _current_verdict(report, run)
         except psutil.AccessDenied as error:
             raise VerificationError("Cannot verify the worker identity") from error
         if cancel:
             (run / "cancel").touch()
             if (run / ".finalizing").exists():
-                return _current_verdict(_read_report(run, project, policy))
+                return _current_verdict(_read_report(run, project, policy), run)
             return {**report, "cancelRequested": True}
         if time.monotonic() >= deadline:
             return report

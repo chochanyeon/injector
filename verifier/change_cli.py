@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from .change_verification import (compact_status, describe, doctor, gate_run, get_run, list_runs, prepare_run,
+from .change_verification import (compact_status, describe, doctor, gate_run, get_run, list_runs, prepare_run, prune_runs,
                                   run_checks, storage_root)
 
 
@@ -17,11 +17,12 @@ def main(argv):
 
     parser = argparse.ArgumentParser(prog="injector.py verify-change", description=__doc__)
     operations = parser.add_subparsers(dest="action", required=True)
-    for action in ("init", "doctor", "plan", "run", "list", "status", "cancel", "gate", "mcp", "reduce"):
+    for action in ("init", "doctor", "plan", "run", "list", "prune", "status", "cancel", "gate", "mcp", "reduce"):
         command = operations.add_parser(action)
         command.add_argument("--project", type=Path, default=Path.cwd())
         if action == "init":
             command.add_argument("--build-root", help="Gradle build root relative to the checkout")
+            command.add_argument("--task", help="Reviewed Gradle test task for the selected service")
         else:
             command.add_argument("--policy", type=Path, required=True)
         if action in {"plan", "run", "gate"}:
@@ -35,6 +36,9 @@ def main(argv):
             command.add_argument("--save-inputs", action="store_true", help="Keep a ZIP of the uncommitted candidate files")
         if action == "list":
             command.add_argument("--limit", type=int, default=10, help="Recent runs to return (1-50)")
+        if action == "prune":
+            command.add_argument("--older-than-days", type=int, required=True)
+            command.add_argument("--confirm", action="store_true", help="Remove matching terminal evidence directories")
         if action in {"status", "cancel", "gate"}:
             command.add_argument("run_id")
         if action == "gate":
@@ -52,10 +56,10 @@ def main(argv):
         if args.action == "init":
             from .change_onboarding import draft_policy
 
-            report = draft_policy(args.project, args.build_root)
+            report = draft_policy(args.project, args.build_root, task=args.task)
             print(json.dumps(report))
             return int("draftPolicy" not in report)
-        strict = args.action not in {"list", "status", "cancel", "gate"}
+        strict = args.action not in {"list", "prune", "status", "cancel", "gate"}
         project, policy = args.project.resolve(strict=strict), args.policy.resolve(strict=strict)
         if args.action == "doctor":
             report = doctor(project, policy)
@@ -79,6 +83,8 @@ def main(argv):
                 report = run_checks(prepare_run(storage, report, save_inputs=args.save_inputs))
         elif args.action == "list":
             report = list_runs(storage, project, policy, args.limit)
+        elif args.action == "prune":
+            report = prune_runs(storage, project, policy, args.older_than_days, confirm=args.confirm)
         elif args.action == "gate":
             report = gate_run(storage, args.run_id, project, policy, claim_id=args.claim_id, base=args.base)
         else:

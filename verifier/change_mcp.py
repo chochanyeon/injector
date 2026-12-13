@@ -42,10 +42,19 @@ def register_tools(server, project, policy, select_project=None):
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             return {"schemaVersion": 1, "state": "blocked", "reason": str(error)}
 
+    def broker(operation, checkout, **options):
+        from injector_core.sandbox_broker import verifier_in_broker
+
+        return verifier_in_broker(operation, checkout, policy, storage=storage, **options)
+
     @server.tool(annotations=read_only)
     def change_doctor(project: str | None = None) -> dict[str, Any]:
         """Discover checks and claims and diagnose checkout and command availability without starting a build."""
-        return invoke(lambda: doctor(approved_checkout(project), policy))
+        def diagnose():
+            checkout = approved_checkout(project)
+            return broker("doctor", checkout) if os.name == "nt" else doctor(checkout, policy)
+
+        return invoke(diagnose)
 
     @server.tool(annotations=read_only)
     def change_plan(base: str | None = None, claim: str | None = None,
@@ -63,17 +72,20 @@ def register_tools(server, project, policy, select_project=None):
         def start():
             checkout = approved_checkout(project)
             if os.name == "nt":
-                from injector_core.sandbox_broker import start_change_in_broker
-
-                return start_change_in_broker(checkout, policy, storage=storage, base=base, claim=claim, selected=checks,
-                                              claim_id=claim_id, affected=affected)
+                return broker("start", checkout, base=base, claim=claim, selected=checks, claim_id=claim_id, affected=affected)
             return start_run(storage, describe(checkout, policy, base=base, claim=claim, selected=checks,
                                                claim_id=claim_id, affected=affected))
 
         return await asyncio.to_thread(invoke, start)
 
     def status(run_id, project, **options):
-        return invoke(lambda: get_run(storage, run_id, approved_checkout(project), policy, **options))
+        def read():
+            checkout = approved_checkout(project)
+            if os.name == "nt":
+                return broker("status", checkout, run_id=run_id, **options)
+            return get_run(storage, run_id, checkout, policy, **options)
+
+        return invoke(read)
 
     @server.tool(annotations=read_only)
     async def change_list(project: str | None = None, limit: int = 10) -> dict[str, Any]:
@@ -97,7 +109,10 @@ def register_tools(server, project, policy, select_project=None):
                           base: str | None = None) -> dict[str, Any]:
         """Check current policy or claim evidence. Pass the task's base commit to require a matching baseline."""
         def gate():
-            return gate_run(storage, run_id, approved_checkout(project), policy, claim_id=claim_id, base=base)
+            checkout = approved_checkout(project)
+            if os.name == "nt":
+                return broker("gate", checkout, run_id=run_id, claim_id=claim_id, base=base)
+            return gate_run(storage, run_id, checkout, policy, claim_id=claim_id, base=base)
 
         return await asyncio.to_thread(invoke, gate)
 

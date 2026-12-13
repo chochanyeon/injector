@@ -1,10 +1,38 @@
 """Draft a Gradle verification policy from source evidence without running builds."""
 from pathlib import PurePosixPath
+import re
 
 from .change_verification import VerificationError, _git_toplevel, _paths, _relative, git
 
 
-def draft_policy(project, build_root=None):
+def _gradle_task(project, build, module):
+    if module == build:
+        return ":test"
+    name = ":".join(module.relative_to(build).parts)
+    for filename in ("settings.gradle", "settings.gradle.kts"):
+        path = project / build / filename
+        if not path.is_file():
+            continue
+        settings = path.read_text(encoding="utf-8-sig")
+        if re.search(r"\b(?:projectDir|includeFlat|apply)\b", settings):
+            return None
+        for literal in re.finditer(r"^[ \t]*include(?:[ \t]*\(([^()]*)\)|[ \t]+([^\r\n]*?))"
+                                   r"[ \t]*;?[ \t]*(?://[^\r\n]*)?$", settings, re.MULTILINE):
+            arguments = literal[1] if literal[1] is not None else literal[2]
+            entries = arguments.strip().removesuffix(",").split(",")
+            names = []
+            for entry in entries:
+                value = re.fullmatch(r"""\s*(['"])(:?[\w:.-]+)\1\s*""", entry)
+                if value is None:
+                    break
+                names.append(value[2].lstrip(":"))
+            else:
+                if name in names:
+                    return f":{name}:test"
+    return None
+
+
+def draft_policy(project, build_root=None, *, task=None):
     requested = project.resolve(strict=True)
     project = _git_toplevel(requested)
     focus = PurePosixPath(requested.relative_to(project).as_posix())
@@ -41,6 +69,7 @@ def draft_policy(project, build_root=None):
         return report
 
     selected = PurePosixPath(root)
+    scoped = focus != selected and focus.is_relative_to(selected)
     tests = {}
     for name in sorted(files):
         path = PurePosixPath(name)
@@ -53,18 +82,34 @@ def draft_policy(project, build_root=None):
                       if path.parts[index:index + 2] == ("src", "test")), None)
         if match is not None and (project / name).is_file():
             module = PurePosixPath(*path.parts[:match])
+            if scoped and not (module.is_relative_to(focus) or focus.is_relative_to(module) and path.is_relative_to(focus)):
+                continue
             tests.setdefault(str(module), []).append(name)
     report["testSources"] = [{"directory": directory, "count": len(paths), "examples": paths[:3]}
                              for directory, paths in sorted(tests.items())]
     if not tests:
-        report["reason"] = "No conventional test sources found for this build"
+        report["reason"] = "No conventional test sources found in the selected scope"
         return report
 
+    if task is not None and (not scoped or not re.fullmatch(r"(?::[\w.-]+)+", task)):
+        raise VerificationError("Use --task with a qualified Gradle task and a service directory inside the build")
+    if scoped and len(tests) != 1:
+        report["reason"] = "Select one service directory to draft a scoped Gradle policy"
+        return report
+    if scoped:
+        module = PurePosixPath(next(iter(tests)))
+        task = task or _gradle_task(project, selected, module)
+        if task is None:
+            report["reason"] = "Confirm the service's Gradle task and pass its qualified name with --task"
+            return report
+    else:
+        task = "test"
+    report["testTask"] = task
     options = ["-p", root] if root != "." else []
     command = {}
     for platform, wrapper in roots[selected].items():
         executable = f"./{wrapper}" if platform == "posix" else wrapper
-        command[platform] = [executable, *options, "test", "--no-daemon", "--rerun-tasks", "--no-build-cache"]
+        command[platform] = [executable, *options, task, "--no-daemon", "--rerun-tasks", "--no-build-cache"]
     report["draftPolicy"] = {"schemaVersion": 1, "checks": [{
         "id": "gradle-tests", "kind": "test", "command": command, "timeoutSeconds": 600,
         "reports": [(PurePosixPath(path) / "build/test-results/test/TEST-*.xml").as_posix() for path in sorted(tests)],

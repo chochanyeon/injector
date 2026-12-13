@@ -81,7 +81,8 @@ def _request(operation, body=None, *, record=None):
     request = Request(url, json.dumps(body or {}).encode("utf-8"),
                       headers={"Authorization": "Bearer " + record["token"], "Content-Type": "application/json"})
     try:
-        timeout = 300 if operation in ("check", "list", "doctor", "change-start") else 2 if operation == "health" else 6
+        timeout = 300 if operation in ("check", "list", "doctor") or operation.startswith("change-") else (
+            2 if operation == "health" else 6)
         with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             return json.load(response)
     except (OSError, ValueError) as error:
@@ -121,22 +122,23 @@ def mcp_launch(operation, scope, **options):
                 "error": _diagnostic(error, "broker_unavailable"), "diagnostics": {"brokerLog": str(DIAGNOSTICS)}}
 
 
-def start_change_in_broker(project, policy, *, storage, base, claim, selected, claim_id=None, affected=False):
+def verifier_in_broker(operation, project, policy, *, storage, **options):
+    from verifier.change_verification import EVIDENCE_VERSION, doctor
+
     record = _record()
-    if record is None:
+    if record is None and operation == "doctor":
+        return doctor(project, policy)
+    if record is None and operation == "start":
         _manage("start", automatic=True)
         record = _record()
-    if not record or "verifierStorage" not in record:
+    if record is None:
+        raise SandboxError("broker_unavailable", "Start the broker from the intended verification environment")
+    if record.get("verifierEvidenceVersion") != EVIDENCE_VERSION or "verifierStorage" not in record:
         raise SandboxError("broker_refresh_required", "Refresh the broker with injector.py sandbox broker refresh")
     if storage != Path(record["verifierStorage"]):
         raise SandboxError("broker_storage_mismatch", "Set the same absolute INJECTOR_VERIFIER_DATA for MCP and the "
                            "broker, then run injector.py sandbox broker refresh")
-    payload = {"project": str(project), "policy": str(policy), "base": base, "claim": claim, "selected": selected}
-    if claim_id is not None:
-        payload["claim_id"] = claim_id
-    if affected:
-        payload["affected"] = affected
-    return _request("change-start", payload, record=record)
+    return _request(f"change-{operation}", {"project": str(project), "policy": str(policy), **options}, record=record)
 
 
 def _serve():
@@ -160,7 +162,8 @@ def _serve():
                 result = {"status": "stopped"}
             elif self.path == "/health":
                 result = _public_status("running", record)
-            elif self.path in ("/start", "/check", "/restart", "/restart-target", "/list", "/doctor", "/change-start"):
+            elif self.path in ("/start", "/check", "/restart", "/restart-target", "/list", "/doctor",
+                               "/change-start", "/change-doctor", "/change-status", "/change-gate"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 0 < size <= 16384:
@@ -168,12 +171,19 @@ def _serve():
                     data = json.loads(self.rfile.read(size))
                     if self.path in ("/start", "/restart", "/restart-target"):
                         data["launch_source"] = "broker"
-                    if self.path == "/change-start":
-                        from verifier.change_verification import describe, start_run, storage_root
+                    if self.path.startswith("/change-"):
+                        from verifier.change_verification import describe, doctor, gate_run, get_run, start_run, storage_root
 
                         try:
-                            plan = describe(Path(data.pop("project")), Path(data.pop("policy")), **data)
-                            result = start_run(storage_root(), plan)
+                            project, policy = Path(data.pop("project")), Path(data.pop("policy"))
+                            storage = storage_root()
+                            if self.path == "/change-start":
+                                result = start_run(storage, describe(project, policy, **data))
+                            elif self.path == "/change-doctor":
+                                result = doctor(project, policy)
+                            else:
+                                action = gate_run if self.path == "/change-gate" else get_run
+                                result = action(storage, data.pop("run_id"), project, policy, **data)
                         except (OSError, ValueError, subprocess.SubprocessError) as error:
                             result = {"schemaVersion": 1, "state": "blocked", "reason": str(error)}
                     else:
@@ -194,12 +204,13 @@ def _serve():
                 self.server.shutdown()
 
     with LoopbackHTTPServer(("127.0.0.1", 0), Handler) as server:
-        from verifier.change_verification import storage_root
+        from verifier.change_verification import EVIDENCE_VERSION, storage_root
 
         metadata = _runtime_metadata()
         metadata["launchSource"] = launch_source
         record = {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
-                  "port": server.server_port, "token": token, "runtime": metadata, "verifierStorage": str(storage_root())}
+                  "port": server.server_port, "token": token, "runtime": metadata, "verifierStorage": str(storage_root()),
+                  "verifierEvidenceVersion": EVIDENCE_VERSION}
         _write(RECORD, record)
         print(f"Broker start pid={os.getpid()} revision={metadata['revision']}", file=sys.stderr, flush=True)
         server.serve_forever()

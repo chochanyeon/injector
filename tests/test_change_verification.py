@@ -85,6 +85,11 @@ if mode == "architecture":
 if mode == "slow":
     from time import sleep
     sleep(60)
+if mode == "context":
+    ok = os.environ.get("VERIFIER_TEST_MODE") == "ready"
+    case = "" if ok else "<failure/>"
+    report.write_text(f'<testsuite><testcase classname="DependencyTest" name="accepts">{case}</testcase></testsuite>')
+    raise SystemExit(not ok)
 if mode == "modules":
     count = int(Path("orders.txt").read_text())
     for module, copies in (("orders", count), ("other", 3 - count)):
@@ -663,6 +668,31 @@ class ChangeVerificationTest(unittest.TestCase):
         plan = json.loads(subprocess.check_output([sys.executable, *self.cli("plan")], text=True, timeout=15))
         self.assertEqual(plan["checks"], [{"id": "gradle-tests", "kind": "test"}])
 
+    def test_init_limits_reports_to_the_service_and_requires_review_for_dynamic_mapping(self):
+        from verifier.change_onboarding import draft_policy
+
+        for name in ("gradlew", "orders/src/test/java/OrdersTest.java", "catalog/src/test/java/CatalogTest.java"):
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        settings = self.project / "settings.gradle"
+        settings.write_text("include 'orders', 'catalog'\n", encoding="utf-8")
+        service = self.project / "orders"
+        scoped = draft_policy(service)["draftPolicy"]["checks"][0]
+        self.assertEqual(scoped["reports"], ["orders/build/test-results/test/TEST-*.xml"])
+        self.assertIn(":orders:test", scoped["command"]["posix"])
+
+        settings.write_text('include(\n  ":orders",\n  ":catalog",\n)\n', encoding="utf-8")
+        self.assertEqual(draft_policy(service)["testTask"], ":orders:test")
+
+        settings.write_text("include(':custom')\nproject(':custom').projectDir = file('orders')\n", encoding="utf-8")
+        report = draft_policy(service)
+        self.assertNotIn("draftPolicy", report)
+        self.assertIn("--task", report["reason"])
+        scoped = draft_policy(service, task=":custom:test")["draftPolicy"]["checks"][0]
+        self.assertIn(":custom:test", scoped["command"]["posix"])
+        self.assertEqual(scoped["reports"], ["orders/build/test-results/test/TEST-*.xml"])
+
     def test_scenario_gate_requires_all_reviewed_cases_in_order(self):
         from verifier import change_verification
 
@@ -778,6 +808,8 @@ class ChangeVerificationTest(unittest.TestCase):
                 self.assertEqual((result["status"], result["changeDiagnostics"]["state"]), ("blocked", "blocked"))
 
     def test_list_recovers_only_scoped_runs_without_approving_historical_evidence(self):
+        from verifier import change_verification as verification
+
         self.configure(self.check("orders", "test", "dummy"))
         status, report = self.run_cli()
         self.assertEqual(status, 0, report)
@@ -807,10 +839,85 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(result["runs"][1]["base"], self.base)
         self.assertNotIn("verdict", result["runs"][1])
         self.assertNotIn("results", result["runs"][1])
+        with patch.object(verification, "read_json", wraps=verification.read_json) as read:
+            verification.list_runs(storage, self.project, self.policy, limit=1)
+        self.assertEqual(read.call_count, 2)
+        newer = verification.prepare_run(storage, verification.describe(self.project, self.policy))
+        indexed = verification.list_runs(storage, self.project, self.policy)
+        self.assertIn(newer.name, {item["runId"] for item in indexed["runs"]})
         self.assertEqual(self.status_cli(report)[1]["currentness"], "stale")
         invalid = subprocess.run([sys.executable, *self.cli("list", "--limit", "51")],
                                  env=self.env, capture_output=True, text=True, timeout=15)
         self.assertEqual((invalid.returncode, json.loads(invalid.stdout)["state"]), (2, "blocked"))
+
+    def test_gate_rejects_changed_execution_inputs_and_uses_declared_scope(self):
+        for fields in ({}, {"environmentInputs": ["VERIFIER_TEST_MODE"]}):
+            with self.subTest(fields=fields):
+                self.configure(self.check("dependency", "test", "context", **fields))
+                self.env["VERIFIER_TEST_MODE"] = "ready"
+                code, report = self.run_cli()
+                self.assertEqual(code, 0, report)
+                self.assertNotIn('"ready"', json.dumps(report))
+
+                def gate(**environment):
+                    result = subprocess.run([sys.executable, *self.cli("gate", report["runId"])],
+                                            env={**self.env, **environment}, capture_output=True, text=True, timeout=15)
+                    return result.returncode, json.loads(result.stdout)
+
+                self.assertEqual(gate()[0], 0)
+                self.assertEqual(gate(VERIFIER_UNRELATED="changed")[0], int(not fields))
+                code, changed = gate(VERIFIER_TEST_MODE="unavailable")
+                self.assertEqual((code, changed["currentness"], changed["verdict"]), (1, "stale", "needs_attention"))
+                self.env["VERIFIER_TEST_MODE"] = "unavailable"
+                code, fresh = self.run_cli()
+                self.assertEqual((code, fresh["results"][0]["verdict"]), (1, "failed"))
+        self.env.pop("VERIFIER_TEST_MODE")
+        code, missing = gate()
+        self.assertEqual((code, missing["currentness"]), (1, "unknown"))
+        self.assertIn("VERIFIER_TEST_MODE", missing["reason"])
+
+    def test_run_budget_preserves_completed_checks_and_stops_scheduling(self):
+        self.configure(self.check("first", "test", "dummy"), self.check("slow", "test", "slow"),
+                       self.check("unstarted", "test", "dummy"))
+        content = json.loads(self.policy.read_bytes())
+        self.policy.write_text(json.dumps({**content, "runTimeoutSeconds": 5}), encoding="utf-8")
+        code, report = self.run_cli()
+        self.assertEqual((code, report["state"], report["reasonCode"]), (1, "blocked", "run_timeout"), report)
+        self.assertEqual([(item["id"], item["verdict"]) for item in report["results"]],
+                         [("first", "passed"), ("slow", "inconclusive")])
+        run = Path(report["evidencePath"])
+        self.assertTrue((run / "slow-1/output.log").is_file())
+        self.assertFalse((run / "inputs").exists())
+        self.assertFalse(list(run.glob("check-*")))
+
+    def test_prune_previews_and_removes_only_old_terminal_runs_in_scope(self):
+        from verifier import change_verification as verification
+
+        self.configure(self.check("orders", "test", "dummy"))
+        code, report = self.run_cli()
+        self.assertEqual(code, 0, report)
+        run = Path(report["evidencePath"])
+        recent = verification.prepare_run(run.parent, verification.describe(self.project, self.policy))
+        for path in (run / "report.json", recent / "report.json"):
+            os.utime(path, (1000000000, 1000000000))
+        outside = run.parent / ("1" * 32)
+        outside.mkdir()
+        (outside / "report.json").write_text(json.dumps({**report, "runId": outside.name,
+                                                        "policy": str(self.root / "other.json")}), encoding="utf-8")
+        os.utime(outside / "report.json", (1000000000, 1000000000))
+
+        def prune(*options):
+            output = subprocess.check_output([sys.executable, *self.cli("prune", "--older-than-days", "30", *options)],
+                                             env=self.env, text=True, timeout=15)
+            return json.loads(output)
+
+        self.assertEqual(prune()["runIds"], [run.name])
+        self.assertTrue(run.is_dir())
+        self.assertEqual(prune("--confirm")["removedRunIds"], [run.name])
+        self.assertFalse(run.exists())
+        self.assertTrue(recent.is_dir())
+        self.assertTrue(outside.is_dir())
+        self.assertEqual(prune("--confirm")["removedRunIds"], [])
 
     def test_cancellation_during_last_result_collection_prevents_approval(self):
         from verifier import change_verification as verification
@@ -960,8 +1067,9 @@ class ChangeVerificationTest(unittest.TestCase):
             started = broker("start")
             self.assertEqual(started["status"], "running", started)
             self.addCleanup(broker, "stop")
+        client_env = self.env if os.name != "nt" else {**self.env, "VERIFIER_TEST_MCP_CLIENT": "client-only"}
         parameters = StdioServerParameters(command=sys.executable, args=[str(entry), *self.cli("mcp")[1:]],
-                                            env=self.env, cwd=str(entry.parent))
+                                            env=client_env, cwd=str(entry.parent))
 
         async def call(client, tool, arguments):
             result = await asyncio.wait_for(client.call_tool(tool, arguments), timeout=25)

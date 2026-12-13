@@ -24,11 +24,15 @@ Codex CLI에서는 `codex mcp add verifier -- <command> <args...>`에 생성된 
 
 ## 정책
 
-Gradle 모노레포에서는 `python injector.py verify-change init --project SERVICE_DIRECTORY`로 시작한다. 서비스 디렉터리의 래퍼를 우선하고, 이어서 하위 디렉터리의 래퍼와 가장 가까운 상위 빌드를 찾는다. 후보가 여럿이면 `buildRootCount`에 전체 수를, `buildRoots`에 최대 8개 경로를 표시한다. Git 루트 기준 상대 경로를 `--build-root`에 넘겨 원하는 빌드를 선택할 수 있다. 응답의 `project`는 `doctor`, `run`, MCP에 사용할 Git 루트다. `draftPolicy`의 소스 세트, 테스트 태스크와 XML 경로를 확인한 뒤 정책을 저장한다. 플러그인의 `initialize-verifier-policy` 스킬이 검토와 PIT, 서비스 시나리오, 의존성 추가를 안내한다.
+Gradle 모노레포에서는 `python injector.py verify-change init --project SERVICE_DIRECTORY`로 시작한다. 서비스 디렉터리의 래퍼를 우선하고, 이어서 하위 디렉터리의 래퍼와 가장 가까운 상위 빌드를 찾는다. 후보가 여럿이면 `buildRootCount`에 전체 수를, `buildRoots`에 최대 8개 경로를 표시한다. Git 루트 기준 상대 경로를 `--build-root`에 넘겨 빌드를 선택한다. 상위 빌드에 포함된 서비스에서는 해당 서비스의 보고서만 담고, 일반적인 Gradle 설정 선언에서 모듈을 확인하면 모듈 경로를 포함한 태스크를 제안한다. 사용자 지정 경로는 태스크를 확인한 뒤 `--task :orders:test`처럼 직접 지정한다. 빌드 전체 초안은 체크아웃 또는 빌드 디렉터리에서 생성한다. 응답의 `project`는 `doctor`, `run`, MCP에 사용할 Git 루트다. 초안의 소스 세트, 테스트 태스크와 XML 경로를 확인한 뒤 정책을 저장한다. 플러그인의 `initialize-verifier-policy` 스킬이 검토와 PIT, 서비스 시나리오, 의존성 추가를 안내한다.
 
 검사마다 고유한 `id`와 `kind`를 지정한다. 명령 기반 검사에는 `command.posix`와 `command.windows` 인자 배열, 체크아웃 기준 `reports` XML 패턴, 선택 항목인 `timeoutSeconds`를 지정한다. 실행 전 비어 있는 보고서 경로를 사용한다. Gradle 반복 테스트는 캐시를 끄고 태스크를 다시 실행하도록 설정한다.
 
+워커는 검사별로 Python 런타임과 상속한 환경을 지문화한다. 셸 내부 상태를 나타내는 변수는 제외한다. 검사가 참조하는 변수 범위를 좁히려면 `environmentInputs`에 변수 이름을 한 개 이상 지정한다. 지정된 변수는 모두 있어야 한다. 외부에서 제공하는 JDK, 서비스, 설정이 결과에 영향을 준다면 해당 버전 식별자를 포함한다. 보고서에는 키를 사용한 다이제스트를 남기고 비교 키는 실행 디렉터리에 보관한다. 검사 명령이 로그에 출력하는 값은 별도로 검토한다.
+
 큰 체크아웃에서는 `change_run(checks=[...])` 또는 `verify-change run --check CHECK_ID`로 검토한 모듈 태스크 하나부터 실행한다. `change_evidence` 또는 CLI의 상세 `status`에서 `candidateSnapshotSeconds`와 검사별 `timing`의 `checkoutCount`, `checkoutSeconds`, 전체 `elapsedSeconds`를 확인한다. Gradle 모듈 하나만 실행해도 각 시도는 새 전체 Git 트리를 준비한다. 이 측정값으로 개별 Gradle 실행의 제한 시간과 실행 범위를 넓혔을 때의 소요 시간을 가늠한다. `repeat` 지원 검사에서 완료 판단에 증거를 쓰기 전에 반복별 결과를 확인한다.
+
+정책 최상위의 `runTimeoutSeconds`로 수정본 스냅샷을 시작할 때부터 전체 실행 시간을 제한한다. 기본값은 3600초이고 1~86400초를 지정할 수 있다. 시간이 지나면 관리 명령을 중단하고 이후 검사를 시작하지 않는다. 모은 증거를 보존하고 `reasonCode: run_timeout`을 반환한다. 서비스가 사용한 자원을 정리하는 작업은 제한 시간 이후까지 이어질 수 있다.
 
 각 보고서 패턴에서 새 XML에 기록된 JUnit 테스트 실행 또는 PIT 변이를 하나 이상 확인해야 한다. 건너뛴 테스트나 빈 보고서만 있으면 판정을 보류한다. 여러 패턴에 일치하는 파일은 한 번만 집계한다. 필수 모듈마다 별도 패턴을 지정한다. 여러 모듈을 한 와일드카드로 지정하면 일부 모듈의 보고서가 빠져도 패턴에 일치할 수 있다.
 
@@ -94,13 +98,15 @@ python3 /path/to/injector/injector.py verify-change run --project /path/to/proje
 
 `BASE_COMMIT`에는 작업 기준 커밋이나 PR의 병합 기준을 넣는다. 생략하면 비교 검사는 upstream과의 병합 기준을 사용한다. `plan`으로 검사 구성을 확인하고, 검사를 좁힐 때 `--check CHECK_ID`를 반복 지정한다. CI도 같은 명령을 실행하고 `evidencePath`의 실행 기록을 보존할 수 있다. 병합 검사에는 검토된 정책 버전을 사용한다.
 
-깨끗한 체크아웃을 추적 브랜치에 이미 푸시했다면 변경 전 기준 커밋을 지정한다. 완료 보고에서 `change_evidence`나 CLI `status`로 현재 변경에 증거가 적용되는지 확인한다. HEAD, 작업 트리, 정책 또는 기록한 시나리오 구성이 바뀌면 현재 판정을 보류한다. 상세·간결 응답은 기존 판정을 `recordedVerdict`에 남긴다. 검사·정책·동작별 판정이 있으면 각각 `recordedChecksVerdict`, `recordedPolicyVerdict`, `recordedClaimVerdict`에 남긴다. 증거 형식 버전 5 이전 기록으로 승인하려면 검증을 다시 실행해야 한다. 버전 5는 JUnit 스위트의 실패·오류 합계를 개별 테스트 기록으로 뒷받침할 수 있는지 검사한다. 시나리오 구성에는 스위트와 케이스, registry와 등록된 노드 파일이 포함된다. 실행 환경이나 인프라 상태가 달라지면 다시 검사한다.
+깨끗한 체크아웃을 추적 브랜치에 이미 푸시했다면 변경 전 기준 커밋을 지정한다. 완료 보고에서 `change_evidence`나 CLI `status`로 증거가 적용되는지 확인한다. HEAD, 작업 트리, 정책, 기록한 시나리오 구성 또는 실행 입력 지문이 바뀌면 현재 판정을 보류한다. 상세·간결 응답은 기존 판정을 `recordedVerdict`에 남긴다. 검사·정책·동작별 판정이 있으면 각각 `recordedChecksVerdict`, `recordedPolicyVerdict`, `recordedClaimVerdict`에 남긴다. 버전 6 이전 증거로 승인하려면 검증을 다시 실행한다. 시나리오 구성에는 스위트와 케이스, registry와 등록된 노드 파일이 포함된다. 선언한 입력으로 추적하지 않는 외부 인프라가 달라지면 다시 검사한다.
 
 재연결 후 실행 ID를 모르면 `change_list(project=...)` 또는 아래 명령으로 찾는다. 체크아웃과 정책 경로가 모두 일치하는 보고서를 최근 수정 순으로 보여주며 읽을 수 없는 기록은 건너뛴다. 기본 10건이며 `hasMore`가 참이면 최대 50건까지 조회할 수 있다. 기준 커밋, 검사 목록과 동작 ID가 작업과 일치하는지 확인한다. `recordedState`는 마지막으로 저장된 상태이므로 현재 상태는 `change_status`로 조회한다.
 
 ```sh
 python3 /path/to/injector/injector.py verify-change list --project /path/to/project --policy /path/to/policy.json --limit 10
 ```
+
+첫 조회나 정리에서 기존 기록의 인덱스를 만든다. 이후에는 선택한 체크아웃과 정책의 인덱스를 사용한다. `verify-change prune --project PROJECT --policy POLICY --older-than-days 30`으로 오래된 종료 기록을 미리 본다. ID를 확인하고 `--confirm`을 추가하면 해당 증거 디렉터리를 제거한다. 대기 또는 실행 중인 기록은 제외한다. 보존 기간은 프로젝트에 맞게 지정한다.
 
 Windows에서 브로커와 MCP의 저장 경로가 다르면 양쪽 환경에서 `INJECTOR_VERIFIER_DATA`를 같은 절대 경로로 지정한다. 설정한 셸에서 `python injector.py sandbox broker refresh`를 실행한다. 업데이트 전부터 실행 중인 브로커도 갱신한다.
 

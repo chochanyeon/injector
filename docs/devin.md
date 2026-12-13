@@ -49,4 +49,6 @@ Add one or more `--project-root <directory>` entries to approve alternate checko
 
 `sandbox_doctor` and `sandbox broker status` compare the running broker's startup revision with the current Injector checkout. If `stale: true`, run the returned `refreshCommand` from the intended shell. A null value means a revision was unavailable.
 
+On Windows, Verifier MCP reads run status and gates through the same broker that starts the worker. Refresh an older broker before using evidence version 6. Start the broker from the environment you intend to verify.
+
 If `sandbox_capabilities` or `sandbox_doctor` reports `changeVerification.configured: false`, draft and review a [verification policy](change-verification.md). Regenerate the existing entry with the same flags and `--change-policy POLICY`. If the sandbox entry uses a service directory as its default project, generate a separate Verifier entry with `--change-only --mcp-config --project GIT_ROOT --change-policy POLICY`. Merge the generated entry on the machine where Devin runs, reconnect, and use `change_doctor` to check the policy before starting a run.

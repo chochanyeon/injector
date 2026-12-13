@@ -63,7 +63,7 @@ def reduce_change(project, policy, base, check_id, mode, max_trials, output):
     if not 4 <= max_trials <= 128:
         raise VerificationError("maxTrials must be between 4 and 128")
     plan = describe(project, policy, base=base, selected=[check_id])
-    checks, _, _, digest = load_policy(policy)
+    checks, _, _, digest, _ = load_policy(policy)
     check = next(item for item in checks if item["id"] == check_id)
     if check["kind"] != "regression" or digest != plan["policySha256"]:
         raise VerificationError("Reduction needs one stable regression check and its assertion signature")
