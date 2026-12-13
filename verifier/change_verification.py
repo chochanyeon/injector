@@ -30,7 +30,7 @@ from .change_reports import MAX_REPORT_BYTES, compare_mutations, evaluate_report
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-preservation", "architecture",
-               "resilience", "scenario", "service-compatibility", "counterexample"}
+               "resilience", "scenario", "service-compatibility", "counterexample", "migration"}
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
 REGISTRY_CHECKS = {"scenario", "service-compatibility"}
 EVIDENCE_VERSION = 5
@@ -150,6 +150,12 @@ def load_policy(path, *, body=None):
             if not _strings([check.get(key) for key in ("property", "replayTest", "failureContains", "counterexample")]):
                 raise VerificationError(f"{check_id}: configure property, replayTest, failureContains and counterexample")
             _relative(check["counterexample"])
+        if kind == "migration":
+            if not _strings([check.get(key) for key in ("baselineVersion", "candidateVersion", "schemaReport")]):
+                raise VerificationError(f"{check_id}: configure baselineVersion, candidateVersion and schemaReport")
+            if check["baselineVersion"] == check["candidateVersion"]:
+                raise VerificationError(f"{check_id}: configure distinct migration versions")
+            _relative(check["schemaReport"])
         if kind == "regression":
             if not _strings(check.get("testFiles")) or not _strings([check.get("test"), check.get("failureContains")]):
                 raise VerificationError(f"{check_id}: configure testFiles, test and failureContains")
@@ -221,6 +227,8 @@ def doctor(project, policy):
     if git(project, "ls-files", "-u"):
         issues.append({"code": "index_conflict", "message": "Resolve Git index conflicts before verification"})
     for check in checks:
+        if check["kind"] == "migration" and not shutil.which("podman"):
+            issues.append({"code": "executable_unavailable", "check": check["id"], "message": "Add Podman to PATH"})
         if check["kind"] == "architecture":
             try:
                 _architecture_files(project, check)
@@ -290,7 +298,8 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
         if check["kind"] == "counterexample" and platform not in check["replayCommand"]:
             raise VerificationError(f"{check['id']}: no replayCommand configured for {platform}")
-    needs_base = any(check["kind"] in REPEATED_COMPARISONS | REGISTRY_CHECKS | {"test-preservation", "counterexample"}
+    needs_base = any(check["kind"] in REPEATED_COMPARISONS | REGISTRY_CHECKS
+                     | {"test-preservation", "counterexample", "migration"}
                      for check in chosen)
     if needs_base and not base:
         try:
@@ -847,6 +856,63 @@ def _verify_counterexample(check, plan, run, scratch, overlay, command, replay_c
     return {**result, "verdict": "failed", "reproduction": "introduced" if before == "passed" else "pre-existing"}
 
 
+def _verify_migration(check, plan, run, scratch, overlay, command, checkout):
+    from .migration_verification import PHASES, disposable_database, migration_state
+
+    evidence = run / check["id"]
+    evidence.mkdir()
+    result = {"verdict": "inconclusive", "phases": [], "evidence": check["id"]}
+
+    def record(state):
+        result["cleanup"] = state["cleanup"]
+        write_json(evidence / "database.json", state)
+
+    try:
+        with disposable_database(lambda: _cancelled(run), record) as env:
+            for phase in PHASES:
+                _cancelled(run)
+                path = scratch / phase
+                if phase in {"baseline", "baseline-client"}:
+                    checkout(plan["base"], path)
+                else:
+                    checkout(plan["head"], path, overlay, plan["changedFiles"])
+                summary = _inside(path, check["schemaReport"])
+                if summary.exists() or summary.is_symlink():
+                    raise VerificationError("Migration schema report exists before the phase")
+                observation = _observe(check, path, run, f"{check['id']}-{phase}", command,
+                                       env={**env, "VERIFIER_MIGRATION_PHASE": phase})
+                observation.pop("_tests", None)
+                result["phases"].append({"phase": phase, **observation})
+                if phase in {"baseline", "upgrade"} and observation["verdict"] != "passed":
+                    break
+                if phase in {"baseline", "upgrade"}:
+                    summary = _inside(path, check["schemaReport"])
+                    if summary.is_symlink() or not summary.is_file() or summary.stat().st_size > 16 * 1024:
+                        raise VerificationError("Missing or invalid migration schema report")
+                    state = migration_state(read_json(summary))
+                    result[phase] = state
+                    write_json(evidence / f"{phase}.json", state)
+                    if phase == "baseline" and (state["version"] != check["baselineVersion"]
+                                                or not any(state["rows"].values())
+                                                or not all(state["invariants"].values())):
+                        break
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return {**result, "reason": str(error)}
+    before, after = result.get("baseline"), result.get("upgrade")
+    if before is None or before["version"] != check["baselineVersion"] or not any(before["rows"].values()) \
+            or not all(before["invariants"].values()):
+        return {**result, "reason": "The populated baseline was not established"}
+    verdicts = {phase["verdict"] for phase in result["phases"]}
+    if "failed" in verdicts:
+        return {**result, "verdict": "failed"}
+    if after is not None and (after["version"] != check["candidateVersion"] or before["rows"] != after["rows"]
+                              or before["invariants"] != after["invariants"]):
+        return {**result, "verdict": "failed", "reason": "Schema version, row counts or invariants differ"}
+    if len(result["phases"]) == len(PHASES) and verdicts == {"passed"} and result["cleanup"] == "removed":
+        result["verdict"] = "passed"
+    return result
+
+
 def _verify(check, plan, run, scratch, *, overlay, checkout):
     check_id = check["id"]
     changed = plan["changedFiles"]
@@ -880,6 +946,8 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
         ]}
     platform = "windows" if os.name == "nt" else "posix"
     command = check["command"][platform]
+    if kind == "migration":
+        return _verify_migration(check, plan, run, scratch, overlay, command, checkout)
     if kind == "counterexample":
         return _verify_counterexample(check, plan, run, scratch, overlay, command, check["replayCommand"][platform], checkout)
     if kind == "test-preservation":

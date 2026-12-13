@@ -1,0 +1,15 @@
+plugins { id 'java' }
+
+repositories { mavenCentral() }
+
+dependencies {
+    testImplementation 'org.flywaydb:flyway-core:11.13.0'
+    testImplementation 'org.flywaydb:flyway-database-postgresql:11.13.0'
+    testRuntimeOnly 'org.postgresql:postgresql:42.7.5'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testImplementation 'com.fasterxml.jackson.core:jackson-databind:2.19.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+}
+
+tasks.withType(JavaCompile).configureEach { options.release = 17 }
+test { useJUnitPlatform() }

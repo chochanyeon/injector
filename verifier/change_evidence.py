@@ -29,6 +29,18 @@ def _consistent_success(check, result):
         return (result["verdict"] == "passed" and generation["verdict"] == "passed"
                 and generation["exitCode"] == 0 and generation["test"] == check["property"]
                 and generation["observation"] == "passed" and "counterexample" not in result)
+    if kind == "migration":
+        from .migration_verification import PHASES, migration_state
+
+        before, after = (migration_state(result[key]) for key in ("baseline", "upgrade"))
+        phases = result["phases"]
+        return (result["verdict"] == "passed" and result["cleanup"] == "removed"
+                and before["version"] == check["baselineVersion"] and after["version"] == check["candidateVersion"]
+                and before["rows"] == after["rows"] and any(before["rows"].values())
+                and before["invariants"] == after["invariants"] and all(before["invariants"].values())
+                and tuple(item["phase"] for item in phases) == PHASES
+                and all(item["verdict"] == "passed" and item["exitCode"] == 0 and item["executed"] > 0
+                        and item["failedTests"] == [] for item in phases))
     if kind == "service-compatibility":
         from .service_compatibility import PAIRINGS
 
@@ -103,7 +115,7 @@ def validate_results(report, checks, claims):
         if not expected or expected != report["checks"] or completed != expected:
             raise InvalidEvidence("Verification results do not match the selected checks. Run verification again.")
         for check, result in zip(selected, report["results"]):
-            if check["kind"] in {"test-preservation", "mutation-preservation", "counterexample"} and not report.get("base"):
+            if check["kind"] in {"test-preservation", "mutation-preservation", "counterexample", "migration"} and not report.get("base"):
                 raise InvalidEvidence("Missing preservation baseline")
             if result["verdict"] in {"passed", "proved"} and not _consistent_success(check, result):
                 raise InvalidEvidence(f"{check['id']}: success does not match the recorded attempts")
