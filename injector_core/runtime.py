@@ -587,6 +587,8 @@ def _owned_listeners(session, transport="tcp", *, process_ids=None):
 
 def _process_command(execution, working, environment):
     command, *arguments = execution["command"]
+    if command == "{python}":
+        command = sys.executable
     if not working.is_dir():
         raise RegistryError("process command or working directory is unavailable")
     if os.path.dirname(command):

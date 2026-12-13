@@ -44,13 +44,17 @@ def _bisect(repository, base, head, evaluate, output):
             log.write(proc.stdout + proc.stderr)
         if proc.returncode:
             raise ReductionStopped("Git could not identify a single first bad commit")
-        match = re.search(r"(?m)^([0-9a-f]{40,64}) is the first bad commit$", proc.stdout)
+        match = re.search(r"(?m)^([0-9a-f]{40,64}) is the first (?:bad|'bad') commit$", proc.stdout)
         return match[1] if match else None
 
     found = reduce_step("start", "--no-checkout", "--first-parent", head, base)
     actions = {"passed": "good", "expected_failure": "bad", "inconclusive": "skip"}
+    visited = set()
     while found is None:
         revision = git(repository, "rev-parse", "--verify", "BISECT_HEAD").decode().strip()
+        if revision in visited:
+            raise ReductionStopped("Git bisect revisited the same commit without reporting a result")
+        visited.add(revision)
         found = reduce_step(actions[evaluate(revision)])
     return found
 

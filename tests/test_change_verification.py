@@ -647,6 +647,12 @@ class ChangeVerificationTest(unittest.TestCase):
         ambiguous = subprocess.run(entry, capture_output=True, text=True, timeout=15)
         self.assertEqual(ambiguous.returncode, 1, ambiguous.stderr)
         self.assertEqual(json.loads(ambiguous.stdout)["buildRoots"], [".", "tools"])
+        scoped = json.loads(subprocess.check_output([*entry[:-1], str(self.project / "tools/src")],
+                                                    text=True, timeout=15))
+        self.assertEqual(scoped["project"], str(self.project))
+        self.assertEqual(scoped["requestedProject"], str(self.project / "tools/src"))
+        self.assertEqual(scoped["buildRoots"], ["tools"])
+        self.assertEqual(scoped["draftPolicy"]["checks"][0]["reports"], ["tools/build/test-results/test/TEST-*.xml"])
         report = json.loads(subprocess.check_output([*entry, "--build-root", "."], text=True, timeout=15))
         self.assertEqual(report["state"], "review_required")
         check = report["draftPolicy"]["checks"][0]
@@ -730,6 +736,26 @@ class ChangeVerificationTest(unittest.TestCase):
             self.policy.write_text(body.replace('"schemaVersion": 1', replacement), encoding="utf-8")
             code, diagnostics = doctor()
             self.assertEqual((code, diagnostics["state"]), (2, "blocked"))
+
+    def test_monorepo_discovery_bounds_choices_and_checkout_error_names_root(self):
+        from verifier.change_onboarding import draft_policy
+        from verifier.change_verification import VerificationError, _checkout_root
+
+        group = self.project / "service group"
+        for number in range(12):
+            folder = group / f"service-{number:02}"
+            folder.mkdir(parents=True)
+            (folder / "gradlew").touch()
+        report = draft_policy(group)
+        self.assertEqual(report["buildRootCount"], 12)
+        self.assertEqual(report["buildRoots"], [f"service group/service-{n:02}" for n in range(8)])
+        self.assertIsNone(report["buildRoot"])
+        with self.assertRaises(VerificationError) as context:
+            _checkout_root(group)
+        reason = str(context.exception)
+        self.assertIn(str(group), reason)
+        self.assertIn(f'--project "{self.project}"', reason)
+        self.assertIn("--build-root", reason)
 
     def test_devin_setup_surfaces_policy_blockers_without_podman_or_a_build(self):
         from contextlib import redirect_stdout
@@ -843,6 +869,11 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(sum("--git-path" in args for args in calls), 1)
         self.assertEqual(sum(args[1] == "ls-tree" for args in calls), 1)
         self.assertEqual(len({args[0] for args in calls if args[1] == "init"}), 4)
+        self.assertEqual(result["checkoutMode"], "full")
+        self.assertGreaterEqual(result["candidateSnapshotSeconds"], 0)
+        timing = result["results"][0]["timing"]
+        self.assertEqual(timing["checkoutCount"], 4)
+        self.assertGreaterEqual(timing["elapsedSeconds"], timing["checkoutSeconds"])
 
     def test_resilience_removes_only_its_own_fault_after_a_failed_command(self):
         requests = []

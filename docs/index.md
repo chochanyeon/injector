@@ -107,6 +107,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-910](work-items/T-910.md) | Database migration verification | Complete · 6/8 | PostgreSQL implemented | [Flyway and Podman verification](work-items/T-910.md#verification) |
 | [T-920](work-items/T-920.md) | Concurrency and consistency | Complete · 7/8 | Inventory invariant implemented | [Live concurrent HTTP checks](work-items/T-920.md#verification) |
 | [T-930](work-items/T-930.md) | Reduce failing changes | Complete · 8/8 | File subsets and Git bisect implemented | [Reduction verification](work-items/T-930.md#verification) |
+| [T-940](work-items/T-940.md) | Verifier dogfooding fixes | Verified · Wing rollout pending | Demo, monorepo discovery, broker freshness, MCP onboarding and run timings | [Verification](work-items/T-940.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

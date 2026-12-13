@@ -23,11 +23,18 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         raise SandboxError("project_path", "the default project and approved project roots must be directories")
     approved = _paths(scenario)
     baselines = _paths(baseline)
+    change_verification = {"configured": bool(change_policy)}
     change_instructions = ""
     if change_policy:
         from verifier.change_mcp import INSTRUCTIONS, register_tools
 
         change_instructions = " " + INSTRUCTIONS
+    else:
+        change_verification.update(
+            reason="reviewed_policy_required",
+            nextAction="Draft a policy with verify-change init, review it, then regenerate the MCP entry "
+                       "with devin_setup.py --mcp-config --change-policy POLICY and reconnect.",
+        )
     server = MCPServer(
         "Injector Sandbox",
         instructions=(
@@ -101,6 +108,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         if result.get("status") == "ready":
             result.update(approvedProjectRoots=[str(path) for path in project_roots], approvedScenarios=approved,
                           approvedBaselines=baselines)
+        result["changeVerification"] = change_verification
         return result
 
     @server.tool()
@@ -144,8 +152,10 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
                        profile: str | None = None, variants: list[str] | None = None,
                        scenario: str | None = None, fixtures: list[str] | None = None) -> dict[str, Any]:
         """Diagnose sessions, or use host=true for Java, Podman, and tcp:PORT or udp:PORT checks. Select a target for preflight."""
-        return call("doctor", project=project, broker=True, session=session, host=host, java_min=java_min, port=ports,
-                    target=target, profile=profile, variant=variants, scenario=scenario, fixture=fixtures)
+        result = call("doctor", project=project, broker=True, session=session, host=host, java_min=java_min, port=ports,
+                      target=target, profile=profile, variant=variants, scenario=scenario, fixture=fixtures)
+        result["changeVerification"] = change_verification
+        return result
 
     @server.tool(annotations=read_only)
     def sandbox_status(session: str, wait_ms: int = 0) -> dict[str, Any]:

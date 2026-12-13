@@ -4,7 +4,7 @@
     "id": "inventory",
     "kind": "application",
     "variants": {"local": {
-      "execution": {"type": "process", "workingDirectory": ".", "command": ["python", "service.py"]},
+      "execution": {"type": "process", "workingDirectory": ".", "command": ["{python}", "service.py"]},
       "env": {"APP_PORT": "19682"},
       "dependencies": [],
       "endpoints": {"http": {"protocol": "http", "bind": {"host": "127.0.0.1", "port": 19682},

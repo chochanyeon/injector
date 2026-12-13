@@ -24,9 +24,11 @@ Codex CLI에서는 `codex mcp add verifier -- <command> <args...>`에 생성된 
 
 ## 정책
 
-Gradle 체크아웃에서 `python injector.py verify-change init --project PROJECT`를 실행하면 래퍼와 일반적인 JVM 테스트 소스를 찾는다. 래퍼가 여러 개라면 `--build-root`로 빌드를 선택한다. 빌드를 실행하지 않고 모듈별 보고서 패턴을 담은 `draftPolicy`를 출력한다. 소스 세트, 테스트 태스크와 XML 경로를 확인한 뒤 정책을 저장한다. 플러그인의 `initialize-verifier-policy` 스킬이 검토와 PIT, 서비스 시나리오, 의존성 추가를 안내한다.
+Gradle 모노레포에서는 `python injector.py verify-change init --project SERVICE_DIRECTORY`로 시작한다. 서비스 디렉터리의 래퍼를 우선하고, 이어서 하위 디렉터리의 래퍼와 가장 가까운 상위 빌드를 찾는다. 후보가 여럿이면 `buildRootCount`에 전체 수를, `buildRoots`에 최대 8개 경로를 표시한다. Git 루트 기준 상대 경로를 `--build-root`에 넘겨 원하는 빌드를 선택할 수 있다. 응답의 `project`는 `doctor`, `run`, MCP에 사용할 Git 루트다. `draftPolicy`의 소스 세트, 테스트 태스크와 XML 경로를 확인한 뒤 정책을 저장한다. 플러그인의 `initialize-verifier-policy` 스킬이 검토와 PIT, 서비스 시나리오, 의존성 추가를 안내한다.
 
 검사마다 고유한 `id`와 `kind`를 지정한다. 명령 기반 검사에는 `command.posix`와 `command.windows` 인자 배열, 체크아웃 기준 `reports` XML 패턴, 선택 항목인 `timeoutSeconds`를 지정한다. 실행 전 비어 있는 보고서 경로를 사용한다. Gradle 반복 테스트는 캐시를 끄고 태스크를 다시 실행하도록 설정한다.
+
+큰 체크아웃에서는 `change_run(checks=[...])` 또는 `verify-change run --check CHECK_ID`로 검토한 모듈 태스크 하나부터 실행한다. `change_evidence` 또는 CLI의 상세 `status`에서 `candidateSnapshotSeconds`와 검사별 `timing`의 `checkoutCount`, `checkoutSeconds`, 전체 `elapsedSeconds`를 확인한다. Gradle 모듈 하나만 실행해도 각 시도는 새 전체 Git 트리를 준비한다. 이 측정값으로 개별 Gradle 실행의 제한 시간과 실행 범위를 넓혔을 때의 소요 시간을 가늠한다. `repeat` 지원 검사에서 완료 판단에 증거를 쓰기 전에 반복별 결과를 확인한다.
 
 각 보고서 패턴에서 새 XML에 기록된 JUnit 테스트 실행 또는 PIT 변이를 하나 이상 확인해야 한다. 건너뛴 테스트나 빈 보고서만 있으면 판정을 보류한다. 여러 패턴에 일치하는 파일은 한 번만 집계한다. 필수 모듈마다 별도 패턴을 지정한다. 여러 모듈을 한 와일드카드로 지정하면 일부 모듈의 보고서가 빠져도 패턴에 일치할 수 있다.
 

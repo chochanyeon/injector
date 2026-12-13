@@ -46,3 +46,7 @@ python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --mcp-config --registry "$INJECT
 여러 워크트리에서 사용하려면 생성된 `mcpServers` 항목을 macOS의 `~/.config/devin/mcp_config.json` 또는 Windows의 `%APPDATA%\devin\mcp_config.json`에 합친다. 다른 플랫폼과 설정 범위는 [Devin CLI MCP 설정](https://docs.devin.ai/cli/extensibility/mcp/configuration)을 참고한다.
 
 `--project-root <directory>`를 한 번 이상 추가해 다른 체크아웃을 승인할 수 있다. check, start, list, doctor의 `project` 인자로 선택한다. 기본 체크아웃은 항상 포함된다. 검증에 사용할 `--scenario <file>`, `--baseline <file>`도 승인한다. 첫 실행 요청에서 MCP 프로세스의 환경으로 브로커를 시작한다. `sandbox_doctor`에서 브로커 연결과 시작 정보를 확인한다. 환경변수 변경을 반영하려면 해당 셸에서 `sandbox broker refresh`를 실행한다. Windows에서 `broker_external_required`가 나오면 그 셸에서 `sandbox broker start`를 실행한 뒤 MCP 도구를 사용한다.
+
+`sandbox_doctor`와 `sandbox broker status`는 브로커가 시작할 때의 리비전을 현재 Injector 체크아웃과 비교한다. `stale: true`이면 원하는 환경이 설정된 셸에서 응답의 `refreshCommand`를 실행한다. `null`은 비교에 필요한 리비전을 확인할 수 없다는 뜻이다.
+
+`sandbox_capabilities` 또는 `sandbox_doctor`에서 `changeVerification.configured: false`가 나오면 [검증 정책](change-verification.ko.md)을 초안으로 만들고 검토한다. 기존 플래그에 `--change-policy POLICY`를 더해 MCP 항목을 다시 생성한다. 샌드박스 기본 프로젝트가 서비스 디렉터리라면 `--change-only --mcp-config --project GIT_ROOT --change-policy POLICY`로 별도 Verifier 항목을 생성한다. Devin이 실행되는 머신에서 생성한 항목을 설정에 합치고 다시 연결한 뒤, 실행 전에 `change_doctor`로 정책을 확인한다.

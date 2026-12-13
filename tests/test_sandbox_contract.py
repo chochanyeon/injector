@@ -1,5 +1,6 @@
 """Keep documented commands synchronized with the sandbox entry points."""
 import argparse
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,38 @@ from test_runtime import fixture, process_variant, write_registry
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(importlib.util.find_spec("mcp"), "Install requirements-mcp.txt for MCP coverage")
+class MCPConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_capabilities_and_doctor_explain_change_tool_registration(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            registry = root / "registry.json"
+            registry.touch()
+            policy = root / "policy.json"
+            policy.touch()
+            args = argparse.Namespace(registry=str(registry), project=str(root), project_root=[],
+                                      scenario=[], baseline=[], change_only=False)
+            for selected in (None, str(policy)):
+                with self.subTest(change_policy=selected):
+                    args.change_policy = selected
+                    with patch.object(devin_setup, "PYTHON", root / "python"):
+                        (root / "python").touch()
+                        config = devin_setup.mcp_config(args)["mcpServers"]["injector-sandbox"]
+                    options = sandbox_mcp.argument_parser().parse_args(config["args"][3:])
+                    server = sandbox_mcp.create_server(**vars(options))
+                    tool_names = {tool.name for tool in await server.list_tools()}
+                    self.assertEqual("change_doctor" in tool_names, bool(selected))
+                    with (patch.object(sandbox_mcp, "dispatch", return_value={"status": "ready"}),
+                          patch.object(sandbox_mcp, "mcp_launch", return_value={"status": "ready"})):
+                        for name in ("sandbox_capabilities", "sandbox_doctor"):
+                            result = await server.call_tool(name, {})
+                            change = result.structured_content["changeVerification"]
+                            self.assertIs(change["configured"], bool(selected))
+                            if not selected:
+                                self.assertEqual(change["reason"], "reviewed_policy_required")
+                                self.assertIn("--change-policy", change["nextAction"])
 
 
 class SandboxContractTests(unittest.TestCase):
@@ -73,6 +106,35 @@ class SandboxContractTests(unittest.TestCase):
             self.assertEqual(sandbox_broker.broker_health()["status"], "stopped")
         manage.assert_not_called()
         dispatch.assert_called_once()
+
+    def test_broker_status_compares_current_and_legacy_startup_revisions(self):
+        head = "a" * 40
+        for runtime, current, expected in (({"commit": head}, head, False),
+                                            ({"revision": "b" * 7}, head, True),
+                                            ({"revision": head[:7]}, head, False),
+                                            ({"commit": head}, None, None)):
+            with (
+                self.subTest(runtime=runtime, current=current),
+                patch.object(sandbox_broker, "_record", return_value={"pid": 42}),
+                patch.object(sandbox_broker, "_request", return_value={"status": "running", "runtime": runtime}),
+                patch.object(sandbox_broker, "_checkout_revision", return_value=current),
+            ):
+                result = sandbox_broker.broker_health()
+                self.assertIs(result["stale"], expected)
+                self.assertEqual(result["checkoutRevision"], current)
+                if expected:
+                    self.assertEqual(result["refreshCommand"][-3:], ["sandbox", "broker", "refresh"])
+                    self.assertIn("revision", result["warning"])
+                else:
+                    self.assertNotIn("refreshCommand", result)
+
+    def test_mcp_doctor_flags_stale_broker_running_older_code(self):
+        old_result = {"status": "ready", "broker": {"status": "running", "runtime": {"revision": "a" * 7}}}
+        with (patch.object(sandbox_broker, "_record", return_value={"pid": 42}),
+              patch.object(sandbox_broker, "_request", return_value=old_result),
+              patch.object(sandbox_broker, "_checkout_revision", return_value="b" * 40)):
+            result = sandbox_broker.mcp_launch("doctor", {})
+        self.assertIs(result["broker"]["stale"], True)
 
     def test_capabilities_discovers_choices_without_resolving_secret_values(self):
         with TemporaryDirectory() as folder:

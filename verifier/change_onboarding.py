@@ -1,14 +1,13 @@
 """Draft a Gradle verification policy from source evidence without running builds."""
-import os
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
-from .change_verification import VerificationError, _paths, _relative, git
+from .change_verification import VerificationError, _git_toplevel, _paths, _relative, git
 
 
 def draft_policy(project, build_root=None):
-    project = project.resolve(strict=True)
-    if project != Path(os.fsdecode(git(project, "rev-parse", "--show-toplevel").strip())).resolve():
-        raise VerificationError("Select a Git checkout root")
+    requested = project.resolve(strict=True)
+    project = _git_toplevel(requested)
+    focus = PurePosixPath(requested.relative_to(project).as_posix())
     files = _paths(git(project, "ls-files", "--cached", "--others", "--exclude-standard", "-z"))
     wrappers = {"gradlew": "posix", "gradlew.bat": "windows"}
     roots = {}
@@ -20,13 +19,25 @@ def draft_policy(project, build_root=None):
     directories = sorted(roots, key=lambda path: (-len(path.parts), str(path)))
     root = _relative(build_root).as_posix() if build_root else None
     if root is not None and PurePosixPath(root) not in roots:
-        raise VerificationError("Select a build root with a Gradle wrapper")
-    if root is None and len(roots) == 1:
-        root = str(directories[0])
+        raise VerificationError(f"Select --build-root relative to '{project}' with a Gradle wrapper")
+    if root is not None:
+        matches = [PurePosixPath(root)]
+    elif focus in roots and focus != PurePosixPath("."):
+        matches = [focus]
+    elif focus != PurePosixPath("."):
+        nested = [path for path in directories if path.is_relative_to(focus)]
+        enclosing = next((path for path in directories if focus.is_relative_to(path)), None)
+        matches = nested or ([enclosing] if enclosing is not None else [])
+    else:
+        matches = directories
+    if len(matches) == 1:
+        root = str(matches[0])
     report = {"schemaVersion": 1, "state": "review_required", "project": str(project),
-              "buildRoots": sorted(map(str, roots)), "buildRoot": root}
+              "requestedProject": str(requested), "buildRoots": sorted(map(str, matches))[:8],
+              "buildRootCount": len(matches), "buildRoot": root}
     if root is None:
-        report["reason"] = "Select a Gradle build root" if roots else "No Gradle wrapper found"
+        report["reason"] = ("Use --build-root relative to the Git checkout or pass a service directory as --project"
+                            if roots else "No Gradle wrapper found")
         return report
 
     selected = PurePosixPath(root)

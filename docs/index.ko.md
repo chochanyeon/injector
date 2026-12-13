@@ -107,6 +107,7 @@
 | [T-910](work-items/T-910.ko.md) | DB 마이그레이션 검증 | 완료 · 6/8 | PostgreSQL 구현 | [Flyway와 Podman 검증](work-items/T-910.ko.md#검증) |
 | [T-920](work-items/T-920.ko.md) | 동시성과 정합성 | 완료 · 7/8 | 재고 불변식 구현 | [실제 동시 HTTP 검증](work-items/T-920.ko.md#검증) |
 | [T-930](work-items/T-930.ko.md) | 실패를 일으킨 변경 축소 | 완료 · 8/8 | 파일 부분집합과 Git bisect 구현 | [변경 축소 검증](work-items/T-930.ko.md#검증) |
+| [T-940](work-items/T-940.ko.md) | Verifier 도그푸딩 개선 | 검증 완료 · Wing 적용 대기 | 데모, 모노레포 탐색, 브로커 최신 여부, MCP 등록, 실행 시간 | [검증](work-items/T-940.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

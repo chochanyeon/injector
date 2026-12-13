@@ -210,10 +210,17 @@ def load_policy(path, *, body=None):
     return checks, claims, modules, hashlib.sha256(body).hexdigest()
 
 
+def _git_toplevel(project):
+    return Path(os.fsdecode(git(project, "rev-parse", "--show-toplevel").rstrip(b"\r\n"))).resolve()
+
+
 def _checkout_root(project):
     project = project.resolve(strict=True)
-    if Path(os.fsdecode(git(project, "rev-parse", "--show-toplevel").strip())).resolve() != project:
-        raise VerificationError("Select a Git checkout root")
+    root = _git_toplevel(project)
+    if root != project:
+        raise VerificationError(f"'{project}' is a subdirectory of the Git checkout '{root}'. Use --project \"{root}\". "
+                                "For Gradle policy discovery, use verify-change init with the service directory "
+                                "or pass --build-root relative to the Git checkout.")
     return project
 
 
@@ -1019,13 +1026,30 @@ def run_checks(run):
         for item in plan["checks"]:
             _cancelled(run)
             check = by_id[item["id"]]
+            started = time.monotonic()
+            checkout_count = 0
+            checkout_seconds = 0.0
+
+            def timed_checkout(*args):
+                nonlocal checkout_count, checkout_seconds
+                checkout_count += 1
+                checkout_started = time.monotonic()
+                try:
+                    return checkout(*args)
+                finally:
+                    checkout_seconds += time.monotonic() - checkout_started
+
             with tempfile.TemporaryDirectory(prefix="check-", dir=run) as step:
                 try:
-                    result = _verify(check, plan, run, Path(step), overlay=run / "inputs", checkout=checkout)
+                    result = _verify(check, plan, run, Path(step), overlay=run / "inputs", checkout=timed_checkout)
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     result = {"verdict": "inconclusive", "reason": str(error), **(
                         {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}
-            plan["results"].append({**item, **result})
+            plan["results"].append({**item, **result, "timing": {
+                "elapsedSeconds": round(time.monotonic() - started, 3),
+                "checkoutCount": checkout_count,
+                "checkoutSeconds": round(checkout_seconds, 3),
+            }})
             write_json(report_path, plan)
         # Publish the cutoff before checking for requests accepted during result collection.
         (run / ".finalizing").touch()
@@ -1045,13 +1069,16 @@ def prepare_run(storage, plan, *, save_inputs=False):
     run = storage / uuid4().hex
     run.mkdir(parents=True, mode=0o700)
     try:
+        started = time.monotonic()
         changed, fingerprint = snapshot(plan, run / "inputs")
+        snapshot_seconds = round(time.monotonic() - started, 3)
         if plan.get("affectedSelection") and not plan["impact"]["fallback"]:
             project = Path(plan["project"])
             if sorted(_impact_paths(project, plan["base"], plan["head"], changed)) != plan["impact"]["changedPaths"]:
                 raise VerificationError("Changed paths moved during planning. Start a new affected run.")
         report = {**plan, "state": "queued", "runId": run.name, "evidencePath": str(run),
-                  "changedFiles": changed, "candidateSha256": fingerprint}
+                  "changedFiles": changed, "candidateSha256": fingerprint,
+                  "checkoutMode": "full", "candidateSnapshotSeconds": snapshot_seconds}
         if save_inputs:
             report["candidateInputs"] = {"archive": "candidate-inputs.zip", "deleted": [
                 name for name in changed if not (run / "inputs" / name).is_file()

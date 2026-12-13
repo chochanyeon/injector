@@ -35,17 +35,40 @@ def _public_status(status, record=None):
             **({"pid": record["pid"], "startedAt": record["createdAt"], "runtime": record.get("runtime")} if record else {})}
 
 
-def _runtime_metadata():
-    revision = None
+def _checkout_revision():
     try:
-        build = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
+        build = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True,
                                text=True, timeout=2, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         if build.returncode == 0:
-            revision = build.stdout.strip()
+            return build.stdout.strip() or None
     except (OSError, subprocess.TimeoutExpired):
         pass
+    return None
+
+
+def _with_checkout_status(status):
+    if status["status"] == "stopped":
+        return status
+    running = status.get("runtime") or {}
+    commit, revision = running.get("commit"), running.get("revision")
+    current = _checkout_revision()
+    stale = None
+    if current and commit:
+        stale = commit != current
+    elif current and revision:
+        stale = not current.startswith(revision)
+    result = {**status, "stale": stale, "checkoutRevision": current}
+    if stale:
+        result.update(warning="The broker was started from a different Injector revision. Refresh it from a shell.",
+                      refreshCommand=[sys.executable, str(ROOT / "injector.py"), "sandbox", "broker", "refresh"])
+    return result
+
+
+def _runtime_metadata():
+    commit = _checkout_revision()
     version = _read(ROOT / "plugins" / "injector-sandbox" / "plugin.json")["version"]
-    return {"version": version, "revision": revision, "python": sys.version.split()[0], "platform": sys.platform,
+    return {"version": version, "revision": commit[:7] if commit else None, "commit": commit,
+            "python": sys.version.split()[0], "platform": sys.platform,
             "executable": sys.executable, "workingDirectory": os.getcwd(), "podman": shutil.which("podman"),
             "containerConnectionConfigured": any(key in os.environ for key in ("CONTAINER_HOST", "CONTAINER_CONNECTION"))}
 
@@ -71,9 +94,10 @@ def broker_health():
         record = _record()
         if record is None:
             return _public_status("stopped")
-        return _request("health", record=record)
+        return _with_checkout_status(_request("health", record=record))
     except (OSError, ValueError) as error:
-        return {**_public_status("unreachable", record), "error": _diagnostic(error, "broker_unavailable")}
+        return _with_checkout_status({**_public_status("unreachable", record),
+                                      "error": _diagnostic(error, "broker_unavailable")})
 
 
 def mcp_launch(operation, scope, **options):
@@ -81,7 +105,10 @@ def mcp_launch(operation, scope, **options):
         if operation in ("list", "doctor"):
             if record := _record():
                 try:
-                    return _request(operation, {**options, "scope": scope}, record=record)
+                    result = _request(operation, {**options, "scope": scope}, record=record)
+                    if operation == "doctor" and "broker" in result:
+                        result["broker"] = _with_checkout_status(result["broker"])
+                    return result
                 except SandboxError:
                     pass
             return dispatch(operation, scope=scope, **options)

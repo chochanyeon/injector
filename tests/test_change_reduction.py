@@ -104,6 +104,28 @@ class ChangeReductionTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), head)
         self.assertEqual(self.git("status", "--porcelain=v1"), "")
 
+    def test_bisect_accepts_quoted_term_from_git_2_56(self):
+        from verifier.change_reduction import _bisect
+
+        base, head = "a" * 40, "b" * 40
+        output = f"{head} is the first 'bad' commit\n"
+        with (patch("verifier.change_reduction.git", return_value=f"{head}\n{base}\n".encode()),
+              patch("verifier.change_reduction.subprocess.run",
+                    return_value=subprocess.CompletedProcess([], 0, stdout=output, stderr=""))):
+            result = _bisect(self.project, base, head, lambda _: self.fail("Unexpected trial"), self.root)
+        self.assertEqual(result, head)
+
+    def test_bisect_stops_if_git_does_not_advance(self):
+        from verifier.change_reduction import ReductionStopped, _bisect
+
+        base, head = "a" * 40, "b" * 40
+        responses = [f"{head}\n{base}\n".encode(), head.encode(), head.encode()]
+        with (patch("verifier.change_reduction.git", side_effect=responses),
+              patch("verifier.change_reduction.subprocess.run",
+                    return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=""))):
+            with self.assertRaisesRegex(ReductionStopped, "revisited"):
+                _bisect(self.project, base, head, lambda _: "expected_failure", self.root)
+
     def test_bisect_keeps_nonbuilding_and_unrelated_commits_uncertain(self):
         self.write("z-build.txt", "broken")
         self.commit("Unbuildable intermediate")

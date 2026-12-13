@@ -24,22 +24,24 @@ class InventoryConcurrencyTests(unittest.TestCase):
             variant = project / "registry.json"
             registry = json.loads(variant.read_bytes())
             node = registry["nodes"][0]["variants"]["local"]
-            node["execution"]["command"][0] = sys.executable
             port = free_port()
             node["env"]["APP_PORT"] = str(port)
             node["endpoints"]["http"]["bind"]["port"] = port
             node["endpoints"]["http"]["addresses"]["host"]["port"] = port
             variant.write_text(json.dumps(registry), encoding="utf-8")
 
+            git_executable = shutil.which("git")
+
             def git(*args):
-                subprocess.run(["git", "-C", str(project), *args], check=True, capture_output=True)
+                subprocess.run([git_executable, "-C", str(project), *args], check=True, capture_output=True)
 
             git("init", "-q")
             git("add", ".")
             git("-c", "user.name=Verifier Test", "-c", "user.email=test@local", "commit", "-qm", "Inventory fixture")
             service = project / "service.py"
             source = service.read_text(encoding="utf-8")
-            env = {**os.environ, "INJECTOR_VERIFIER_DATA": str(work / "runs")}
+            env = {**os.environ, "PATH": str(Path(git_executable).parent),
+                   "INJECTOR_VERIFIER_DATA": str(work / "runs")}
             cli = [sys.executable, str(ROOT / "injector.py"), "verify-change"]
             args = ["--project", str(project), "--policy", str(project / "policy.json")]
             for defect, expected in (("", "passed"), ("oversell", "failed"), ("duplicate", "failed"),
