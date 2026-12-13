@@ -102,7 +102,7 @@
 | [T-865](work-items/T-865.ko.md) | 테스트 검증력 약화 감지 | 완료 · 1b/8 | 구현 | [Windows PIT, CLI, MCP 검증](work-items/T-865.ko.md#검증) |
 | [T-870](work-items/T-870.ko.md) | 아키텍처 규칙 | 완료 · 2/8 | 구현 | [Windows ArchUnit, CLI, MCP 검증](work-items/T-870.ko.md#검증) |
 | [T-880](work-items/T-880.ko.md) | 서비스 호환성 | 완료 · 3/8 | 검토된 HTTP 경로 한 개에 구현 | [Windows oasdiff, 실제 조합, CLI, MCP](work-items/T-880.ko.md#검증) |
-| [T-890](work-items/T-890.ko.md) | SQL·외부 호출 횟수 | 초안 · 4/8 | 계획 | [검증 계획](work-items/T-890.ko.md#검증) |
+| [T-890](work-items/T-890.ko.md) | SQL·외부 호출 횟수 | 완료 · 4/8 | 구현 | [동시 요청과 Podman 검증](work-items/T-890.ko.md#검증) |
 | [T-900](work-items/T-900.ko.md) | 자동 반례 생성과 축소 | 초안 · 5/8 | 계획 | [검증 계획](work-items/T-900.ko.md#검증) |
 | [T-910](work-items/T-910.ko.md) | DB 마이그레이션 검증 | 초안 · 6/8 | 계획 | [검증 계획](work-items/T-910.ko.md#검증) |
 | [T-920](work-items/T-920.ko.md) | 동시성과 정합성 | 초안 · 7/8 | 계획 | [검증 계획](work-items/T-920.ko.md#검증) |

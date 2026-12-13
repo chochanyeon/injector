@@ -46,7 +46,7 @@ def _check(check_id, phase, expected, status, content):
     return {**evidence, "verdict": "FAIL"}
 
 
-def _events(content, request_id, services):
+def _events(content, request_id, services, sql_services=()):
     document = _parse_json(content.decode("utf-8"))
     if document["status"] != "success" or document["data"]["resultType"] != "streams":
         raise ValueError("expected Loki stream data")
@@ -68,6 +68,11 @@ def _events(content, request_id, services):
             if kind in _EVENT_FIELDS:
                 event = {"service": service, "event": kind, **{field: details.get(field) for field in _EVENT_FIELDS[kind]}}
                 events.append(validate_document(event, "traceEvent"))
+                if kind == "http_request" and service in sql_services:
+                    events.append(validate_document({"service": service, "event": "sql_count",
+                                                     "count": details.get("sqlCount")}, "traceEvent"))
+                if len(events) > _MAX_EVENTS:
+                    raise ValueError("too many correlated events")
     return sorted(events, key=lambda event: json.dumps(event, sort_keys=True))
 
 
@@ -76,6 +81,12 @@ class TraceObservation:
         self.scenario = scenario
         self.trace = scenario["trace"]
         self.digest, self.body = _scenario_inputs(scenario)
+        self.required = list(self.trace["requiredEvents"])
+        for check in self.trace.get("eventCounts", []):
+            match = check["match"]
+            if match["event"] == "sql_count" and match not in self.required:
+                self.required.append(match)
+        self.sql_services = {event["service"] for event in self.required if event["event"] == "sql_count"}
 
     def _route(self, data, plan):
         nodes = {node["id"]: node for node in data["nodes"]}
@@ -109,7 +120,7 @@ class TraceObservation:
 
     def _missing(self, events):
         captured = {_selector(event) for event in events}
-        return [event for event in self.trace["requiredEvents"] if _selector(event) not in captured]
+        return [event for event in self.required if _selector(event) not in captured]
 
     def _collect(self, request_id, started):
         query = '{app="' + self.trace["app"] + '"} | json | requestId="' + request_id + '"'
@@ -127,7 +138,7 @@ class TraceObservation:
                 stable_since, reason = None, "query-unavailable"
             else:
                 try:
-                    current = _events(content, request_id, self.services)
+                    current = _events(content, request_id, self.services, self.sql_services)
                 except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                     stable_since, reason = None, "invalid-events"
                 else:
@@ -145,7 +156,9 @@ class TraceObservation:
         return events, reason
 
     def _event_checks(self, events, reason):
-        counts = Counter(map(_selector, events))
+        counts = Counter()
+        for event in events:
+            counts[_selector(event)] += event.get("count", 1)
         for check in self.trace.get("eventCounts", []):
             evidence = {"id": check["id"], "when": "trace", "expected": {"count": check["count"]}}
             if reason:

@@ -133,7 +133,7 @@ See the [verification history](validation-history.md) for historical environment
 
 ## 5. Handoff
 
-For agent verification, follow [T-850](work-items/T-850.md). The next item is [T-890](work-items/T-890.md) for SQL and outbound call counts.
+For agent verification, follow [T-850](work-items/T-850.md). The next item is [T-900](work-items/T-900.md) for generated counterexamples.
 
 Both platforms share the local UI. See T-170 for editing and T-180 for the graph. The portable integration fixture verified registration and mixed execution. Verify the same flow with a work monorepo and a real macOS IntelliJ session. [T-110](work-items/T-110.md) · [T-120](work-items/T-120.md)
 

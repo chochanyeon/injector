@@ -16,7 +16,7 @@ public final class Main {
             try (var db = Api.database(dbUser);
                  var query = db.prepareStatement("SELECT unit_cents FROM prices WHERE sku = ?")) {
                 query.setString(1, sku);
-                try (var rows = query.executeQuery()) {
+                try (var rows = Api.query(query)) {
                     if (!rows.next()) {
                         throw new Api.Problem(404, "SKU not found");
                     }

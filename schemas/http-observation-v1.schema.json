@@ -82,14 +82,14 @@
       "then": {"properties": {"expected": {"$ref": "#/$defs/countValue"}, "actual": {"$ref": "#/$defs/countValue"}}},
       "else": {"properties": {"expected": {"$ref": "#/$defs/expectedResponse"}, "actual": {"$ref": "#/$defs/expectedResponse"}}}
     },
-    "eventCount": {"type": "integer", "minimum": 0, "maximum": 128},
+    "eventCount": {"type": "integer", "minimum": 0},
     "countValue": {
       "type": "object",
       "additionalProperties": false,
       "required": ["count"],
       "properties": {"count": {"$ref": "#/$defs/eventCount"}}
     },
-    "traceKind": {"enum": ["http_request", "http_dependency", "kafka_publish", "kafka_consume"]},
+    "traceKind": {"enum": ["http_request", "http_dependency", "kafka_publish", "kafka_consume", "sql_count"]},
     "traceSelector": {
       "type": "object",
       "additionalProperties": false,
@@ -114,16 +114,24 @@
         "method": {"$ref": "#/$defs/method"},
         "path": {"$ref": "#/$defs/route"},
         "status": {"$ref": "#/$defs/status"},
-        "topic": {"$ref": "#/$defs/name"}
+        "topic": {"$ref": "#/$defs/name"},
+        "count": {"$ref": "#/$defs/eventCount"}
       },
       "allOf": [{
         "if": {"properties": {"event": {"enum": ["http_request", "http_dependency"]}}},
         "then": {"required": ["method", "path", "status"], "not": {"required": ["topic"]}},
-        "else": {"required": ["topic"], "not": {"anyOf": [{"required": ["method"]}, {"required": ["path"]}, {"required": ["status"]}]}}
+        "else": {"not": {"anyOf": [{"required": ["method"]}, {"required": ["path"]}, {"required": ["status"]}]}}
       }, {
         "if": {"properties": {"event": {"const": "http_dependency"}}},
         "then": {"required": ["dependency"]},
         "else": {"not": {"required": ["dependency"]}}
+      }, {
+        "if": {"properties": {"event": {"const": "sql_count"}}},
+        "then": {"required": ["count"], "not": {"required": ["topic"]}},
+        "else": {"not": {"required": ["count"]}}
+      }, {
+        "if": {"properties": {"event": {"enum": ["kafka_publish", "kafka_consume"]}}},
+        "then": {"required": ["topic"]}
       }]
     },
     "traceScenario": {
@@ -174,7 +182,7 @@
         "targetNode": {"$ref": "#/$defs/name"},
         "coverage": {"enum": ["observed", "incomplete"]},
         "events": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/traceEvent"}},
-        "missingEvents": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/traceSelector"}},
+        "missingEvents": {"type": "array", "maxItems": 48, "items": {"$ref": "#/$defs/traceSelector"}},
         "target": {"anyOf": [{"$ref": "#/$defs/observation/properties/target"}, {"type": "null"}]},
         "checks": {"type": "array", "minItems": 1, "maxItems": 33, "items": {"$ref": "#/$defs/checkEvidence"}},
         "reason": {"enum": ["query-unavailable", "invalid-events", "missing-events", "unstable-events",

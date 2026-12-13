@@ -33,7 +33,8 @@ def validate_document(data, kind):
             raise RegistryError("trace settleSeconds must be less than timeoutSeconds")
         if len({tuple(sorted(check["match"].items())) for check in event_checks}) != len(event_checks):
             raise RegistryError("trace event count selectors must be unique")
-        if any(check["count"] == 0 and check["match"] in trace_options["requiredEvents"] for check in event_checks):
+        if any(check["count"] == 0 and check["match"]["event"] != "sql_count"
+               and check["match"] in trace_options["requiredEvents"] for check in event_checks):
             raise RegistryError("a required trace event cannot have a count of zero")
         if len(set(data.get("targetFields", [])) | data.get("expect", {}).get("fields", {}).keys()) > 16:
             raise RegistryError("too many target response fields")

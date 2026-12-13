@@ -13,6 +13,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Locale;
@@ -25,6 +27,7 @@ public final class Api {
     static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2)).version(HttpClient.Version.HTTP_1_1).build();
     private static final ThreadLocal<String> REQUEST = new ThreadLocal<>();
+    private static final ThreadLocal<Integer> SQL_COUNT = new ThreadLocal<>();
 
     private Api() {}
 
@@ -47,6 +50,23 @@ public final class Api {
     public static Connection database(String user) throws SQLException {
         String url = "jdbc:postgresql://" + env("DB_HOST") + ":" + port("DB_PORT") + "/" + env("DB_NAME");
         return DriverManager.getConnection(url, user, env("DB_PASSWORD"));
+    }
+
+    private static void countSql() {
+        Integer count = SQL_COUNT.get();
+        if (count != null) {
+            SQL_COUNT.set(count + 1);
+        }
+    }
+
+    public static ResultSet query(PreparedStatement statement) throws SQLException {
+        countSql();
+        return statement.executeQuery();
+    }
+
+    public static int update(PreparedStatement statement) throws SQLException {
+        countSql();
+        return statement.executeUpdate();
     }
 
     public static String broker() {
@@ -130,6 +150,7 @@ public final class Api {
             String requestId = incoming != null && incoming.matches("[a-zA-Z0-9_-]{1,80}")
                     ? incoming : UUID.randomUUID().toString();
             REQUEST.set(requestId);
+            SQL_COUNT.set(0);
             exchange.getResponseHeaders().set(REQUEST_ID, requestId);
             try (exchange) {
                 try {
@@ -145,10 +166,12 @@ public final class Api {
                     reply(exchange, 503, Map.of("error", "Dependency unavailable"));
                 }
             } finally {
+                int sqlCount = SQL_COUNT.get();
+                SQL_COUNT.remove();
                 REQUEST.remove();
                 if (!health && exchange.getResponseCode() >= 200) {
                     ShopLog.write("http_request", requestId,
-                            Map.of("method", method, "path", path, "status", exchange.getResponseCode()));
+                            Map.of("method", method, "path", path, "status", exchange.getResponseCode(), "sqlCount", sqlCount));
                 }
             }
         });

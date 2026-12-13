@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "name": "checkout-call-counts",
+  "targetEndpoint": "http",
+  "request": {
+    "method": "POST",
+    "path": "/checkout",
+    "json": {"id": "count-order", "sku": "sample", "quantity": 2}
+  },
+  "expect": {"status": 201, "fields": {"/id": "count-order", "/totalCents": 1998}},
+  "trace": {
+    "node": "loki",
+    "endpoint": "http",
+    "app": "injector-shop",
+    "timeoutSeconds": 15,
+    "settleSeconds": 2,
+    "eventCounts": [
+      {"id": "order-sql", "match": {"service": "orders", "event": "sql_count"}, "count": 4},
+      {"id": "inventory-sql", "match": {"service": "inventory", "event": "sql_count"}, "count": 1},
+      {"id": "one-inventory-call", "match": {"service": "orders", "event": "http_dependency", "dependency": "inventory"}, "count": 1}
+    ],
+    "requiredEvents": [{"service": "storefront", "event": "http_request"}]
+  }
+}

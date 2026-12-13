@@ -1,5 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
+from threading import Barrier, Lock
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -16,6 +20,68 @@ DEMO = Path(__file__).resolve().parents[1] / "examples" / "demo" / "monorepo"
 
 
 class TraceObservationTests(unittest.TestCase):
+    def test_concurrent_recordings_attribute_each_outbound_call_to_its_request(self):
+        scenario = read_document(DEMO / "scenarios" / "checkout-trace.json", "scenario")
+        data, plan = select_plan(DEMO, "storefront", "mock")
+        scenario["trace"].update(requiredEvents=[{"service": "storefront", "event": "http_request"}],
+                                 timeoutSeconds=3, settleSeconds=1, eventCounts=[
+            {"id": "query-budget", "match": {"service": "storefront", "event": "sql_count"}, "count": 1},
+            {"id": "outbound-budget", "match": {"service": "storefront", "event": "http_dependency",
+                                                "dependency": "orders"}, "count": 1},
+        ])
+        validate_document(scenario, "scenario")
+        observations = [TraceObservation(scenario), TraceObservation(scenario)]
+        for observation in observations:
+            observation._route(data, plan)
+        arrived, lock, lines = Barrier(2), Lock(), []
+        requests = []
+
+        def exchange(endpoint, method, path, body=None, headers=(), **kwargs):
+            if method == "POST":
+                request_id = dict(headers)["X-Request-Id"]
+                with lock:
+                    requests.append(request_id)
+                    call_count = len(requests)
+                statements = []
+                with closing(sqlite3.connect(":memory:")) as database:
+                    database.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, value TEXT)")
+                    database.executemany("INSERT INTO items VALUES (?, 'private-sql-value')", ((i,) for i in range(100)))
+                    database.set_trace_callback(statements.append)
+                    if call_count == 1:
+                        rows = database.execute("SELECT value FROM items ORDER BY id").fetchall()
+                    else:
+                        rows = [database.execute("SELECT value FROM items WHERE id = ?", (i,)).fetchone()
+                                for i in range(100)]
+                    self.assertEqual(rows, [("private-sql-value",)] * 100)
+                with lock:
+                    lines.extend([{"requestId": request_id, "event": "http_request",
+                                   "details": {"method": "POST", "path": "/checkout", "status": 201,
+                                               "sqlCount": len(statements), "sql": statements[0]}},
+                                  *[{"requestId": request_id, "event": "http_dependency",
+                                     "details": {"dependency": "orders", "method": "POST", "path": "/orders",
+                                                 "status": 201}}] * call_count])
+                arrived.wait(timeout=2)
+                return 201, list(headers), b'{"id":"demo","totalCents":1998}'
+            # Deliberately return both requests even though the recorder sent a request-ID query.
+            return 200, [], json.dumps({"status": "success", "data": {"resultType": "streams", "result": [
+                {"stream": {"service": "storefront"}, "values": [["1", json.dumps(line)] for line in lines]}]}}).encode()
+
+        with patch("injector_core.trace_observation._exchange", side_effect=exchange), ThreadPoolExecutor(2) as pool:
+            recordings = list(pool.map(lambda observation: observation.capture(plan), observations))
+        self.assertEqual([record["coverage"] for record in recordings], ["observed", "observed"])
+        self.assertEqual(sorted(sum(event["event"] == "http_dependency" for event in record["events"])
+                                for record in recordings), [1, 2])
+        baseline, candidate = sorted(recordings, key=lambda record: record["checks"][0]["actual"]["count"])
+        self.assertEqual(baseline["target"], candidate["target"])
+        self.assertEqual([check["actual"]["count"] for check in candidate["checks"]], [100, 2])
+        self.assertEqual(compare_observations(baseline, baseline)["verdict"], "PASS")
+        self.assertEqual(compare_observations(baseline, candidate)["verdict"], "FAIL")
+        self.assertNotIn("private-sql-value", json.dumps(recordings))
+        self.assertTrue(all(request_id not in json.dumps(recordings) for request_id in requests))
+        checks = list(observations[0]._event_checks([], "query-unavailable"))
+        self.assertEqual([check["verdict"] for check in checks], ["INCONCLUSIVE", "INCONCLUSIVE"])
+        self.assertIn({"service": "storefront", "event": "sql_count"}, observations[0]._missing([]))
+
     def test_independent_request_ids_and_event_order_do_not_change_the_verdict(self):
         scenario = read_document(DEMO / "scenarios" / "checkout-trace.json", "scenario")
         data, plan = select_plan(DEMO, "storefront", "mock")

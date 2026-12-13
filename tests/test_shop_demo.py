@@ -82,6 +82,29 @@ def copy_with_isolated_ports(project, compose_name):
 
 @unittest.skipUnless(os.environ.get("INJECTOR_TEST_SHOP"), "build the shop with installDist and opt in")
 class ShopIntegrationTests(unittest.TestCase):
+    def test_checkout_records_sql_and_outbound_counts(self):
+        name = "injector-shop-counts-" + uuid4().hex[:10]
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            project = root / "shop"
+            copy_with_isolated_ports(project, name)
+            output = Path(os.environ.get("INJECTOR_TEST_REPORTS", root)) / "checkout-call-counts.json"
+            try:
+                observe_http(project, "storefront", "mock", project / "scenarios/checkout-call-counts.json", output)
+                report = json.loads(output.read_bytes())
+                self.assertEqual(report["coverage"], "observed", report)
+                checks = [check for check in report["checks"] if check["when"] == "trace"]
+                self.assertEqual([(check["actual"]["count"], check["verdict"]) for check in checks],
+                                 [(4, "PASS"), (1, "PASS"), (1, "PASS")])
+                self.assertFalse((runtime_directory(project) / "session.json").exists())
+            finally:
+                stop(project)
+                label = f"label=com.docker.compose.project={name}"
+                networks = _podman(["network", "ls", "-q", "--filter", label]).split()
+                if networks:
+                    _podman(["network", "rm", *networks])
+                self.assertFalse(_podman(["ps", "-aq", "--filter", label]))
+
     def test_fix_suite_runs_through_cli_and_preserves_evidence(self):
         name = "injector-shop-suite-" + uuid4().hex[:10]
         with TemporaryDirectory() as temporary:

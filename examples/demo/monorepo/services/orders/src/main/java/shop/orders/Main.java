@@ -23,7 +23,7 @@ public final class Main {
     private static Order find(Connection db, String id) throws SQLException {
         try (var query = db.prepareStatement("SELECT sku, quantity, total_cents, published FROM orders WHERE id = ?")) {
             query.setString(1, id);
-            try (var rows = query.executeQuery()) {
+            try (var rows = Api.query(query)) {
                 return rows.next() ? new Order(rows.getString(1), rows.getInt(2), rows.getInt(3), rows.getBoolean(4)) : null;
             }
         }
@@ -36,14 +36,14 @@ public final class Main {
             reserve.setInt(1, order.quantity());
             reserve.setString(2, order.sku());
             reserve.setInt(3, order.quantity());
-            if (reserve.executeUpdate() != 1) {
+            if (Api.update(reserve) != 1) {
                 throw new Api.Problem(409, "Insufficient stock");
             }
             insert.setString(1, id);
             insert.setString(2, order.sku());
             insert.setInt(3, order.quantity());
             insert.setInt(4, order.totalCents());
-            insert.executeUpdate();
+            Api.update(insert);
             db.commit();
         } catch (SQLException | RuntimeException error) {
             db.rollback();
@@ -94,7 +94,7 @@ public final class Main {
                                 Map.of("traceKind", "kafka_publish", "topic", topic, "orderId", id));
                         try (var mark = db.prepareStatement("UPDATE orders SET published = TRUE WHERE id = ?")) {
                             mark.setString(1, id);
-                            mark.executeUpdate();
+                            Api.update(mark);
                         }
                     }
                     Api.reply(exchange, 201, result);
