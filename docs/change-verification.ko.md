@@ -42,6 +42,7 @@ Gradle 체크아웃에서 `python injector.py verify-change init --project PROJE
 | `architecture` | 외부 위반 저장소의 복사본을 사용해 검토한 ArchUnit JUnit 규칙을 실행한다. 신규 의존성이나 순환을 탐지하고 복사본에서 해소된 기존 위반 건수를 보고한다. |
 | `resilience` | JUnit XML과 장애를 적용한 Toxiproxy 링크의 바이트 카운터를 확인한다. `fault`에 `controlPort`, `proxy`, `type`(`latency` 또는 `timeout`), `milliseconds`와 선택 항목인 `stream`을 지정한다. 전용 루프백 프록시를 `-proxy-metrics`로 띄우고 앱의 의존성 호출을 연결한다. 실행이 끝나면 추가한 장애를 제거한다. [Toxiproxy 메트릭](https://github.com/Shopify/toxiproxy/blob/v2.12.0/METRICS.md) |
 | `scenario` | 기존 Verifier 비교 스위트를 실행한다. `suite`와 `registry`에 검토된 절대경로 또는 정책 기준 상대경로를 지정한다. 체크아웃 변경을 지원하는 registry와 기존 Podman 환경이 필요하다. 취소 요청 후 현재 측의 정리를 마치고 중단한다. |
+| `service-compatibility` | oasdiff로 제공자의 OpenAPI 명세를 검증하고 비교한다. 검토한 HTTP 시나리오를 기준·수정본 소비자와 제공자의 네 조합에서 실행한다. |
 
 테스트 이름이 안정적인 스위트에 적용하려면 검토한 정책에서 `kind`를 `test-preservation`으로 지정한다. 명령과 보고서 패턴은 유지하고 `repeat`는 생략한다. 실행과 승인 검사에 같은 작업 기준 커밋을 `--base`(MCP는 `base`)로 전달한다. 빌드를 두 번 실행하고 각각에 제한 시간을 적용한다. 기준 빌드가 실패하거나 증거가 부족하면 판정을 보류한다. 체크아웃 기준 보고서 디렉터리, 클래스, 테스트 이름별로 통과 횟수를 비교한다. 누락 건수는 `lostCount`, 사례는 최대 50개까지 `lostTests`에서 확인한다. 이름 변경, 보고서 이동, 매번 달라지는 테스트 이름도 누락으로 나타날 수 있다. 이름을 유지하고 단언문만 지운 경우는 감지하지 못한다. [T-860](work-items/T-860.ko.md)
 
@@ -69,6 +70,10 @@ test {
 ```
 
 규칙 메시지와 의존 관계에 포함된 클래스는 `architectureFailures`에서, 복사본에서 제거된 위반 건수는 `resolvedViolations`에서 확인한다. 기준 저장소 갱신을 승인하기 전에 검사 증거 디렉터리에서 JUnit XML과 함께 보관된 `reviewed-store`와 `evaluated-store`를 대조한다. [T-870](work-items/T-870.ko.md)
+
+`service-compatibility`를 사용하려면 `oasdiff`를 `PATH`에 추가하고 실행과 승인 검사에 검토된 `--base`를 전달한다. 검증에 사용한 oasdiff 버전은 1.43.0이다. `registry`와 버전 1 HTTP `scenario`는 정책 기준 상대 경로나 절대 경로로 지정한다. `profile`과 시나리오의 제공자를 직접 호출하는 `consumer`를 지정한다. `openapi`는 두 버전에 들어 있는 명세 파일의 체크아웃 기준 상대 경로다. `expect.status`에는 소비자의 성공 응답 상태를 지정한다. `expect.fields`를 사용하면 시나리오의 `targetFields`에 들어 있는 필드의 값도 확인할 수 있다.
+
+계획의 `serviceEdges`에서 제공자에 영향을 받는 상위 소비자를 확인한다. 각 검사는 지정한 경로 하나를 실행한다. 두 서비스는 동일한 검토 registry의 로컬 프로세스 변형을 사용한다. 제공자만 해당 조합의 체크아웃에서 실행하고 나머지 노드는 소비자 체크아웃을 사용한다. 각 조합에서 완전한 호출 증거, 제공자의 성공 응답, 소비자의 기대 응답이 필요하다. 명세나 조합 실행 결과가 빠지면 승인할 수 없다. 보고서는 조합을 커밋과 수정본 지문에 연결하고 OpenAPI 유효성 검사, 비교 및 HTTP 증거를 저장한다. 프로젝트에 Pact 계약이 있다면 같은 동작 주장의 필수 `test`로 기존 Pact 검증을 추가한다. [T-880](work-items/T-880.ko.md)
 
 정책의 선택 항목인 `claims` 배열에 동작별 `id`, `description`, `requiredChecks`를 지정한다. CLI의 `--claim-id` 또는 MCP의 `claim_id`로 동작 하나의 필수 검사를 실행할 수 있다. 필수 검사 일부만 선택하면 해당 동작은 판정 불가로 남는다. 자유 형식 `--claim`만 사용하면 연결된 검사가 없는 것으로 기록된다. 전체 정책의 판정과 빠진 검사는 `policyVerdict`와 `missingPolicyChecks`에 표시한다.
 

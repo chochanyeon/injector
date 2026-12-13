@@ -1,0 +1,40 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Demo Catalog", "version": "1.0.0"},
+  "paths": {
+    "/lookup": {
+      "post": {
+        "operationId": "lookupProduct",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["product", "warehouse"],
+                "properties": {
+                  "product": {"type": "string"},
+                  "warehouse": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Product availability",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["available"],
+                  "properties": {"available": {"type": "boolean"}}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

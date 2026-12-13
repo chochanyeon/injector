@@ -797,7 +797,7 @@ def _publishes_host_port(service, expected, protocol):
 
 
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
-               injection_urls=None, run_config_path=None, sandbox=None, java_runtimes=None):
+               injection_urls=None, run_config_path=None, sandbox=None, java_runtimes=None, node_projects=None):
     profile = plan["profile"]
     nodes = {node["id"]: node for node in data["nodes"]}
     selected = [(step["node"], selected_variant(nodes, data["profiles"][profile], step["node"])[1])
@@ -830,6 +830,10 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
             execution = variant["execution"]
             kind = execution["type"]
             project = Path(contexts[node]["project"]) if node in contexts else root
+            if node_projects and node in node_projects:
+                if kind != "process" or node in contexts:
+                    raise RegistryError("mixed checkouts require a local process runner")
+                project = node_projects[node]
             settings = (None if kind in ("alias", "group") else
                         resolve_node(data, profile, node, defer_spring_env=kind == "intellij", injection_urls=injection_urls,
                                      log_secrets_from=project if sandbox is not None and kind in ("process", "compose") else None))
@@ -1065,10 +1069,10 @@ def _check_launch_ports(prepared, previous, sandbox):
     _check_host_ports(prepared, previous, sandbox=sandbox is not None)
 
 
-def check_recording_requirements(project, target, data, plan, *, registry=None):
+def check_recording_requirements(project, target, data, plan, *, registry=None, node_projects=None):
     """Check the launch conditions used by a recording without creating a session."""
     root = Path(project).resolve()
-    prepared, _, _, _ = _preflight(data, plan, root, target, registry, check_hosts=True)
+    prepared, _, _, _ = _preflight(data, plan, root, target, registry, check_hosts=True, node_projects=node_projects)
     _compose_conflicts(prepared, None, root)
     _check_host_ports(prepared, None)
 
@@ -1119,7 +1123,7 @@ def ide_tool(project, target, profile, *, variants=None, registry=None):
 
 def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *,
             variants=None, registry=None, before_launch=None, observation=None, run_config_path=None,
-            sandbox=None):
+            sandbox=None, node_projects=None):
     if target is None:
         raise RegistryError("prepare requires an application target")
     if run_config_path is not None and (before_launch is not None or observation is not None):
@@ -1150,7 +1154,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         compose_fingerprints = {} if before_launch is not None else None
         prepared, artifact, write_config, compose_environment_resets = _preflight(
             data, plan, root, target, registry, check_hosts=True, compose_fingerprints=compose_fingerprints,
-            injection_urls=injection_urls, run_config_path=run_config_path, sandbox=sandbox)
+            injection_urls=injection_urls, run_config_path=run_config_path, sandbox=sandbox, node_projects=node_projects)
         daemon = _compose_conflicts(prepared, previous, root)
         cancel = sandbox.check_cancel if sandbox is not None else lambda: None
         restart_node = target if sandbox is not None and sandbox.state.get("launchMode") == "target" else None

@@ -24,6 +24,16 @@ def _consistent_success(check, result):
     if kind == "scenario":
         # The current suite names are checked after the scenario fingerprints match.
         return result["verdict"] == "passed"
+    if kind == "service-compatibility":
+        from .service_compatibility import PAIRINGS
+
+        schema, pairs = result["schema"], result["pairs"]
+        return (result["verdict"] == "passed" and schema["verdict"] == "passed"
+                and schema["exitCode"] == 0 and schema["breakingCount"] == 0
+                and tuple((pair["consumerSide"], pair["providerSide"]) for pair in pairs) == PAIRINGS
+                and all(pair["verdict"] == "passed" and pair["targetStatus"] == check["expect"]["status"]
+                        and pair["targetFieldsMatched"] is True and pair["providerStatuses"]
+                        and all(200 <= code < 300 for code in pair["providerStatuses"]) for pair in pairs))
     if kind == "test-preservation":
         before, after = result["baseline"], result["candidate"]
         return (result["verdict"] == "passed" and result["lostCount"] == 0 and result["lostTests"] == []
@@ -92,6 +102,12 @@ def validate_results(report, checks, claims):
                 raise InvalidEvidence("Missing preservation baseline")
             if result["verdict"] in {"passed", "proved"} and not _consistent_success(check, result):
                 raise InvalidEvidence(f"{check['id']}: success does not match the recorded attempts")
+            if check["kind"] == "service-compatibility" and result["verdict"] == "passed":
+                revisions = {"baseline": report["base"], "candidate": report["head"]}
+                if (not revisions["baseline"] or result["edge"] != report["serviceEdges"][check["id"]]
+                        or any(pair[role + "Revision"] != revisions[pair[role + "Side"]]
+                               for pair in result["pairs"] for role in ("consumer", "provider"))):
+                    raise InvalidEvidence(f"{check['id']}: service evidence does not match the reviewed edge and revisions")
         missing = sorted(item["id"] for item in checks if item["id"] not in selected_ids)
         if report["claimId"] is not None:
             claims = [claim for claim in claims if claim["id"] == report["claimId"]]

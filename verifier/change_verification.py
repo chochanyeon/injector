@@ -30,8 +30,9 @@ from .change_reports import MAX_REPORT_BYTES, compare_mutations, evaluate_report
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-preservation", "architecture",
-               "resilience", "scenario"}
+               "resilience", "scenario", "service-compatibility"}
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
+REGISTRY_CHECKS = {"scenario", "service-compatibility"}
 EVIDENCE_VERSION = 5
 
 
@@ -118,12 +119,22 @@ def load_policy(path, *, body=None):
         maximum = 10 if kind == "test" or kind in REPEATED_COMPARISONS else 1
         if type(repeat) is not int or not minimum <= repeat <= maximum:
             raise VerificationError(f"{check_id}: repeat must be between {minimum} and {maximum}")
-        if kind == "scenario":
-            for key in ("suite", "registry"):
+        if kind in REGISTRY_CHECKS:
+            for key in ("suite" if kind == "scenario" else "scenario", "registry"):
                 value = check.get(key)
                 if not isinstance(value, str) or not (path.parent / value).is_file():
                     raise VerificationError(f"{check_id}: configure an existing {key} file")
                 check[key] = str((path.parent / value).resolve())
+            if kind == "service-compatibility":
+                from injector_core.observation_contract import validate_document
+
+                if not _strings([check.get("consumer"), check.get("profile"), check.get("openapi")]):
+                    raise VerificationError(f"{check_id}: configure consumer, profile and checkout-relative openapi")
+                if _relative(check["openapi"]).suffix.lower() not in {".json", ".yaml", ".yml"}:
+                    raise VerificationError(f"{check_id}: use a JSON or YAML OpenAPI document")
+                expected = validate_document(check.get("expect"), "expectedResponse")
+                if not 200 <= expected["status"] < 300:
+                    raise VerificationError(f"{check_id}: expect a successful consumer response")
             continue
         command = check.get("command")
         if (not isinstance(command, dict) or set(command) - {"windows", "posix"}
@@ -210,11 +221,13 @@ def doctor(project, policy):
                 _architecture_files(project, check)
             except (OSError, ValueError) as error:
                 issues.append({"code": "invalid_violation_store", "check": check["id"], "message": str(error)})
-        if check["kind"] == "scenario":
+        if check["kind"] in REGISTRY_CHECKS:
             try:
                 _scenario_inputs([check], case_names={})
             except (OSError, ValueError) as error:
                 issues.append({"code": "invalid_scenario_inputs", "check": check["id"], "message": str(error)})
+            if check["kind"] == "service-compatibility" and not shutil.which("oasdiff"):
+                issues.append({"code": "executable_unavailable", "check": check["id"], "message": "Add oasdiff to PATH"})
             continue
         command = check["command"].get(platform)
         if not command:
@@ -267,9 +280,9 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
     platform = "windows" if os.name == "nt" else "posix"
     chosen = [check for check in checks if not selected or check["id"] in selected]
     for check in chosen:
-        if check["kind"] != "scenario" and platform not in check["command"]:
+        if check["kind"] not in REGISTRY_CHECKS and platform not in check["command"]:
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
-    needs_base = any(check["kind"] in REPEATED_COMPARISONS | {"scenario", "test-preservation"} for check in chosen)
+    needs_base = any(check["kind"] in REPEATED_COMPARISONS | REGISTRY_CHECKS | {"test-preservation"} for check in chosen)
     if needs_base and not base:
         try:
             upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
@@ -288,6 +301,12 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
     }
     if impact is not None:
         report.update(impact=impact, affectedSelection=affected)
+    for check in chosen:
+        if check["kind"] == "service-compatibility":
+            from .service_compatibility import plan_edge
+
+            edge, _ = plan_edge(project, check)
+            report.setdefault("serviceEdges", {})[check["id"]] = edge
     return report
 
 
@@ -316,7 +335,7 @@ def _file_hash(path):
 
 
 def _scenario_inputs(checks, *, case_names=None):
-    scenarios = [check for check in checks if check["kind"] == "scenario"]
+    scenarios = [check for check in checks if check["kind"] in REGISTRY_CHECKS]
     if not scenarios:
         return {}
 
@@ -343,6 +362,10 @@ def _scenario_inputs(checks, *, case_names=None):
         fingerprints[str(path)] = _file_hash(path)
 
     for check in scenarios:
+        if check["kind"] == "service-compatibility":
+            add(Path(check["scenario"]))
+            registry_inputs(Path(check["registry"]))
+            continue
         suite = Path(check["suite"])
         add(suite)
         names = []
@@ -511,12 +534,15 @@ def _stop(process):
     process.wait(timeout=10)
 
 
-def _execute(command, checkout, step, run, timeout, *, env=None):
+def _execute(command, checkout, step, run, timeout, *, env=None, output=None):
     _cancelled(run)
     deadline = time.monotonic() + timeout
     command = [_executable(checkout, command[0]), *command[1:]]
-    with (step / "output.log").open("wb") as log:
-        with subprocess.Popen(command, cwd=checkout, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+    log_path = output.with_suffix(".log") if output else step / "output.log"
+    with log_path.open("wb") as log:
+        with (output.open("wb") if output else nullcontext(log)) as stdout, subprocess.Popen(
+                              command, cwd=checkout, env=env, stdin=subprocess.DEVNULL, stdout=stdout,
+                              stderr=log if output else subprocess.STDOUT,
                               start_new_session=os.name == "posix",
                               creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0) as proc:
             try:
@@ -716,10 +742,56 @@ def _verify_architecture(check, plan, run, scratch, overlay, command, checkout):
     return {"verdict": observation["verdict"], "attempts": [observation]}
 
 
+def _verify_service_compatibility(check, plan, run, scratch, overlay, checkout):
+    from .service_compatibility import compare_openapi, plan_edge, verify_matrix
+
+    revisions = {"baseline": plan["base"], "candidate": plan["head"]}
+    evidence = run / check["id"]
+    evidence.mkdir()
+    timeout = check.get("timeoutSeconds", 300)
+    deadline = time.monotonic() + timeout
+
+    def before_pair():
+        _cancelled(run)
+        if time.monotonic() >= deadline:
+            raise VerificationError("Service compatibility time budget expired")
+
+    def snapshot_side(side, destination):
+        if side == "baseline":
+            checkout(revisions[side], destination)
+        else:
+            checkout(revisions[side], destination, overlay, plan["changedFiles"])
+
+    baseline, candidate = scratch / "base-spec", scratch / "current-spec"
+    snapshot_side("baseline", baseline)
+    snapshot_side("candidate", candidate)
+    edge, scenario = plan_edge(candidate, check)
+    if edge != plan["serviceEdges"][check["id"]]:
+        raise VerificationError("The reviewed registry edge changed after planning")
+    before_pair()
+    specs = {"baseline": _inside(baseline, check["openapi"]), "candidate": _inside(candidate, check["openapi"])}
+    def run_oasdiff(command, output, env):
+        before_pair()
+        return _execute(command, scratch, evidence, run, deadline - time.monotonic(), env=env, output=output)
+
+    schema = compare_openapi(specs, evidence, run_oasdiff)
+    pairs = verify_matrix(check, scenario, scratch, evidence, revisions, snapshot_side, before_pair)
+    _cancelled(run)
+    verdicts = {item["verdict"] for item in pairs}
+    verdict = "inconclusive"
+    if schema["verdict"] == "failed" or (pairs[0]["verdict"] == "passed" and "failed" in verdicts):
+        verdict = "failed"
+    elif schema["verdict"] == "passed" and verdicts == {"passed"}:
+        verdict = "passed"
+    return {"verdict": verdict, "edge": edge, "schema": schema, "pairs": pairs, "evidence": check["id"]}
+
+
 def _verify(check, plan, run, scratch, *, overlay, checkout):
     check_id = check["id"]
     changed = plan["changedFiles"]
     kind = check["kind"]
+    if kind == "service-compatibility":
+        return _verify_service_compatibility(check, plan, run, scratch, overlay, checkout)
     if kind == "scenario":
         from .worktree_suite import verify_suite
 

@@ -82,6 +82,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | JUnit test preservation | Implemented | Opt-in comparison of passing cases by module report directory, class, name and count. | [T-860](work-items/T-860.md) |
 | PIT mutation preservation | Implemented | Compare reviewed and candidate tests on the candidate code and block lost mutation kills. | [T-865](work-items/T-865.md) |
 | JVM architecture rules | Implemented | Run reviewed ArchUnit tests with a copied violation store and detect new dependencies and cycles. | [T-870](work-items/T-870.md) |
+| HTTP service compatibility | Implemented for one reviewed edge | Check OpenAPI changes and all four consumer/provider pairings before approval. | [T-880](work-items/T-880.md) |
 | Full test environment | Verified on Windows | A clean checkout passed all 13 stages, including 150 unskipped Python tests, the live shop suite and the JVM verifier. | T-390 |
 | Web dashboard | Verified in Windows Chrome | Project selection, execution, the dependency graph, and worktree verification share the local browser workflow. | T-400 |
 | Web server shutdown | Implemented | The dashboard exits the local server after confirmation and prevents shutdown during active work. | T-430 |
@@ -132,7 +133,7 @@ See the [verification history](validation-history.md) for historical environment
 
 ## 5. Handoff
 
-For agent verification, follow [T-850](work-items/T-850.md). The next item is [T-880](work-items/T-880.md) for service compatibility.
+For agent verification, follow [T-850](work-items/T-850.md). The next item is [T-890](work-items/T-890.md) for SQL and outbound call counts.
 
 Both platforms share the local UI. See T-170 for editing and T-180 for the graph. The portable integration fixture verified registration and mixed execution. Verify the same flow with a work monorepo and a real macOS IntelliJ session. [T-110](work-items/T-110.md) · [T-120](work-items/T-120.md)
 

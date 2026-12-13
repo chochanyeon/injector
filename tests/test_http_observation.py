@@ -1,3 +1,4 @@
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -252,6 +253,74 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual(report["runs"]["candidate"]["status"], "failed")
             self.assertIn("exited before readiness", report["runs"]["candidate"]["reason"])
             self.assertFalse((runtime_directory(candidate, registry) / "session.json").exists())
+
+    @unittest.skipUnless(shutil.which("git"), "Git is required")
+    def test_service_compatibility_checks_the_mixed_revisions_and_reverse_dependencies(self):
+        from verifier.change_verification import describe, gate_run, prepare_run, run_checks
+
+        service = self.project / "service.py"
+        source = service.read_text(encoding="utf-8").replace("                    response.read()", """\
+                    result = json.load(response)
+                if result.get("available") is not True:
+                    self.reply(409, {"accepted": False})
+                    return""")
+        service.write_text(source, encoding="utf-8")
+        shutil.copyfile(DEMO / "catalog.openapi.json", self.project / "catalog.openapi.json")
+        registry = self.project / "registry.json"
+        data = json.loads(registry.read_bytes())
+        for name, deps in (("storefront", ["orders"]), ("unrelated", [])):
+            node = deepcopy(data["nodes"][1])
+            node["id"] = name
+            node["variants"]["local"]["dependencies"] = deps
+            data["nodes"].append(node)
+            data["profiles"]["local"]["selections"][name] = "local"
+        registry.write_text(json.dumps(data), encoding="utf-8")
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(self.project), *args], text=True).strip()
+
+        git("init", "-q")
+        git("add", ".")
+        git("-c", "user.name=Verifier Test", "-c", "user.email=test@local", "commit", "-qm", "Reviewed HTTP edge")
+        baseline = git("rev-parse", "HEAD")
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        storage = Path(temporary.name).resolve()
+        policy = storage / "policy.json"
+        check = {"id": "catalog", "kind": "service-compatibility", "registry": str(registry),
+                 "scenario": str(self.project / "scenario.json"), "consumer": "orders", "profile": "local",
+                 "openapi": "catalog.openapi.json", "expect": {"status": 201, "fields": {"/accepted": True}}}
+        policy.write_text(json.dumps({"schemaVersion": 1, "checks": [check]}), encoding="utf-8")
+
+        def oasdiff(command, _checkout, _step, _run, _timeout, *, output, env):
+            self.assertIn("--allow-external-refs=false", command)
+            output.write_text("[]", encoding="utf-8")
+            return 0
+
+        candidate = source.replace('result.get("available")', 'result.get("inStock", result.get("available"))')
+        unavailable = candidate.replace("role = sys.argv[1]", 'role = sys.argv[1]\nif role == "catalog":\n    sys.exit(3)')
+        which = shutil.which
+        environment = {**os.environ, "INJECTOR_DEMO_WAREHOUSE": "seoul", "DEMO_SKIP_LOOKUP": "0"}
+        with patch.object(os, "environ", environment), patch(
+                "verifier.service_compatibility.shutil.which", side_effect=lambda name, *args, **kwargs:
+                "oasdiff" if name == "oasdiff" else which(name, *args, **kwargs)), patch(
+                "verifier.change_verification._execute", side_effect=oasdiff):
+            cases = [
+                ("compatible", candidate, ["passed"] * 4),
+                ("breaking", candidate.replace('{"available": True}', '{"inStock": True}'),
+                 ["passed", "failed", "passed", "passed"]),
+                ("unavailable", unavailable, ["passed", "inconclusive", "passed", "inconclusive"]),
+            ]
+            for name, candidate_source, expected in cases:
+                with self.subTest(case=name):
+                    service.write_text(candidate_source, encoding="utf-8")
+                    plan = describe(self.project, policy, base=baseline)
+                    self.assertEqual(plan["serviceEdges"]["catalog"]["affectedConsumers"], ["orders", "storefront"])
+                    report = run_checks(prepare_run(storage, plan))
+                    result = report["results"][0]
+                    self.assertEqual([pair["verdict"] for pair in result["pairs"]], expected, result)
+                    gate = gate_run(storage, report["runId"], self.project, policy, base=baseline)
+                    self.assertEqual(gate["verdict"], "supported" if name == "compatible" else "needs_attention")
 
     def test_worktree_comparison_protects_existing_output_and_candidate_session(self):
         with TemporaryDirectory() as folder:

@@ -282,10 +282,12 @@ def _write_artifact(destination, result, *, limit=None):
         raise
 
 
-def _record_http(project, target, profile, observation, destination, registry, emit=lambda event: None):
+def _record_http(project, target, profile, observation, destination, registry, emit=lambda event: None, *,
+                 node_projects=None):
     if destination.exists() or destination.is_symlink():
         raise RegistryError("observation output already exists")
-    result = prepare(project, target, profile, emit=emit, registry=registry, observation=observation)
+    result = prepare(project, target, profile, emit=emit, registry=registry, observation=observation,
+                     node_projects=node_projects)
     _write_artifact(destination, result, limit=MAX_OBSERVATION_BYTES)
     captured = "events" if "events" in result else "calls"
     return {"output": str(destination), "coverage": result["coverage"], captured: len(result[captured])}
