@@ -109,6 +109,7 @@
 | [T-930](work-items/T-930.ko.md) | 실패를 일으킨 변경 축소 | 완료 · 8/8 | 파일 부분집합과 Git bisect 구현 | [변경 축소 검증](work-items/T-930.ko.md#검증) |
 | [T-940](work-items/T-940.ko.md) | Verifier 도그푸딩 개선 | 검증 완료 · Wing 적용 대기 | 데모, 모노레포 탐색, 브로커 최신 여부, MCP 등록, 실행 시간 | [검증](work-items/T-940.ko.md#검증) |
 | [T-950](work-items/T-950.ko.md) | Verifier 승인과 운영 개선 | 검증 완료 | 실행 입력, 서비스 정책 초안, 전체 시간 제한, 이력 관리 | [검증](work-items/T-950.ko.md#검증) |
+| [T-960](work-items/T-960.ko.md) | 모노레포 스냅샷과 registry 실행 경로 | 완료 | 검사별 gitlink 제외와 프로세스 경로 사전 진단 | [검증](work-items/T-960.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

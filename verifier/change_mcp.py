@@ -5,7 +5,8 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from .change_verification import compact_status, describe, doctor, gate_run, get_run, list_runs, start_run, storage_root
+from .change_verification import (blocked_result, compact_status, describe, doctor, gate_run, get_run, list_runs,
+                                  start_run, storage_root)
 
 
 INSTRUCTIONS = (
@@ -40,7 +41,7 @@ def register_tools(server, project, policy, select_project=None):
         try:
             return action(*args, **kwargs)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            return {"schemaVersion": 1, "state": "blocked", "reason": str(error)}
+            return blocked_result(error)
 
     def broker(operation, checkout, **options):
         from injector_core.sandbox_broker import verifier_in_broker

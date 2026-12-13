@@ -45,6 +45,19 @@ class VerificationError(ValueError):
     pass
 
 
+class PreflightError(VerificationError):
+    def __init__(self, code, message, **location):
+        super().__init__(message)
+        self.issue = {"code": code, "message": message, **location}
+
+
+def blocked_result(error):
+    result = {"schemaVersion": 1, "state": "blocked", "reason": str(error)}
+    if isinstance(error, PreflightError):
+        result["issues"] = [error.issue]
+    return result
+
+
 class Cancelled(Exception):
     pass
 
@@ -129,6 +142,11 @@ def load_policy(path, *, body=None):
         identifiers.add(check_id)
         if not isinstance(kind, str) or kind not in CHECK_TYPES:
             raise VerificationError(f"Unknown check kind for {check_id}")
+        if "excludeGitlinks" in check:
+            excluded = check["excludeGitlinks"]
+            if (not _strings(excluded) or len(set(excluded)) != len(excluded)
+                    or any(name == "." or _relative(name).as_posix() != name for name in excluded)):
+                raise VerificationError(f"{check_id}: excludeGitlinks requires distinct exact checkout-relative paths")
         if "environmentInputs" in check:
             names = check["environmentInputs"]
             if (not _strings(names) or not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name in names)
@@ -261,9 +279,20 @@ def doctor(project, policy):
     checks, claims, _, digest, run_timeout = load_policy(policy)
     platform = "windows" if os.name == "nt" else "posix"
     issues = []
+    head = git(project, "rev-parse", "HEAD").decode().strip()
+    links = _gitlinks(project, head)
     if git(project, "ls-files", "-u"):
         issues.append({"code": "index_conflict", "message": "Resolve Git index conflicts before verification"})
+    else:
+        try:
+            _check_gitlink_index(project, head)
+        except PreflightError as error:
+            issues.append(error.issue)
     for check in checks:
+        try:
+            _review_gitlinks(check, head, links)
+        except PreflightError as error:
+            issues.append(error.issue)
         for name in check.get("environmentInputs", []):
             if name not in os.environ:
                 issues.append({"code": "missing_execution_input", "check": check["id"], "variable": name,
@@ -278,6 +307,9 @@ def doctor(project, policy):
         if check["kind"] in REGISTRY_CHECKS:
             try:
                 _scenario_inputs([check], case_names={})
+                _registry_launch_paths(project, check)
+            except PreflightError as error:
+                issues.append(error.issue)
             except (OSError, ValueError) as error:
                 issues.append({"code": "invalid_scenario_inputs", "check": check["id"], "message": str(error)})
             if check["kind"] == "service-compatibility" and not shutil.which("oasdiff"):
@@ -297,13 +329,19 @@ def doctor(project, policy):
                                "message": "Check the executable path, PATH and execute permission"})
     return {"schemaVersion": 1, "state": "blocked" if issues else "ready",
             "project": str(project), "policySha256": digest, "platform": platform,
-            "head": git(project, "rev-parse", "HEAD").decode().strip(),
+            "head": head,
             "checks": [{"id": item["id"], "kind": item["kind"]} for item in checks],
             "claims": claims, "issues": issues, "runTimeoutSeconds": run_timeout}
 
 
 def _resolve_base(project, base):
     return git(project, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
+
+
+def _needs_base(check):
+    return check["kind"] in REPEATED_COMPARISONS | (REGISTRY_CHECKS - {"concurrency"}) | {
+        "test-preservation", "counterexample", "migration",
+    }
 
 
 def describe(project, policy, base=None, selected=None, claim=None, claim_id=None, affected=False):
@@ -339,9 +377,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
         if check["kind"] == "counterexample" and platform not in check["replayCommand"]:
             raise VerificationError(f"{check['id']}: no replayCommand configured for {platform}")
-    needs_base = any(check["kind"] in REPEATED_COMPARISONS | (REGISTRY_CHECKS - {"concurrency"})
-                     | {"test-preservation", "counterexample", "migration"}
-                     for check in chosen)
+    needs_base = any(map(_needs_base, chosen))
     if needs_base and not base:
         try:
             upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
@@ -350,6 +386,18 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
             raise VerificationError("Set --base or the MCP base argument to the task's comparison commit") from None
         if base == head and not _changed_paths(project, head):
             raise VerificationError("The checkout already matches its upstream baseline. Specify an earlier comparison commit.")
+    _check_gitlink_index(project, head)
+    revisions = {head: _gitlinks(project, head)}
+    if needs_base and base != head:
+        revisions[base] = _gitlinks(project, base)
+    omitted = {}
+    for check in chosen:
+        for revision, links in revisions.items():
+            if revision != head and not _needs_base(check):
+                continue
+            _review_gitlinks(check, revision, links)
+            if links:
+                omitted.setdefault(check["id"], {})[revision] = sorted(links)
     report = {
         "schemaVersion": 1, "evidenceVersion": EVIDENCE_VERSION,
         "state": "planned", "project": str(project), "policy": str(policy), "runTimeoutSeconds": run_timeout,
@@ -360,7 +408,11 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
     }
     if impact is not None:
         report.update(impact=impact, affectedSelection=affected)
+    if omitted:
+        report["omittedGitlinks"] = omitted
     for check in chosen:
+        if check["kind"] in REGISTRY_CHECKS:
+            _registry_launch_paths(project, check)
         if check["kind"] == "service-compatibility":
             from .service_compatibility import plan_edge
 
@@ -374,7 +426,7 @@ def _paths(output):
 
 
 def _changed_paths(project, head):
-    return _paths(git(project, "diff", "--no-renames", "--name-only", "-z", head)) | _paths(
+    return _paths(git(project, "diff", "--no-renames", "--ignore-submodules=all", "--name-only", "-z", head)) | _paths(
         git(project, "ls-files", "--others", "--exclude-standard", "-z", "--", ".",
             ":(exclude,glob)**/.local/injector/**"))
 
@@ -444,6 +496,37 @@ def _scenario_inputs(checks, *, case_names=None):
     return fingerprints
 
 
+def _registry_launch_paths(project, check):
+    from injector_core.observation_contract import read_document
+    from injector_core.runtime import ExecutionRequirementError, check_plan_process_paths, select_plan
+
+    if check["kind"] == "scenario":
+        suite = read_document(Path(check["suite"]), "suite")
+        target, profile = suite["target"], suite["profile"]
+    else:
+        target = check["consumer"] if check["kind"] == "service-compatibility" else check["target"]
+        profile = check["profile"]
+    data, plan = select_plan(project, target, profile, registry=check["registry"])
+    inputs = {}
+    try:
+        for node, path in check_plan_process_paths(project, data, plan):
+            path = path.resolve()
+            if path.is_relative_to(project):
+                inputs[path.relative_to(project).as_posix()] = node
+    except ExecutionRequirementError as error:
+        raise PreflightError(error.code, str(error), check=check["id"], node=error.node) from error
+    if inputs:
+        included = _paths(git(project, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+                              *(f":(literal){name}" for name in inputs)))
+        for name, node in inputs.items():
+            if name not in included:
+                raise PreflightError(
+                    "launch_file_outside_snapshot", f"{node}: '{name}' is excluded from the candidate snapshot. "
+                    "Use a tracked or unignored entry file in the selected checkout.",
+                    check=check["id"], node=node, path=name,
+                )
+
+
 def _architecture_files(project, check):
     directory = Path(check["violationStore"])
     if directory.is_relative_to(project):
@@ -465,6 +548,7 @@ def snapshot(plan, destination=None):
     head = plan["head"]
     if git(project, "ls-files", "-u"):
         raise VerificationError("Resolve Git index conflicts before verification")
+    _check_gitlink_index(project, head)
     changed = _changed_paths(project, head)
     if destination is not None:
         destination.mkdir()
@@ -534,26 +618,56 @@ def _current_verdict(report, run):
     return {**report, "currentness": "current"}
 
 
+def _gitlinks(project, revision):
+    entries = git(project, "ls-tree", "-rz", "--full-tree", revision).split(b"\0")
+    return {os.fsdecode(entry.split(b"\t", 1)[1]) for entry in entries if entry.startswith(b"160000 ")}
+
+
+def _check_gitlink_index(project, revision):
+    # The working tree can legitimately lack a directory for an unchanged Git link.
+    # Check staged modes separately from the ordinary-file overlay.
+    fields = git(project, "diff", "--cached", "--raw", "-z", "--no-renames",
+                 "--ignore-submodules=none", revision).split(b"\0")
+    for metadata, name in zip(fields[::2], fields[1::2]):
+        if b"160000" in metadata[1:].split(b" ", 2)[:2]:
+            path = os.fsdecode(name)
+            raise PreflightError("changed_gitlink", f"Git link has staged changes in the candidate: {path}", path=path)
+
+
+def _review_gitlinks(check, revision, links):
+    unreviewed = links.difference(check.get("excludeGitlinks", ()))
+    if unreviewed:
+        path = min(unreviewed)
+        raise PreflightError(
+            "unreviewed_gitlink", f"{check['id']}: Git link '{path}' at {revision} has no contents in a verification snapshot. "
+            "Review the check's inputs and add its exact path to excludeGitlinks if unrelated.",
+            check=check["id"], path=path, revision=revision, paths=sorted(unreviewed),
+        )
+
+
 def _checkout_runner(project):
     objects = git(project, "rev-parse", "--path-format=absolute", "--git-path", "objects").rstrip(b"\r\n")
-    has_submodules = {}
+    gitlinks = {}
 
-    def checkout(revision, path, overlay=None, changes=()):
-        if revision not in has_submodules:
-            entries = git(project, "ls-tree", "-r", "-z", "--full-tree", revision).split(b"\0")
-            has_submodules[revision] = any(entry.startswith(b"160000 ") for entry in entries)
-        if has_submodules[revision]:
-            raise VerificationError("Verification snapshots require a checkout without submodules")
-        _checkout(objects, revision, path, overlay, changes)
+    def checkout(revision, path, overlay=None, changes=(), *, check):
+        if revision not in gitlinks:
+            gitlinks[revision] = _gitlinks(project, revision)
+        links = gitlinks[revision]
+        _review_gitlinks(check, revision, links)
+        _checkout(objects, revision, path, overlay, changes, links)
 
     return checkout
 
 
-def _checkout(objects, revision, path, overlay, changes):
+def _checkout(objects, revision, path, overlay, changes, links):
     path.mkdir()
     git(path, "init", "--quiet")
     (path / ".git/objects/info/alternates").write_bytes(objects + b"\n")
-    git(path, "-c", "advice.detachedHead=false", "checkout", "--detach", revision)
+    git(path, "-c", "advice.detachedHead=false", "checkout", "--no-recurse-submodules", "--detach", revision)
+    for name in links:
+        directory = _inside(path, name)
+        if directory.exists():
+            directory.rmdir()
     added = []
     for name in changes:
         if (overlay / name).is_file():
@@ -1087,7 +1201,7 @@ def run_checks(run):
                 checkout_count += 1
                 checkout_started = time.monotonic()
                 try:
-                    return checkout(*args)
+                    return checkout(*args, check=check)
                 finally:
                     checkout_seconds += time.monotonic() - checkout_started
 
@@ -1096,6 +1210,8 @@ def run_checks(run):
                     result = _verify(check, plan, run, Path(step), overlay=run / "inputs", checkout=timed_checkout)
                 except RunBudgetExceeded:
                     result = {"verdict": "inconclusive", "reason": "Run time budget expired"}
+                except PreflightError as error:
+                    result = {"verdict": "inconclusive", "reason": str(error), "issues": [error.issue]}
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     result = {"verdict": "inconclusive", "reason": str(error), **(
                         {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}

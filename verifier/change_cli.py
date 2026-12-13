@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 import subprocess
 
-from .change_verification import (compact_status, describe, doctor, gate_run, get_run, list_runs, prepare_run, prune_runs,
-                                  run_checks, storage_root)
+from .change_verification import (blocked_result, compact_status, describe, doctor, gate_run, get_run, list_runs,
+                                  prepare_run, prune_runs, run_checks, storage_root)
 
 
 def main(argv):
@@ -94,5 +94,5 @@ def main(argv):
         print(json.dumps(report))
         return int(report.get("verdict") not in {None, "supported"})
     except (ImportError, OSError, ValueError, subprocess.SubprocessError) as error:
-        print(json.dumps({"schemaVersion": 1, "state": "blocked", "reason": str(error)}))
+        print(json.dumps(blocked_result(error)))
         return 2

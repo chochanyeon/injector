@@ -612,6 +612,68 @@ def _process_command(execution, working, environment):
     raise RegistryError("process command or working directory is unavailable")
 
 
+def _process_working_directory(project, execution):
+    working = _project_path(project, execution["workingDirectory"], "process workingDirectory")
+    if not working.is_dir():
+        raise RegistryError(f"process workingDirectory does not exist in the selected checkout: {working}")
+    return working
+
+
+def _check_process_script(node, command, working):
+    executable = Path(command[0]).name.lower().removesuffix(".exe")
+    if executable != "{python}" and not re.fullmatch(r"python(?:3(?:\.\d+)?)?", executable):
+        return
+    arguments = iter(command[1:])
+    for argument in arguments:
+        if argument in {"-W", "-X", "--check-hash-based-pycs"}:
+            next(arguments, None)
+            continue
+        if argument.startswith(("-W", "-X")) or re.fullmatch(r"-[bBdEiIOPqRsSuvx]+", argument):
+            continue
+        script = next(arguments, None) if argument == "--" else argument
+        if script and script != "-" and (argument == "--" or not script.startswith("-")):
+            path = working / script
+            if path.is_file():
+                return path
+            if (path / "__main__.py").is_file():
+                return path / "__main__.py"
+            raise ExecutionRequirementError(
+                node, f"Python entry point '{script}' is missing from workingDirectory '{working}'. "
+                "Set the registry workingDirectory relative to the selected checkout.",
+                code="launch_script_missing",
+            )
+        return None
+
+
+def check_plan_process_paths(project, data, plan):
+    """Check process paths and yield explicit entry files without probing services."""
+    nodes = {node["id"]: node for node in data["nodes"]}
+    profile = data["profiles"][plan["profile"]]
+    for step in plan["steps"]:
+        if step["runner"] != "process":
+            continue
+        node = step["node"]
+        context = data.get("_nodeContexts", {}).get(node)
+        root = Path(context["project"]) if context else project
+        execution = selected_variant(nodes, profile, node)[1]["execution"]
+        try:
+            working = _process_working_directory(root, execution)
+        except RegistryError as error:
+            raise ExecutionRequirementError(node, str(error), code="project_path") from error
+        command = execution["command"]
+        if os.path.dirname(command[0]):
+            try:
+                command = _process_command(execution, working, os.environ)
+            except RegistryError as error:
+                raise ExecutionRequirementError(
+                    node, f"Process executable '{command[0]}' is unavailable from workingDirectory '{working}'.",
+                    code="executable_unavailable",
+                ) from error
+            yield node, Path(command[0])
+        if script := _check_process_script(node, command, working):
+            yield node, script
+
+
 def _java_version(tool, *, cwd=None, env=None):
     try:
         result = subprocess.run([tool, "-version"], cwd=cwd, env=env, capture_output=True, text=True, timeout=5,
@@ -854,11 +916,10 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     raise RegistryError("runtime Spring YAML requires a Java process or IntelliJ target")
                 if kind == "process":
                     code = "project_path"
-                    working = _project_path(project, execution["workingDirectory"], "process workingDirectory")
-                    if not working.is_dir():
-                        raise RegistryError("process command or working directory is unavailable")
+                    working = _process_working_directory(project, execution)
                     code = "executable_unavailable"
                     command = _process_command(execution, working, environment)
+                    _check_process_script(node, command, working)
                     java = Path(command[0]).stem.lower() == "java"
                     required_java = execution.get("javaMajor")
                     if required_java is not None and not java:
@@ -968,6 +1029,8 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
         except MissingEnvironmentReference as error:
             raise ExecutionRequirementError(node, f"required environment variable {error.variable} is unavailable",
                                             code="missing_environment") from error
+        except ExecutionRequirementError:
+            raise
         except RegistryError as error:
             raise ExecutionRequirementError(node, str(error), code=getattr(error, "code", code)) from error
         compose_dependencies[node] = dependencies

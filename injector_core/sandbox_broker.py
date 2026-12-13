@@ -172,7 +172,8 @@ def _serve():
                     if self.path in ("/start", "/restart", "/restart-target"):
                         data["launch_source"] = "broker"
                     if self.path.startswith("/change-"):
-                        from verifier.change_verification import describe, doctor, gate_run, get_run, start_run, storage_root
+                        from verifier.change_verification import (blocked_result, describe, doctor, gate_run, get_run,
+                                                                  start_run, storage_root)
 
                         try:
                             project, policy = Path(data.pop("project")), Path(data.pop("policy"))
@@ -185,7 +186,7 @@ def _serve():
                                 action = gate_run if self.path == "/change-gate" else get_run
                                 result = action(storage, data.pop("run_id"), project, policy, **data)
                         except (OSError, ValueError, subprocess.SubprocessError) as error:
-                            result = {"schemaVersion": 1, "state": "blocked", "reason": str(error)}
+                            result = blocked_result(error)
                     else:
                         result = dispatch(self.path[1:], **data)
                 except (TypeError, ValueError):

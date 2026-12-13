@@ -549,8 +549,9 @@ class ChangeVerificationTest(unittest.TestCase):
         write_registry(imported, self.project, "catalog", [node("catalog", process_variant(10001))])
         self.configure({"kind": "scenario", "id": "checkout", "registry": str(registry), "suite": str(suite)})
         for link in ({"registry": "catalog", "target": "catalog"}, {"target": "catalog"}):
-            write_registry(registry, self.project, "main", [node("main", process_variant(10002, ["catalog"]))],
-                           {"catalog": link})
+            write_registry(registry, self.project, "storefront",
+                           [node("storefront", process_variant(10002, ["catalog"]))],
+                           {"catalog": link}, profile_name="mock")
             proc = subprocess.run([sys.executable, *self.cli("plan", "--base", self.base)],
                                   env=self.env, capture_output=True, text=True, timeout=15)
             self.assertTrue(proc.stdout, proc.stderr)
@@ -962,6 +963,82 @@ class ChangeVerificationTest(unittest.TestCase):
         (self.project / "orders.txt").write_text("2", encoding="utf-8")
         code, decision = gate(full)
         self.assertEqual((code, decision["currentness"]), (1, "stale"))
+
+    def test_monorepo_gitlinks_require_review_and_are_omitted_by_exact_path(self):
+        link = "mobile/.dart skills/flutter"
+        missing_oid = "1" * len(self.base)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{missing_oid},{link}")
+        (self.project / "mobile").mkdir()
+        (self.project / "mobile/settings.txt").write_text("keep", encoding="utf-8")
+        (self.project / "runner.py").write_text(
+            f'from pathlib import Path\nassert not Path({link!r}).exists()\n'
+            'assert Path("mobile/settings.txt").read_text() == "keep"\n' + FIXTURE, encoding="utf-8")
+        self.git("add", "runner.py", "mobile/settings.txt")
+        self.git("commit", "-qm", "Monorepo with a dangling gitlink and no gitmodules")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.configure(self.regression())
+        code, report = self.run_cli()
+        self.assertEqual((code, report["state"]), (2, "blocked"), report)
+        self.assertEqual(report["issues"][0]["code"], "unreviewed_gitlink")
+        self.assertEqual(report["issues"][0]["path"], link)
+
+        reviewed = {**self.regression(), "excludeGitlinks": [link]}
+        self.configure(reviewed, self.check("other", "test", "dummy"), claims=[self.order_claim("order-fix")])
+        code, report = self.run_cli("--claim-id", "order-once")
+        self.assertEqual((code, report["verdict"]), (0, "supported"), report)
+        self.assertEqual(report["omittedGitlinks"]["order-fix"], {self.base: [link]})
+        self.assertEqual(report["results"][0]["timing"]["checkoutCount"], 4)
+        code, report = self.run_cli()
+        self.assertEqual((code, report["issues"][0]["check"]), (2, "other"))
+
+        self.configure({**reviewed, "excludeGitlinks": ["mobile"]})
+        code, report = self.run_cli()
+        self.assertEqual((code, report["issues"][0]["path"]), (2, link))
+        self.configure(reviewed)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'2' * len(self.base)},{link}")
+        code, report = self.run_cli()
+        self.assertEqual((code, report["issues"][0]["code"]), (2, "changed_gitlink"))
+
+    def test_registry_script_preflight_uses_selected_checkout_and_working_directory(self):
+        from test_runtime import free_port
+        from verifier.change_verification import describe, doctor
+
+        demo = ROOT / "examples/demo/inventory-race"
+        nested = self.project / "examples/inventory"
+        nested.mkdir(parents=True)
+        shutil.copyfile(demo / "service.py", nested / "service.py")
+        registry = self.root / "registry.json"
+        shutil.copyfile(demo / "registry.json", registry)
+        check = json.loads((demo / "policy.json").read_bytes())["checks"][0]
+        self.configure({**check, "registry": str(registry)})
+        for action in ("plan", "doctor"):
+            result = subprocess.run([sys.executable, *self.cli(action)], env=self.env, capture_output=True,
+                                    text=True, timeout=15)
+            report = json.loads(result.stdout)
+            self.assertEqual((result.returncode, report["state"]), (2, "blocked"), report)
+            issue = report["issues"][0]
+            self.assertEqual((issue["code"], issue["node"], issue["check"]),
+                             ("launch_script_missing", "inventory", "inventory-race"))
+            self.assertIn(str(self.project), issue["message"])
+            self.assertIn("service.py", issue["message"])
+
+        data = json.loads(registry.read_bytes())
+        variant = data["nodes"][0]["variants"]["local"]
+        variant["execution"]["workingDirectory"] = "examples/inventory"
+        port = free_port()
+        variant["env"]["APP_PORT"] = str(port)
+        variant["endpoints"]["http"]["bind"]["port"] = port
+        variant["endpoints"]["http"]["addresses"]["host"]["port"] = port
+        registry.write_text(json.dumps(data), encoding="utf-8")
+
+        self.assertEqual(describe(self.project, self.policy)["state"], "planned")
+        self.assertEqual(doctor(self.project, self.policy)["state"], "ready")
+        code, report = self.run_cli()
+        self.assertEqual((code, report["verdict"]), (0, "supported"), report)
+        (nested / ".gitignore").write_text("service.py\n", encoding="utf-8")
+        self.assertEqual(doctor(self.project, self.policy)["issues"][0]["code"], "launch_file_outside_snapshot")
+        code, report = self.run_cli()
+        self.assertEqual((code, report["issues"][0]["code"]), (2, "launch_file_outside_snapshot"))
 
     def test_repeats_reuse_git_metadata_and_keep_each_checkout_fresh(self):
         from verifier import change_verification

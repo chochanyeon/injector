@@ -32,6 +32,10 @@ Gradle 모노레포에서는 `python injector.py verify-change init --project SE
 
 큰 체크아웃에서는 `change_run(checks=[...])` 또는 `verify-change run --check CHECK_ID`로 검토한 모듈 태스크 하나부터 실행한다. `change_evidence` 또는 CLI의 상세 `status`에서 `candidateSnapshotSeconds`와 검사별 `timing`의 `checkoutCount`, `checkoutSeconds`, 전체 `elapsedSeconds`를 확인한다. Gradle 모듈 하나만 실행해도 각 시도는 새 전체 Git 트리를 준비한다. 이 측정값으로 개별 Gradle 실행의 제한 시간과 실행 범위를 넓혔을 때의 소요 시간을 가늠한다. `repeat` 지원 검사에서 완료 판단에 증거를 쓰기 전에 반복별 결과를 확인한다.
 
+`plan` 또는 `doctor`가 `unreviewed_gitlink`를 반환하면 `path`를 확인하고 검사가 해당 서브모듈 또는 매핑 없는 gitlink를 읽는지 검토한다. 무관한 경로라면 해당 검사의 검토된 정책에 `"excludeGitlinks": ["apps/mobile/.dart-tools/flutter"]`처럼 체크아웃 기준 정확한 경로를 추가한다. Verifier는 격리 체크아웃에서 지정한 gitlink를 빼고 검사와 커밋별 제외 경로를 `omittedGitlinks`에 기록한다. 일반 파일은 계속 포함된다. 빌드에 필요한 서브모듈 내용은 지원 범위 밖이며 스테이징된 gitlink 변경은 실행을 차단한다. Windows에서 Injector를 업데이트한 후 MCP 검사를 실행하려면 브로커를 갱신한다. [T-960](work-items/T-960.ko.md)
+
+registry 기반 검사의 `--project`에는 Git 루트를 사용하고 로컬 프로세스의 `workingDirectory`는 그 기준으로 지정한다. registry가 `examples/demo/inventory-race`에 있어도 프로세스 경로는 선택한 체크아웃을 기준으로 계산한다. 스크립트가 그 안에 있다면 정책에 연결한 registry의 `workingDirectory`를 `examples/demo/inventory-race`로 지정한다. plan과 doctor는 선택한 프로세스 경로와 Python이 직접 실행하는 파일을 검사한다. 추적 중이거나 Git에서 무시하지 않는 파일을 스냅샷에 넣을 수 있다. 실행 시에는 실제 격리 체크아웃에서 시작 조건을 검사한다. [T-960](work-items/T-960.ko.md)
+
 정책 최상위의 `runTimeoutSeconds`로 수정본 스냅샷을 시작할 때부터 전체 실행 시간을 제한한다. 기본값은 3600초이고 1~86400초를 지정할 수 있다. 시간이 지나면 관리 명령을 중단하고 이후 검사를 시작하지 않는다. 모은 증거를 보존하고 `reasonCode: run_timeout`을 반환한다. 서비스가 사용한 자원을 정리하는 작업은 제한 시간 이후까지 이어질 수 있다.
 
 각 보고서 패턴에서 새 XML에 기록된 JUnit 테스트 실행 또는 PIT 변이를 하나 이상 확인해야 한다. 건너뛴 테스트나 빈 보고서만 있으면 판정을 보류한다. 여러 패턴에 일치하는 파일은 한 번만 집계한다. 필수 모듈마다 별도 패턴을 지정한다. 여러 모듈을 한 와일드카드로 지정하면 일부 모듈의 보고서가 빠져도 패턴에 일치할 수 있다.
@@ -124,4 +128,4 @@ CLI에서 `--save-inputs`를 지정하면 미커밋 파일을 ZIP으로 남긴�
 
 검토한 회귀 검사로 이미 재현된 단언 실패는 `verify-change reduce`로 파일 부분집합이나 최초 실패 커밋까지 축소할 수 있다. 같은 단언을 다시 실행할 수 있도록 선택한 테스트 파일을 보관한다. [T-930](work-items/T-930.ko.md)
 
-추적 파일의 변경과 무시되지 않은 새 파일은 임시 체크아웃으로 복사한다. 먼저 Git 인덱스 충돌을 해결한다. Git 서브모듈과 수정된 심볼릭 링크는 지원 범위 밖이다. 보고서는 기준 커밋, 수정본 지문, 정책 해시, 선택한 검사, 관측값과 로그를 남긴다. 기본 저장 위치는 Injector 체크아웃의 `.local/cv/`다. 종료 코드는 증거 확보 시 0, 불완전하거나 실패한 검증은 1, 설정·계획 오류는 2다. CI에서 전체 정책을 적용하려면 `--check`, `--claim-id`, `--affected`를 생략한다.
+추적 파일의 변경과 무시되지 않은 새 파일은 임시 체크아웃으로 복사한다. 먼저 Git 인덱스 충돌을 해결한다. 수정된 심볼릭 링크는 지원 범위 밖이다. 보고서는 기준 커밋, 수정본 지문, 정책 해시, 선택한 검사, 관측값과 로그를 남긴다. 기본 저장 위치는 Injector 체크아웃의 `.local/cv/`다. 종료 코드는 증거 확보 시 0, 불완전하거나 실패한 검증은 1, 설정·계획 오류는 2다. CI에서 전체 정책을 적용하려면 `--check`, `--claim-id`, `--affected`를 생략한다.

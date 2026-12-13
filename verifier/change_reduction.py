@@ -87,7 +87,11 @@ def reduce_change(project, policy, base, check_id, mode, max_trials, output):
             report["candidateSha256"] = fingerprint
             if mode == "commits" and changed:
                 raise VerificationError("Commit reduction needs a clean checkout. Use file reduction for working-tree changes.")
-            checkout = _checkout_runner(project)
+            checkout_revision = _checkout_runner(project)
+
+            def checkout(*args):
+                return checkout_revision(*args, check=check)
+
             candidate = scratch / "candidate"
             checkout(plan["head"], candidate, inputs, changed)
             pinned = tuple(check["testFiles"])
