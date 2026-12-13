@@ -97,7 +97,7 @@
 | [T-820](work-items/T-820.ko.md) | 실행 복구와 검증 기록의 일관성 | 세션 복구, 편집 충돌과 검증 판정 | 구현 | [검증 결과](work-items/T-820.ko.md#검증) |
 | [T-830](work-items/T-830.ko.md) | Verifier 실행 복구 | 범위별 이력, 작업 기준 커밋, 취소 | 구현 | [검증 결과](work-items/T-830.ko.md#검증) |
 | [T-840](work-items/T-840.ko.md) | 비교 입력과 판정 일관성 | 샌드박스 기준 기록 보존, JUnit 보고서 검사 | 구현 | [검증 결과](work-items/T-840.ko.md#검증) |
-| [T-850](work-items/T-850.ko.md) | 에이전트 검증 로드맵 | 계획 확정 | 진행 중 | [검증 절차](work-items/T-850.ko.md#검증) |
+| [T-850](work-items/T-850.ko.md) | 에이전트 검증 로드맵 | 완료 | 문서에 명시된 범위 구현 | [검증 절차](work-items/T-850.ko.md#검증) |
 | [T-860](work-items/T-860.ko.md) | 기존 JUnit 통과 테스트 보존 | 완료 · 1a/8 | 구현 | [검증 결과](work-items/T-860.ko.md#검증) |
 | [T-865](work-items/T-865.ko.md) | 테스트 검증력 약화 감지 | 완료 · 1b/8 | 구현 | [Windows PIT, CLI, MCP 검증](work-items/T-865.ko.md#검증) |
 | [T-870](work-items/T-870.ko.md) | 아키텍처 규칙 | 완료 · 2/8 | 구현 | [Windows ArchUnit, CLI, MCP 검증](work-items/T-870.ko.md#검증) |
@@ -106,7 +106,7 @@
 | [T-900](work-items/T-900.ko.md) | 자동 반례 생성과 축소 | 완료 · 5/8 | 구현 | [jqwik 생성과 재실행 검증](work-items/T-900.ko.md#검증) |
 | [T-910](work-items/T-910.ko.md) | DB 마이그레이션 검증 | 완료 · 6/8 | PostgreSQL 구현 | [Flyway와 Podman 검증](work-items/T-910.ko.md#검증) |
 | [T-920](work-items/T-920.ko.md) | 동시성과 정합성 | 완료 · 7/8 | 재고 불변식 구현 | [실제 동시 HTTP 검증](work-items/T-920.ko.md#검증) |
-| [T-930](work-items/T-930.ko.md) | 실패 원인 자동 축소 | 초안 · 8/8 | 계획 | [검증 계획](work-items/T-930.ko.md#검증) |
+| [T-930](work-items/T-930.ko.md) | 실패를 일으킨 변경 축소 | 완료 · 8/8 | 파일 부분집합과 Git bisect 구현 | [변경 축소 검증](work-items/T-930.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

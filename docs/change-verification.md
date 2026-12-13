@@ -114,4 +114,6 @@ Poll running jobs with MCP `change_status(compact=true)` or CLI `status --compac
 
 The CLI's optional `--save-inputs` keeps a ZIP of the uncommitted candidate files. For a local reproduction, check out the recorded `head`, extract the files and apply `candidateInputs.deleted`. Keep this source archive local unless it is approved for sharing.
 
+Use `verify-change reduce` with a reviewed regression check to reduce an existing assertion failure to a file subset or first bad commit. The reduction archive includes the selected test files so the same assertion can be replayed. [T-930](work-items/T-930.md)
+
 The runner snapshots tracked changes and unignored new files into disposable checkouts. Resolve index conflicts first. Projects containing Git submodules or modified symlinks are unsupported. Reports identify the source commit, candidate fingerprint, policy hash, selected checks, observations, and logs. By default, these files live under the Injector checkout's `.local/cv/`. The CLI exits with 0 for supported evidence, 1 for incomplete or unsuccessful verification, or 2 for a setup or planning error. For a full CI gate, omit `--check`, `--claim-id` and `--affected`.

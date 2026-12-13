@@ -17,7 +17,7 @@ def main(argv):
 
     parser = argparse.ArgumentParser(prog="injector.py verify-change", description=__doc__)
     operations = parser.add_subparsers(dest="action", required=True)
-    for action in ("init", "doctor", "plan", "run", "list", "status", "cancel", "gate", "mcp"):
+    for action in ("init", "doctor", "plan", "run", "list", "status", "cancel", "gate", "mcp", "reduce"):
         command = operations.add_parser(action)
         command.add_argument("--project", type=Path, default=Path.cwd())
         if action == "init":
@@ -41,6 +41,12 @@ def main(argv):
             command.add_argument("--claim-id", help="Check one behavior claim instead of the full policy")
         if action == "status":
             command.add_argument("--compact", action="store_true", help="Print progress and verdicts only")
+        if action == "reduce":
+            command.add_argument("--base", required=True)
+            command.add_argument("--check", required=True)
+            command.add_argument("--mode", choices=("files", "commits"), default="files")
+            command.add_argument("--max-trials", type=int, default=32)
+            command.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.action == "init":
@@ -60,6 +66,12 @@ def main(argv):
 
             serve(project, policy)
             return 0
+        if args.action == "reduce":
+            from .change_reduction import reduce_change
+
+            report = reduce_change(project, policy, args.base, args.check, args.mode, args.max_trials, args.output.resolve())
+            print(json.dumps(report))
+            return int(report["verdict"] != "reduced")
         storage = storage_root()
         if args.action in {"plan", "run"}:
             report = describe(project, policy, args.base, args.check, args.claim, args.claim_id, args.affected)

@@ -78,7 +78,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |
 | Stable comparison inputs | Implemented | The sandbox preserves baseline observations at admission. Verifier checks JUnit failure and error counts against recorded test cases. Version 5 evidence is required for approval. | [T-840](work-items/T-840.md) |
-| Agent verification roadmap | In progress | Eight priorities, each with a reproduction target and a resume point. | [T-850](work-items/T-850.md) |
+| Agent verification roadmap | Implemented | Eight priorities with scoped implementations and reproduction evidence. | [T-850](work-items/T-850.md) |
 | JUnit test preservation | Implemented | Opt-in comparison of passing cases by module report directory, class, name and count. | [T-860](work-items/T-860.md) |
 | PIT mutation preservation | Implemented | Compare reviewed and candidate tests on the candidate code and block lost mutation kills. | [T-865](work-items/T-865.md) |
 | JVM architecture rules | Implemented | Run reviewed ArchUnit tests with a copied violation store and detect new dependencies and cycles. | [T-870](work-items/T-870.md) |
@@ -133,7 +133,7 @@ See the [verification history](validation-history.md) for historical environment
 
 ## 5. Handoff
 
-For agent verification, follow [T-850](work-items/T-850.md). The next item is [T-930](work-items/T-930.md) for reducing reproducible failures.
+The [T-850](work-items/T-850.md) agent verification roadmap is implemented for the documented scope of each work item.
 
 Both platforms share the local UI. See T-170 for editing and T-180 for the graph. The portable integration fixture verified registration and mixed execution. Verify the same flow with a work monorepo and a real macOS IntelliJ session. [T-110](work-items/T-110.md) · [T-120](work-items/T-120.md)
 

@@ -114,4 +114,6 @@ python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/
 
 CLI에서 `--save-inputs`를 지정하면 미커밋 파일을 ZIP으로 남긴다. 기록된 `head`를 체크아웃해 파일을 풀고 `candidateInputs.deleted`에 있는 파일을 삭제하면 해당 소스를 로컬에서 복원할 수 있다. 공유 승인을 받은 경우에만 소스 아카이브를 외부에 보낸다.
 
+검토한 회귀 검사로 이미 재현된 단언 실패는 `verify-change reduce`로 파일 부분집합이나 최초 실패 커밋까지 축소할 수 있다. 같은 단언을 다시 실행할 수 있도록 선택한 테스트 파일을 보관한다. [T-930](work-items/T-930.ko.md)
+
 추적 파일의 변경과 무시되지 않은 새 파일은 임시 체크아웃으로 복사한다. 먼저 Git 인덱스 충돌을 해결한다. Git 서브모듈과 수정된 심볼릭 링크는 지원 범위 밖이다. 보고서는 기준 커밋, 수정본 지문, 정책 해시, 선택한 검사, 관측값과 로그를 남긴다. 기본 저장 위치는 Injector 체크아웃의 `.local/cv/`다. 종료 코드는 증거 확보 시 0, 불완전하거나 실패한 검증은 1, 설정·계획 오류는 2다. CI에서 전체 정책을 적용하려면 `--check`, `--claim-id`, `--affected`를 생략한다.

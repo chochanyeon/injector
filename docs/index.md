@@ -97,7 +97,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-820](work-items/T-820.md) | Recovery and evidence consistency | Session recovery, editor conflicts and verification decisions | Implemented | [Test results](work-items/T-820.md#verification) |
 | [T-830](work-items/T-830.md) | Recover Verifier runs | Scoped history, task baseline and cancellation | Implemented | [Test results](work-items/T-830.md#verification) |
 | [T-840](work-items/T-840.md) | Stable comparison inputs | Sandbox baseline snapshots and JUnit report consistency | Implemented | [Test results](work-items/T-840.md#verification) |
-| [T-850](work-items/T-850.md) | Agent verification roadmap | Plan agreed | In progress | [Procedure](work-items/T-850.md#verification) |
+| [T-850](work-items/T-850.md) | Agent verification roadmap | Complete | Implemented for the documented scopes | [Procedure](work-items/T-850.md#verification) |
 | [T-860](work-items/T-860.md) | Preserve passing JUnit tests | Complete · 1a/8 | Implemented | [Test results](work-items/T-860.md#verification) |
 | [T-865](work-items/T-865.md) | Detect weaker test assertions | Complete · 1b/8 | Implemented | [Windows PIT, CLI and MCP](work-items/T-865.md#verification) |
 | [T-870](work-items/T-870.md) | Architecture rules | Complete · 2/8 | Implemented | [Windows ArchUnit, CLI and MCP](work-items/T-870.md#verification) |
@@ -106,7 +106,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-900](work-items/T-900.md) | Generate and minimize counterexamples | Complete · 5/8 | Implemented | [jqwik and replay verification](work-items/T-900.md#verification) |
 | [T-910](work-items/T-910.md) | Database migration verification | Complete · 6/8 | PostgreSQL implemented | [Flyway and Podman verification](work-items/T-910.md#verification) |
 | [T-920](work-items/T-920.md) | Concurrency and consistency | Complete · 7/8 | Inventory invariant implemented | [Live concurrent HTTP checks](work-items/T-920.md#verification) |
-| [T-930](work-items/T-930.md) | Reduce failing changes | Draft · 8/8 | Planned | [Planned checks](work-items/T-930.md#verification) |
+| [T-930](work-items/T-930.md) | Reduce failing changes | Complete · 8/8 | File subsets and Git bisect implemented | [Reduction verification](work-items/T-930.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
