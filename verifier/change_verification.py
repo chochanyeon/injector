@@ -30,9 +30,9 @@ from .change_reports import MAX_REPORT_BYTES, compare_mutations, evaluate_report
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-preservation", "architecture",
-               "resilience", "scenario", "service-compatibility", "counterexample", "migration"}
+               "resilience", "scenario", "service-compatibility", "counterexample", "migration", "concurrency"}
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
-REGISTRY_CHECKS = {"scenario", "service-compatibility"}
+REGISTRY_CHECKS = {"scenario", "service-compatibility", "concurrency"}
 EVIDENCE_VERSION = 5
 
 
@@ -120,7 +120,8 @@ def load_policy(path, *, body=None):
         if type(repeat) is not int or not minimum <= repeat <= maximum:
             raise VerificationError(f"{check_id}: repeat must be between {minimum} and {maximum}")
         if kind in REGISTRY_CHECKS:
-            for key in ("suite" if kind == "scenario" else "scenario", "registry"):
+            files = ("registry",) if kind == "concurrency" else ("registry", "suite" if kind == "scenario" else "scenario")
+            for key in files:
                 value = check.get(key)
                 if not isinstance(value, str) or not (path.parent / value).is_file():
                     raise VerificationError(f"{check_id}: configure an existing {key} file")
@@ -135,6 +136,12 @@ def load_policy(path, *, body=None):
                 expected = validate_document(check.get("expect"), "expectedResponse")
                 if not 200 <= expected["status"] < 300:
                     raise VerificationError(f"{check_id}: expect a successful consumer response")
+            if kind == "concurrency":
+                from .inventory_concurrency import validate_workload
+
+                if not _strings([check.get("target"), check.get("profile")]):
+                    raise VerificationError(f"{check_id}: configure target and profile")
+                validate_workload(check.get("workload"))
             continue
         for field in (("command", "replayCommand") if kind == "counterexample" else ("command",)):
             command = check.get(field)
@@ -298,7 +305,7 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
             raise VerificationError(f"{check['id']}: no command configured for {platform}")
         if check["kind"] == "counterexample" and platform not in check["replayCommand"]:
             raise VerificationError(f"{check['id']}: no replayCommand configured for {platform}")
-    needs_base = any(check["kind"] in REPEATED_COMPARISONS | REGISTRY_CHECKS
+    needs_base = any(check["kind"] in REPEATED_COMPARISONS | (REGISTRY_CHECKS - {"concurrency"})
                      | {"test-preservation", "counterexample", "migration"}
                      for check in chosen)
     if needs_base and not base:
@@ -380,6 +387,9 @@ def _scenario_inputs(checks, *, case_names=None):
         fingerprints[str(path)] = _file_hash(path)
 
     for check in scenarios:
+        if check["kind"] == "concurrency":
+            registry_inputs(Path(check["registry"]))
+            continue
         if check["kind"] == "service-compatibility":
             add(Path(check["scenario"]))
             registry_inputs(Path(check["registry"]))
@@ -917,6 +927,18 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
     check_id = check["id"]
     changed = plan["changedFiles"]
     kind = check["kind"]
+    if kind == "concurrency":
+        from injector_core.runtime import prepare
+        from .inventory_concurrency import InventoryObservation
+
+        candidate = scratch / "candidate"
+        checkout(plan["head"], candidate, overlay, changed)
+        observation = InventoryObservation(check["workload"], check.get("timeoutSeconds", 300), lambda: _cancelled(run))
+        result = prepare(candidate, check["target"], check["profile"], registry=check["registry"], observation=observation)
+        evidence = run / check_id
+        evidence.mkdir()
+        write_json(evidence / "history.json", result)
+        return {**result, "evidence": check_id}
     if kind == "service-compatibility":
         return _verify_service_compatibility(check, plan, run, scratch, overlay, checkout)
     if kind == "scenario":

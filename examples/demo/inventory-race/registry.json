@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "1.0",
+  "nodes": [{
+    "id": "inventory",
+    "kind": "application",
+    "variants": {"local": {
+      "execution": {"type": "process", "workingDirectory": ".", "command": ["python", "service.py"]},
+      "env": {"APP_PORT": "19682"},
+      "dependencies": [],
+      "endpoints": {"http": {"protocol": "http", "bind": {"host": "127.0.0.1", "port": 19682},
+        "addresses": {"host": {"host": "127.0.0.1", "port": 19682, "scheme": "http"}}}},
+      "readiness": {"type": "http", "endpoint": "http", "path": "/health", "timeoutSeconds": 10}
+    }}
+  }],
+  "profiles": {"local": {"targets": ["inventory"], "selections": {"inventory": "local"}}}
+}

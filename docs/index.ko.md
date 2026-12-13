@@ -105,7 +105,7 @@
 | [T-890](work-items/T-890.ko.md) | SQL·외부 호출 횟수 | 완료 · 4/8 | 구현 | [동시 요청과 Podman 검증](work-items/T-890.ko.md#검증) |
 | [T-900](work-items/T-900.ko.md) | 자동 반례 생성과 축소 | 완료 · 5/8 | 구현 | [jqwik 생성과 재실행 검증](work-items/T-900.ko.md#검증) |
 | [T-910](work-items/T-910.ko.md) | DB 마이그레이션 검증 | 완료 · 6/8 | PostgreSQL 구현 | [Flyway와 Podman 검증](work-items/T-910.ko.md#검증) |
-| [T-920](work-items/T-920.ko.md) | 동시성과 정합성 | 초안 · 7/8 | 계획 | [검증 계획](work-items/T-920.ko.md#검증) |
+| [T-920](work-items/T-920.ko.md) | 동시성과 정합성 | 완료 · 7/8 | 재고 불변식 구현 | [실제 동시 HTTP 검증](work-items/T-920.ko.md#검증) |
 | [T-930](work-items/T-930.ko.md) | 실패 원인 자동 축소 | 초안 · 8/8 | 계획 | [검증 계획](work-items/T-930.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.

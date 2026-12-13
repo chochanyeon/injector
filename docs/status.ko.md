@@ -133,7 +133,7 @@
 
 ## 5. 현재 인계
 
-에이전트 검증은 [T-850](work-items/T-850.ko.md)을 따른다. 다음 작업은 [T-920](work-items/T-920.ko.md)의 동시성과 일관성 검증이다.
+에이전트 검증은 [T-850](work-items/T-850.ko.md)을 따른다. 다음 작업은 재현된 실패의 변경 범위를 줄이는 [T-930](work-items/T-930.ko.md)이다.
 
 - macOS와 Windows에서 같은 로컬 UI를 사용한다. registry 편집은 T-170, 의존성 그래프는 T-180에 기록했다.
 - 독립 샘플에서 등록과 혼합 실행을 확인했다. 업무 모노레포와 macOS IntelliJ에서 같은 흐름을 실제로 확인한다. [T-110](work-items/T-110.ko.md) · [T-120](work-items/T-120.ko.md)

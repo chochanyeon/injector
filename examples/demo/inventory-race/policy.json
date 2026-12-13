@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "checks": [{
+    "id": "inventory-race",
+    "kind": "concurrency",
+    "registry": "registry.json",
+    "target": "inventory",
+    "profile": "local",
+    "timeoutSeconds": 30,
+    "workload": {
+      "endpoint": "http",
+      "request": {"method": "POST", "path": "/orders"},
+      "operations": 100,
+      "parallelism": 16,
+      "acceptedStatus": 201,
+      "rejectedStatus": 409,
+      "state": {"path": "/state", "initialStock": 10, "stock": "/stock", "events": "/events",
+                "uniqueEvents": "/uniqueEvents", "settleSeconds": 2}
+    }
+  }]
+}

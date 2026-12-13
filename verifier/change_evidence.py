@@ -41,6 +41,17 @@ def _consistent_success(check, result):
                 and tuple(item["phase"] for item in phases) == PHASES
                 and all(item["verdict"] == "passed" and item["exitCode"] == 0 and item["executed"] > 0
                         and item["failedTests"] == [] for item in phases))
+    if kind == "concurrency":
+        from .inventory_concurrency import expected_state, outcomes
+
+        workload, history = check["workload"], result["history"]
+        accepted = min(workload["operations"], workload["state"]["initialStock"])
+        return (result["verdict"] == "passed" and result["outcomes"] == outcomes(workload, history)
+                and result["outcomes"] == {"accepted": accepted, "rejected": workload["operations"] - accepted, "unknown": 0}
+                and [event["operation"] for event in history] == list(range(workload["operations"]))
+                and all(0 <= event["startedNs"] <= event["finishedNs"] for event in history)
+                and all(result[key]["verdict"] == "PASS" and result[key]["actual"] == expected_state(workload, count)
+                        for key, count in (("initial", 0), ("final", accepted))))
     if kind == "service-compatibility":
         from .service_compatibility import PAIRINGS
 

@@ -66,6 +66,31 @@
         "expect": {"$ref": "#/$defs/expectedResponse"}
       }
     },
+    "inventoryWorkload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint", "request", "operations", "parallelism", "acceptedStatus", "rejectedStatus", "state"],
+      "properties": {
+        "endpoint": {"$ref": "#/$defs/name"},
+        "request": {"$ref": "#/$defs/scenario/properties/request"},
+        "operations": {"type": "integer", "minimum": 2, "maximum": 256},
+        "parallelism": {"type": "integer", "minimum": 2, "maximum": 32},
+        "acceptedStatus": {"type": "integer", "minimum": 200, "maximum": 299},
+        "rejectedStatus": {"type": "integer", "minimum": 400, "maximum": 499},
+        "state": {
+          "type": "object", "additionalProperties": false,
+          "required": ["path", "initialStock", "stock", "events", "uniqueEvents", "settleSeconds"],
+          "properties": {
+            "path": {"$ref": "#/$defs/path"},
+            "initialStock": {"type": "integer", "minimum": 1, "maximum": 256},
+            "stock": {"$ref": "#/$defs/pointer"},
+            "events": {"$ref": "#/$defs/pointer"},
+            "uniqueEvents": {"$ref": "#/$defs/pointer"},
+            "settleSeconds": {"type": "integer", "minimum": 1, "maximum": 60}
+          }
+        }
+      }
+    },
     "checkEvidence": {
       "type": "object",
       "additionalProperties": false,

@@ -45,6 +45,7 @@ Gradle 체크아웃에서 `python injector.py verify-change init --project PROJE
 | `service-compatibility` | oasdiff로 제공자의 OpenAPI 명세를 검증하고 비교한다. 검토한 HTTP 시나리오를 기준·수정본 소비자와 제공자의 네 조합에서 실행한다. |
 | `counterexample` | 검토한 속성 검사에서 지정된 단언이 실패하면 크기를 제한한 반례를 보관하고 양쪽 버전에 같은 입력을 재실행한다. [T-900](work-items/T-900.ko.md) |
 | `migration` | 일회용 PostgreSQL 볼륨에서 기존 데이터를 업그레이드하고 버전과 데이터 요약을 비교한 뒤 구·신 클라이언트를 실행한다. [T-910](work-items/T-910.ko.md) |
+| `concurrency` | 검토한 재고 요청을 동시에 실행해 성공 주문, 잔여 재고와 고유 이벤트 수를 검증한다. [T-920](work-items/T-920.ko.md) |
 
 테스트 이름이 안정적인 스위트에 적용하려면 검토한 정책에서 `kind`를 `test-preservation`으로 지정한다. 명령과 보고서 패턴은 유지하고 `repeat`는 생략한다. 실행과 승인 검사에 같은 작업 기준 커밋을 `--base`(MCP는 `base`)로 전달한다. 빌드를 두 번 실행하고 각각에 제한 시간을 적용한다. 기준 빌드가 실패하거나 증거가 부족하면 판정을 보류한다. 체크아웃 기준 보고서 디렉터리, 클래스, 테스트 이름별로 통과 횟수를 비교한다. 누락 건수는 `lostCount`, 사례는 최대 50개까지 `lostTests`에서 확인한다. 이름 변경, 보고서 이동, 매번 달라지는 테스트 이름도 누락으로 나타날 수 있다. 이름을 유지하고 단언문만 지운 경우는 감지하지 못한다. [T-860](work-items/T-860.ko.md)
 

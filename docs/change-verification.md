@@ -45,6 +45,7 @@ Regression fixtures must record the assertion type and message in the JUnit `fai
 | `service-compatibility` | Validate and compare provider OpenAPI documents with oasdiff. Run one reviewed HTTP scenario with all four baseline and candidate consumer/provider combinations. |
 | `counterexample` | Run a reviewed property. Archive its bounded counterexample and replay it against both revisions when the property finds a matching assertion failure. [T-900](work-items/T-900.md) |
 | `migration` | Upgrade populated data on a disposable PostgreSQL volume, compare versioned summaries and run old and new clients on the upgraded database. [T-910](work-items/T-910.md) |
+| `concurrency` | Race reviewed inventory requests and verify successful orders, stock and unique event counts. [T-920](work-items/T-920.md) |
 
 To enable preservation for a stable suite, set its reviewed `kind` to `test-preservation`, keep the command and report patterns, and omit `repeat`. Pass the task's `--base` (MCP `base`) to the run and gate. Budget for two builds with a separate timeout per build. A failing or unusable baseline is inconclusive. The comparison counts passing instances by checkout-relative report directory, class and test name. Check `lostCount` and up to 50 `lostTests` entries. Review renames, moved reports and dynamic names as possible losses. The check cannot detect a removed assertion under the same name. [T-860](work-items/T-860.md)
 
