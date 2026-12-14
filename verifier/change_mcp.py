@@ -62,20 +62,27 @@ def register_tools(server, project, policy, select_project=None):
                     checks: list[str] | None = None, project: str | None = None,
                     claim_id: str | None = None, affected: bool = False) -> dict[str, Any]:
         """Before completing a code edit, discover which configured checks can support the change."""
-        return invoke(lambda: describe(approved_checkout(project), policy, base=base, claim=claim, selected=checks,
-                                       claim_id=claim_id, affected=affected))
+        def plan():
+            checkout = approved_checkout(project)
+            options = {"base": base, "claim": claim, "selected": checks, "claim_id": claim_id, "affected": affected}
+            return broker("plan", checkout, **options) if os.name == "nt" else describe(checkout, policy, **options)
+
+        return invoke(plan)
 
     @server.tool()
     async def change_run(base: str | None = None, claim: str | None = None,
                          checks: list[str] | None = None, project: str | None = None,
-                         claim_id: str | None = None, affected: bool = False) -> dict[str, Any]:
+                         claim_id: str | None = None, affected: bool = False,
+                         keep_failed_checkouts: bool = False) -> dict[str, Any]:
         """Verify the current code snapshot during a normal coding task and return a persistent run ID."""
         def start():
             checkout = approved_checkout(project)
             if os.name == "nt":
-                return broker("start", checkout, base=base, claim=claim, selected=checks, claim_id=claim_id, affected=affected)
-            return start_run(storage, describe(checkout, policy, base=base, claim=claim, selected=checks,
-                                               claim_id=claim_id, affected=affected))
+                retention = {"keep_failed_checkouts": True} if keep_failed_checkouts else {}
+                return broker("start", checkout, base=base, claim=claim, selected=checks, claim_id=claim_id,
+                              affected=affected, **retention)
+            plan = describe(checkout, policy, base=base, claim=claim, selected=checks, claim_id=claim_id, affected=affected)
+            return start_run(storage, plan, keep_failed_checkouts=keep_failed_checkouts)
 
         return await asyncio.to_thread(invoke, start)
 

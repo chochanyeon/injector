@@ -123,11 +123,13 @@ def mcp_launch(operation, scope, **options):
 
 
 def verifier_in_broker(operation, project, policy, *, storage, **options):
-    from verifier.change_verification import EVIDENCE_VERSION, doctor
+    from verifier.change_verification import EVIDENCE_VERSION, describe, doctor
 
     record = _record()
     if record is None and operation == "doctor":
         return doctor(project, policy)
+    if record is None and operation == "plan":
+        return describe(project, policy, **options)
     if record is None and operation == "start":
         _manage("start", automatic=True)
         record = _record()
@@ -135,6 +137,8 @@ def verifier_in_broker(operation, project, policy, *, storage, **options):
         raise SandboxError("broker_unavailable", "Start the broker from the intended verification environment")
     if (record.get("verifierEvidenceVersion") != EVIDENCE_VERSION or "verifierStorage" not in record
             or record.get("verifierSparseCheckout") != 2):
+        raise SandboxError("broker_refresh_required", "Refresh the broker with injector.py sandbox broker refresh")
+    if (operation == "plan" or options.get("keep_failed_checkouts")) and not record.get("verifierPlanAndRetention"):
         raise SandboxError("broker_refresh_required", "Refresh the broker with injector.py sandbox broker refresh")
     if storage != Path(record["verifierStorage"]):
         raise SandboxError("broker_storage_mismatch", "Set the same absolute INJECTOR_VERIFIER_DATA for MCP and the "
@@ -164,7 +168,7 @@ def _serve():
             elif self.path == "/health":
                 result = _public_status("running", record)
             elif self.path in ("/start", "/check", "/restart", "/restart-target", "/list", "/doctor",
-                               "/change-start", "/change-doctor", "/change-status", "/change-gate"):
+                               "/change-start", "/change-plan", "/change-doctor", "/change-status", "/change-gate"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 0 < size <= 16384:
@@ -180,7 +184,11 @@ def _serve():
                             project, policy = Path(data.pop("project")), Path(data.pop("policy"))
                             storage = storage_root()
                             if self.path == "/change-start":
-                                result = start_run(storage, describe(project, policy, **data))
+                                keep_failed = data.pop("keep_failed_checkouts", False)
+                                result = start_run(storage, describe(project, policy, **data),
+                                                   keep_failed_checkouts=keep_failed)
+                            elif self.path == "/change-plan":
+                                result = describe(project, policy, **data)
                             elif self.path == "/change-doctor":
                                 result = doctor(project, policy)
                             else:
@@ -212,7 +220,8 @@ def _serve():
         metadata["launchSource"] = launch_source
         record = {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
                   "port": server.server_port, "token": token, "runtime": metadata, "verifierStorage": str(storage_root()),
-                  "verifierEvidenceVersion": EVIDENCE_VERSION, "verifierSparseCheckout": 2}
+                  "verifierEvidenceVersion": EVIDENCE_VERSION, "verifierSparseCheckout": 2,
+                  "verifierPlanAndRetention": True}
         _write(RECORD, record)
         print(f"Broker start pid={os.getpid()} revision={metadata['revision']}", file=sys.stderr, flush=True)
         server.serve_forever()

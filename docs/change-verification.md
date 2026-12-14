@@ -32,6 +32,8 @@ Each check sets a unique `id` and a `kind`. For command-based checks, declare pl
 
 The worker fingerprints its Python runtime and inherited environment for each check, excluding shell bookkeeping variables. A check can set `environmentInputs` to a nonempty list of the relevant variable names. Named inputs must be present. Include any environment identifiers for externally provisioned JDKs, services or configuration versions that affect the result. Reports store keyed digests and keep the comparison key in the run directory. Review commands separately for what they print to the logs.
 
+`plan` and `change_plan` return `missing_execution_input` issues for the selected checks and keep the state `planned`. `doctor` checks the policy and the worker blocks if its execution environment still lacks a required variable. Windows MCP planning uses the broker's environment when it is running.
+
 Start a large checkout with one reviewed module task selected by `change_run(checks=[...])` or `verify-change run --check CHECK_ID`. Read `change_evidence` or the full CLI `status` for `candidateSnapshotSeconds` and each check's `timing` fields `checkoutCount`, `checkoutSeconds` and `elapsedSeconds`. Checks without a sparse scope materialize a full Git tree on each attempt. Use the timings to set the per-attempt Gradle timeout and estimate a broader run. For checks that support `repeat`, inspect the outcomes of each repetition before using the result in a completion gate.
 
 For a large monorepo, a reviewed check can declare `"sparseCheckout": ["services/wing", "libs/shared", "gradle", "build-logic"]`. Git cone mode also includes files directly in the root and ancestor directories. Include the Gradle wrapper, shared modules, included builds, and project directories expected by the settings file. `paths` and `modules` control check selection. `sparseCheckout` controls which inputs are materialized.
@@ -135,6 +137,8 @@ The gate checks the run ID, ordered results, attempts supporting successful chec
 Poll running jobs with MCP `change_status(compact=true)` or CLI `status --compact` to read progress and verdicts. Use `change_evidence` or regular CLI `status` for individual results and report paths.
 
 The CLI's optional `--save-inputs` keeps a ZIP of the uncommitted candidate files. For a local reproduction, check out the recorded `head`, extract the files and apply `candidateInputs.deleted`. Keep this source archive local unless it is approved for sharing.
+
+For debugging, opt in with `verify-change run --keep-failed-checkouts` or `change_run(keep_failed_checkouts=true)`. Each unsuccessful check lists its existing workspace paths and revisions in `retainedCheckouts`, relative to the run's `evidencePath`. The directories stay at their original paths with any build output left by the workload. A paired or repeated check can retain several full checkouts. Select a specific check to limit disk use, and keep these workspaces local. Ordinary runs, successful checks and cancelled checks clean their current workspaces. Use `prune` to remove old retained evidence.
 
 Use `verify-change reduce` with a reviewed regression check to reduce an existing assertion failure to a file subset or first bad commit. The reduction archive includes the selected test files so the same assertion can be replayed. [T-930](work-items/T-930.md)
 

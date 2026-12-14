@@ -1,6 +1,6 @@
 """Run repository-defined checks against isolated Git snapshots."""
 from collections import defaultdict
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from contextvars import ContextVar
 import filecmp
 import hashlib
@@ -344,6 +344,12 @@ def _check_sparse_policy_inputs(project, check, platform, head):
     _require_sparse_inputs(check, names)
 
 
+def _missing_execution_inputs(checks):
+    return [{"code": "missing_execution_input", "check": check["id"], "variable": name,
+             "message": "Set the declared input in the execution environment"}
+            for check in checks for name in check.get("environmentInputs", []) if name not in os.environ]
+
+
 def doctor(project, policy):
     """Check the configured inputs without invoking build tools or creating a run."""
     project = _checkout_root(project)
@@ -372,10 +378,7 @@ def doctor(project, policy):
             _check_sparse_policy_inputs(project, check, platform, head)
         except PreflightError as error:
             issues.append(error.issue)
-        for name in check.get("environmentInputs", []):
-            if name not in os.environ:
-                issues.append({"code": "missing_execution_input", "check": check["id"], "variable": name,
-                               "message": "Set the declared input in the execution environment"})
+        issues.extend(_missing_execution_inputs([check]))
         if check["kind"] == "migration" and not shutil.which("podman"):
             issues.append({"code": "executable_unavailable", "check": check["id"], "message": "Add Podman to PATH"})
         if check["kind"] == "architecture":
@@ -489,6 +492,8 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
         "checks": [check_descriptor(check) for check in chosen],
         "missingPolicyChecks": sorted(policy_checks - {check["id"] for check in chosen}),
     }
+    if issues := _missing_execution_inputs(chosen):
+        report["issues"] = issues
     if impact is not None:
         report.update(impact=impact, affectedSelection=affected)
     if omitted:
@@ -899,12 +904,18 @@ def _has_input_difference(project, plan, baseline, candidate, copied):
     return False
 
 
+def _attempt_directory(scratch, retain):
+    if retain:
+        return nullcontext(tempfile.mkdtemp(prefix="pair-", dir=scratch))
+    return tempfile.TemporaryDirectory(prefix="pair-", dir=scratch)
+
+
 def _verify_regression(check, plan, run, scratch, overlay, command, checkout):
     project = Path(plan["project"])
     results = {"baseline": [], "candidate": []}
     for attempt in range(check.get("repeat", 2)):
         _cancelled(run)
-        with tempfile.TemporaryDirectory(prefix="pair-", dir=scratch) as pair:
+        with _attempt_directory(scratch, plan.get("keepFailedCheckouts")) as pair:
             baseline, candidate = Path(pair) / "baseline", Path(pair) / "candidate"
             checkout(plan["base"], baseline)
             checkout(plan["head"], candidate, overlay, plan["changedFiles"])
@@ -966,7 +977,7 @@ def _verify_mutation_preservation(check, plan, run, scratch, overlay, command, c
     inventories = {}
     for attempt in range(1, check.get("repeat", 2) + 1):
         _cancelled(run)
-        with tempfile.TemporaryDirectory(prefix="pair-", dir=scratch) as pair:
+        with _attempt_directory(scratch, plan.get("keepFailedCheckouts")) as pair:
             baseline, candidate = Path(pair) / "baseline", Path(pair) / "candidate"
             checkout(plan["head"], candidate, overlay, plan["changedFiles"])
             if attempt == 1:
@@ -1076,7 +1087,8 @@ def _verify_service_compatibility(check, plan, run, scratch, overlay, checkout):
         return _execute(command, scratch, evidence, run, deadline - time.monotonic(), env=env, output=output)
 
     schema = compare_openapi(specs, evidence, run_oasdiff)
-    pairs = verify_matrix(check, scenario, scratch, evidence, revisions, snapshot_side, before_pair)
+    pairs = verify_matrix(check, scenario, evidence, revisions, snapshot_side, before_pair,
+                          lambda: _attempt_directory(scratch, plan.get("keepFailedCheckouts")))
     _cancelled(run)
     verdicts = {item["verdict"] for item in pairs}
     verdict = "inconclusive"
@@ -1269,7 +1281,8 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
         for test, outcome in result.pop("_tests", {}).items():
             outcomes_by_test[test].add(outcome)
         attempts.append(result)
-        shutil.rmtree(candidate)
+        if not plan.get("keepFailedCheckouts"):
+            shutil.rmtree(candidate)
     statuses = {attempt["verdict"] for attempt in attempts}
     flaky = sorted(test for test, outcomes in outcomes_by_test.items()
                    if "passed" in outcomes and outcomes & {"error", "failure"})
@@ -1300,6 +1313,12 @@ def run_checks(run):
         project = Path(plan["project"])
         if any(check.get("sparseCheckout") for check in selected):
             plan["sparseGit"] = _sparse_git(project)
+        if issues := _missing_execution_inputs(selected):
+            plan.update(state="blocked", verdict="inconclusive", reason="Required execution inputs are missing",
+                        issues=issues)
+            write_json(report_path, plan)
+            return plan
+        plan.pop("issues", None)
         plan["executionInputs"] = fingerprint(run, selected)
         if _verification_inputs(Path(plan["project"]), selected) != plan.get("inputSha256"):
             raise VerificationError("Verification inputs changed after planning. Start a new run.")
@@ -1313,19 +1332,28 @@ def run_checks(run):
             started = time.monotonic()
             checkout_count = 0
             checkout_seconds = 0.0
+            retained = []
+            keep_failed = plan.get("keepFailedCheckouts")
 
-            def timed_checkout(*args):
+            def timed_checkout(revision, path, overlay=None, changes=()):
                 nonlocal checkout_count, checkout_seconds
                 checkout_count += 1
                 checkout_started = time.monotonic()
                 try:
-                    return checkout(*args, check=check)
+                    checkout(revision, path, overlay, changes, check=check)
+                    if keep_failed:
+                        retained.append({"path": path.relative_to(run).as_posix(), "revision": revision})
                 finally:
                     checkout_seconds += time.monotonic() - checkout_started
 
-            with tempfile.TemporaryDirectory(prefix="check-", dir=run) as step:
+            with ExitStack() as cleanup:
+                if keep_failed:
+                    step = Path(tempfile.mkdtemp(prefix="check-", dir=run))
+                    cleanup.callback(shutil.rmtree, step)
+                else:
+                    step = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="check-", dir=run)))
                 try:
-                    result = _verify(check, plan, run, Path(step), overlay=run / "inputs", checkout=timed_checkout)
+                    result = _verify(check, plan, run, step, overlay=run / "inputs", checkout=timed_checkout)
                 except RunBudgetExceeded:
                     result = {"verdict": "inconclusive", "reason": "Run time budget expired"}
                 except PreflightError as error:
@@ -1333,15 +1361,20 @@ def run_checks(run):
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     result = {"verdict": "inconclusive", "reason": str(error), **(
                         {"evidence": item["id"]} if check["kind"] == "scenario" and (run / item["id"]).is_dir() else {})}
-            if directories := check.get("sparseCheckout"):
-                outside = sorted(name for name in changed if not in_checkout_scope(name, directories))
-                result["outsideSparseCheckout"] = {"count": len(outside), "paths": outside[:50]}
-            plan["results"].append({**item, **result, "timing": {
-                "elapsedSeconds": round(time.monotonic() - started, 3),
-                "checkoutCount": checkout_count,
-                "checkoutSeconds": round(checkout_seconds, 3),
-            }})
-            write_json(report_path, plan)
+                preserve = retained and result["verdict"] not in {"passed", "proved"}
+                if preserve:
+                    result["retainedCheckouts"] = retained
+                if directories := check.get("sparseCheckout"):
+                    outside = sorted(name for name in changed if not in_checkout_scope(name, directories))
+                    result["outsideSparseCheckout"] = {"count": len(outside), "paths": outside[:50]}
+                plan["results"].append({**item, **result, "timing": {
+                    "elapsedSeconds": round(time.monotonic() - started, 3),
+                    "checkoutCount": checkout_count,
+                    "checkoutSeconds": round(checkout_seconds, 3),
+                }})
+                write_json(report_path, plan)
+                if preserve:
+                    cleanup.pop_all()
             _cancelled(run)
         # Publish the cutoff before checking for requests accepted during result collection.
         (run / ".finalizing").touch()
@@ -1362,13 +1395,15 @@ def run_checks(run):
     return _current_verdict(plan, run)
 
 
-def prepare_run(storage, plan, *, save_inputs=False):
+def prepare_run(storage, plan, *, save_inputs=False, keep_failed_checkouts=False):
     run = storage / uuid4().hex
     run.mkdir(parents=True, mode=0o700)
     timeout = plan["runTimeoutSeconds"]
     modes = {"sparse" if "sparseCheckout" in check else "full" for check in plan["checks"]}
     report = {**plan, "state": "queued", "runId": run.name, "evidencePath": str(run),
               "deadlineAt": time.time() + timeout, "checkoutMode": "mixed" if len(modes) > 1 else next(iter(modes))}
+    if keep_failed_checkouts:
+        report["keepFailedCheckouts"] = True
     started = time.monotonic()
     budget = RUN_DEADLINE.set(started + timeout)
     try:
@@ -1403,8 +1438,8 @@ def prepare_run(storage, plan, *, save_inputs=False):
     return run
 
 
-def start_run(storage, plan):
-    run = prepare_run(storage, plan)
+def start_run(storage, plan, *, keep_failed_checkouts=False):
+    run = prepare_run(storage, plan, keep_failed_checkouts=keep_failed_checkouts)
     prepared = read_json(run / "report.json")
     if prepared["state"] != "queued":
         return prepared

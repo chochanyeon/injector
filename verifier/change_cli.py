@@ -34,6 +34,8 @@ def main(argv):
             command.add_argument("--affected", action="store_true", help="Select checks for the changed paths")
         if action == "run":
             command.add_argument("--save-inputs", action="store_true", help="Keep a ZIP of the uncommitted candidate files")
+            command.add_argument("--keep-failed-checkouts", action="store_true",
+                                 help="Keep materialized workspaces for unsuccessful checks")
         if action == "list":
             command.add_argument("--limit", type=int, default=10, help="Recent runs to return (1-50)")
         if action == "prune":
@@ -80,7 +82,8 @@ def main(argv):
         if args.action in {"plan", "run"}:
             report = describe(project, policy, args.base, args.check, args.claim, args.claim_id, args.affected)
             if args.action == "run":
-                report = run_checks(prepare_run(storage, report, save_inputs=args.save_inputs))
+                report = run_checks(prepare_run(storage, report, save_inputs=args.save_inputs,
+                                                keep_failed_checkouts=args.keep_failed_checkouts))
         elif args.action == "list":
             report = list_runs(storage, project, policy, args.limit)
         elif args.action == "prune":

@@ -112,6 +112,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-960](work-items/T-960.md) | Monorepo snapshots and registry entry points | Complete | Reviewed Git link exclusions and process path preflight | [Verification](work-items/T-960.md#verification) |
 | [T-970](work-items/T-970.md) | Sparse Verifier checkouts | Complete | Per-check cones, excluded changes and checkout timing | [Verification](work-items/T-970.md#verification) |
 | [T-980](work-items/T-980.md) | Sparse checkout compatibility | Verified | Git preflight, snapshot integrity and Gradle runtime guidance | [Verification](work-items/T-980.md#verification) |
+| [T-990](work-items/T-990.md) | Plan diagnostics and failed checkout retention | Verified | Selected execution inputs and opt-in build workspace retention | [Verification](work-items/T-990.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

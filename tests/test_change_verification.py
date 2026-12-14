@@ -906,6 +906,58 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual((code, missing["currentness"]), (1, "unknown"))
         self.assertIn("VERIFIER_TEST_MODE", missing["reason"])
 
+    def test_plan_reports_missing_inputs_for_selected_checks_without_blocking(self):
+        self.env.pop("VERIFIER_REQUIRED_FIXTURE", None)
+        self.configure(self.check("requires-env", "test", "dummy", environmentInputs=["VERIFIER_REQUIRED_FIXTURE"]),
+                       self.check("plain", "test", "dummy"))
+
+        def inspect(action, *options):
+            result = subprocess.run([sys.executable, *self.cli(action, *options)], env=self.env,
+                                    capture_output=True, text=True, timeout=15)
+            return result.returncode, json.loads(result.stdout)
+
+        code, plan = inspect("plan")
+        self.assertEqual((code, plan["state"]), (0, "planned"))
+        issue = plan["issues"][0]
+        self.assertEqual((issue["code"], issue["check"], issue["variable"]),
+                         ("missing_execution_input", "requires-env", "VERIFIER_REQUIRED_FIXTURE"))
+        self.assertNotIn("issues", inspect("plan", "--check", "plain")[1])
+        self.assertEqual(inspect("doctor")[1]["issues"], [issue])
+        code, blocked = self.run_cli()
+        self.assertEqual((code, blocked["state"], blocked["issues"], blocked["results"]), (1, "blocked", [issue], []))
+        self.env["VERIFIER_REQUIRED_FIXTURE"] = "available"
+        self.assertNotIn("issues", inspect("plan")[1])
+
+    def test_retain_only_unsuccessful_checkouts_with_build_outputs(self):
+        self.env.pop("VERIFIER_TEST_MODE", None)
+        source = FIXTURE.replace('if mode == "context":', 'if mode == "context":\n    Path("build.txt").write_text("debug")')
+        (self.project / "runner.py").write_text(source, encoding="utf-8")
+        self.configure(self.check("passing", "test", "dummy"), self.check("failure", "test", "context", repeat=2))
+        ordinary = self.run_cli()[1]
+        self.assertFalse(list(Path(ordinary["evidencePath"]).glob("check-*")))
+        code, report = self.run_cli("--keep-failed-checkouts")
+        self.assertEqual((code, report["verdict"]), (1, "needs_attention"))
+        self.assertNotIn("retainedCheckouts", report["results"][0])
+        retained = report["results"][1]["retainedCheckouts"]
+        self.assertEqual(len(retained), 2)
+        evidence = Path(report["evidencePath"])
+        for copy in retained:
+            checkout = evidence / copy["path"]
+            self.assertEqual((checkout / "build.txt").read_text(encoding="utf-8"), "debug")
+            self.assertTrue((checkout / "output.xml").is_file())
+        self.assertEqual(len(list(evidence.glob("check-*"))), 1)
+        self.assertEqual(self.status_cli(report)[1]["results"][1]["retainedCheckouts"], retained)
+
+    def test_retain_checkouts_from_nested_regression_attempts(self):
+        self.configure(self.regression("crash"))
+        code, report = self.run_cli("--keep-failed-checkouts")
+        self.assertEqual((code, report["verdict"]), (1, "needs_attention"))
+        retained = report["results"][0]["retainedCheckouts"]
+        self.assertEqual(len(retained), 4)
+        evidence = Path(report["evidencePath"])
+        for copy in retained:
+            self.assertTrue((evidence / copy["path"] / "runner.py").is_file())
+
     def test_run_budget_preserves_completed_checks_and_stops_scheduling(self):
         self.configure(self.check("first", "test", "dummy"), self.check("slow", "test", "slow"),
                        self.check("unstarted", "test", "dummy"))
@@ -1286,7 +1338,8 @@ class ChangeVerificationTest(unittest.TestCase):
         detail, architecture = self.architecture_store()
         sparse = {"sparseCheckout": ["selected"]} if sparse_git_available(self.project) else {}
         self.configure({**self.regression(), "paths": ["orders.txt", "regression_test.py"]},
-                       self.check("slow", "test", "slow", paths=["unrelated"]),
+                       self.check("slow", "test", "slow", paths=["unrelated"],
+                                  environmentInputs=["VERIFIER_TEST_COUNTER"]),
                        self.check("keep", "test-preservation", "modules", paths=["unrelated"],
                                   reports=["*/output.xml"], **sparse),
                        {**pit, "paths": [fixture.name]},
@@ -1321,6 +1374,8 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertEqual(started["status"], "running", started)
             self.addCleanup(broker, "stop")
         client_env = self.env if os.name != "nt" else {**self.env, "VERIFIER_TEST_MCP_CLIENT": "client-only"}
+        if os.name == "nt":
+            client_env.pop("VERIFIER_TEST_COUNTER")
         parameters = StdioServerParameters(command=sys.executable, args=[str(entry), *self.cli("mcp")[1:]],
                                             env=client_env, cwd=str(entry.parent))
 
@@ -1346,6 +1401,9 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertEqual(refused["state"], "blocked", refused)
             doctor = await call(client, "change_doctor", {})
             self.assertEqual(doctor["state"], "ready", doctor)
+            planned = await call(client, "change_plan", {"checks": ["slow"]})
+            self.assertEqual(planned["state"], "planned", planned)
+            self.assertNotIn("issues", planned)
             self.assertEqual(doctor["claims"][0]["id"], "order-once")
             self.assertEqual((await call(client, "change_doctor", {"project": str(self.root)}))["state"], "blocked")
             run = await call(client, "change_run", {"base": self.base, "claim_id": "order-once", "affected": True,
@@ -1373,11 +1431,15 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertEqual((await call(client, "change_gate", {"run_id": run["runId"]}))["verdict"], "incomplete")
             gate = await call(client, "change_gate", {"run_id": run["runId"], "claim_id": "order-once", "base": self.base})
             self.assertEqual(gate["verdict"], "supported", gate)
-            comparison = await call(client, "change_run", {"base": self.base, "claim_id": "suite"})
+            comparison = await call(client, "change_run", {"base": self.base, "claim_id": "suite",
+                                                            "keep_failed_checkouts": True})
             args = {"run_id": comparison["runId"]}
             result = await call(client, "change_status", {**args, "wait_ms": 10000})
             self.assertEqual(result["checkoutMode"], checkout_mode)
             self.assertEqual(result["results"][0]["lostTests"][0]["directory"], "orders")
+            retained = result["results"][0]["retainedCheckouts"]
+            self.assertEqual(len(retained), 2)
+            self.assertTrue(all((Path(result["evidencePath"]) / copy["path"]).is_dir() for copy in retained))
             gate = await call(client, "change_gate", {**args, "claim_id": "suite", "base": self.base})
             self.assertEqual(gate["verdict"], "needs_attention", gate)
             mutation_fixture.write_text(f'<mutations>{pit_mutant("NO_COVERAGE", 4)}</mutations>', encoding="utf-8")

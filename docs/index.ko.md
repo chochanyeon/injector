@@ -112,6 +112,7 @@
 | [T-960](work-items/T-960.ko.md) | 모노레포 스냅샷과 registry 실행 경로 | 완료 | 검사별 gitlink 제외와 프로세스 경로 사전 진단 | [검증](work-items/T-960.ko.md#검증) |
 | [T-970](work-items/T-970.ko.md) | Verifier sparse checkout | 완료 | 검사별 cone, 범위 밖 변경 진단과 비용 비교 | [검증](work-items/T-970.ko.md#검증) |
 | [T-980](work-items/T-980.ko.md) | Sparse checkout 호환성 | 검증 완료 | Git 사전 점검, 스냅샷 확인, Gradle 런타임 안내 | [검증](work-items/T-980.ko.md#검증) |
+| [T-990](work-items/T-990.ko.md) | 계획 진단과 실패 체크아웃 보존 | 검증 완료 | 선택한 검사의 실행 입력과 실패 빌드 디렉터리 보존 | [검증](work-items/T-990.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

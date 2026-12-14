@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 
 from injector_core.observation import _plan_observation, _record_http
 from injector_core.observation_contract import read_document
@@ -107,13 +106,13 @@ def _pair_observation(consumer, provider, check, scenario, output):
             "providerStatuses": statuses, "targetFieldsMatched": matched}
 
 
-def verify_matrix(check, scenario, scratch, evidence, revisions, checkout, before_pair):
+def verify_matrix(check, scenario, evidence, revisions, checkout, before_pair, pair_directory):
     pairs = []
     for consumer, provider in PAIRINGS:
         document = evidence / f"{consumer}-{provider}.json"
         pair = {"consumerSide": consumer, "providerSide": provider, "consumerRevision": revisions[consumer],
                 "providerRevision": revisions[provider]}
-        with tempfile.TemporaryDirectory(prefix="pair-", dir=scratch) as directory:
+        with pair_directory() as directory:
             try:
                 before_pair()
                 consumer_path = Path(directory) / consumer

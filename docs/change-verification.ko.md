@@ -32,6 +32,8 @@ Gradle 모노레포에서는 `python injector.py verify-change init --project SE
 
 워커는 검사별로 Python 런타임과 상속한 환경을 지문화한다. 셸 내부 상태를 나타내는 변수는 제외한다. 검사가 참조하는 변수 범위를 좁히려면 `environmentInputs`에 변수 이름을 한 개 이상 지정한다. 지정된 변수는 모두 있어야 한다. 외부에서 제공하는 JDK, 서비스, 설정이 결과에 영향을 준다면 해당 버전 식별자를 포함한다. 보고서에는 키를 사용한 다이제스트를 남기고 비교 키는 실행 디렉터리에 보관한다. 검사 명령이 로그에 출력하는 값은 별도로 검토한다.
 
+`plan`과 `change_plan`은 선택한 검사에 필수 변수가 빠지면 `missing_execution_input`을 반환하며 상태는 `planned`로 유지한다. `doctor`는 정책을 진단하고 워커의 실행 환경에도 필수 변수가 없으면 실행이 차단된다. Windows MCP는 브로커가 실행 중이면 해당 환경을 기준으로 계획한다.
+
 큰 체크아웃에서는 `change_run(checks=[...])` 또는 `verify-change run --check CHECK_ID`로 검토한 모듈 태스크 하나부터 실행한다. `change_evidence` 또는 CLI의 상세 `status`에서 `candidateSnapshotSeconds`와 검사별 `timing`의 `checkoutCount`, `checkoutSeconds`, 전체 `elapsedSeconds`를 확인한다. 검사에 sparse 범위를 지정하지 않으면 매 시도에 전체 Git 트리를 체크아웃한다. 이 측정값으로 개별 Gradle 실행의 제한 시간과 실행 범위를 넓혔을 때의 소요 시간을 가늠한다. `repeat` 지원 검사에서 완료 판단에 증거를 쓰기 전에 반복별 결과를 확인한다.
 
 큰 모노레포에서는 검사 객체에 `"sparseCheckout": ["services/wing", "libs/shared", "gradle", "build-logic"]`처럼 검토한 디렉터리를 지정할 수 있다. 루트와 각 상위 디렉터리의 직속 파일도 포함된다. Gradle wrapper, 공통 모듈, `includeBuild` 및 settings 파일이 요구하는 프로젝트 디렉터리까지 고려해 범위를 정한다. `paths`와 `modules`는 검사 선택에 쓰이며 체크아웃 범위는 `sparseCheckout`에서 정한다.
@@ -135,6 +137,8 @@ python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/
 실행 중에는 MCP의 `change_status(compact=true)` 또는 CLI의 `status --compact`로 진행률과 판정을 조회한다. 검사별 결과와 보고서 경로는 `change_evidence`나 기본 CLI `status`에서 확인한다.
 
 CLI에서 `--save-inputs`를 지정하면 미커밋 파일을 ZIP으로 남긴다. 기록된 `head`를 체크아웃해 파일을 풀고 `candidateInputs.deleted`에 있는 파일을 삭제하면 해당 소스를 로컬에서 복원할 수 있다. 공유 승인을 받은 경우에만 소스 아카이브를 외부에 보낸다.
+
+빌드를 디버깅하려면 `verify-change run --keep-failed-checkouts` 또는 `change_run(keep_failed_checkouts=true)`를 사용한다. 성공하지 못한 검사는 `retainedCheckouts`에 `evidencePath` 기준 상대 경로와 각 체크아웃의 리비전을 남긴다. 실행 중 생성된 빌드 파일도 실제 작업 디렉터리에 남는다. 전후 비교나 반복 검사에서는 전체 체크아웃 여러 개를 보존할 수 있다. 디스크 사용량을 줄이려면 검사 하나를 지정하고, 보존한 디렉터리는 로컬에서 다룬다. 일반 실행과 성공하거나 취소된 검사의 임시 디렉터리는 정리한다. 오래된 증거는 `prune`으로 정리할 수 있다.
 
 검토한 회귀 검사로 이미 재현된 단언 실패는 `verify-change reduce`로 파일 부분집합이나 최초 실패 커밋까지 축소할 수 있다. 같은 단언을 다시 실행할 수 있도록 선택한 테스트 파일을 보관한다. [T-930](work-items/T-930.ko.md)
 
