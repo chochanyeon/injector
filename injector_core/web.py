@@ -42,8 +42,9 @@ def _selection_path(path):
 
 class Control:
     def __init__(self, project, registry, selection_file, restore_selection):
-        self.selection = {"project": str(Path(project).resolve()),
-                          "registry": str(registry_path(project, registry)) if registry is not None else ""}
+        self.startup_selection = {"project": str(Path(project).resolve()),
+                                  "registry": str(registry_path(project, registry)) if registry is not None else ""}
+        self.selection = self.startup_selection
         self.selection_file = selection_file
         self.selection_notice = None
         if selection_file is not None and restore_selection:
@@ -54,10 +55,7 @@ class Control:
                     if (isinstance(source, str) and Path(source).is_absolute() and "\x00" not in source
                             and isinstance(settings, str) and "\x00" not in settings
                             and (not settings or Path(settings).is_absolute())):
-                        if Path(source).is_dir() and registry_path(source, settings or None).is_file():
-                            self.selection = {"project": source, "registry": settings}
-                        else:
-                            self.selection_notice = "저장된 프로젝트 또는 Registry가 사라져 시작 경로를 사용합니다."
+                        self.selection = {"project": source, "registry": settings}
             except (OSError, ValueError, RuntimeError):
                 pass
         self.token = secrets.token_urlsafe(32)
@@ -65,6 +63,21 @@ class Control:
         self.picker_lock = threading.Lock()
         self.job = {"status": "idle", "events": []}
         self.shutting_down = False
+        self.current_selection()
+
+    def current_selection(self):
+        with self.lock:
+            selected = self.selection
+            if selected != self.startup_selection:
+                source, settings = selected["project"], selected["registry"]
+                try:
+                    available = Path(source).is_dir() and registry_path(source, settings or None).is_file()
+                except (OSError, RuntimeError):
+                    available = False
+                if not available:
+                    self.selection = self.startup_selection
+                    self.selection_notice = "저장된 프로젝트 또는 Registry가 사라져 시작 경로를 사용합니다."
+            return self.selection, self.selection_notice
 
     def _require_running_server(self):
         if self.shutting_down:
@@ -294,14 +307,17 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
             try:
                 url = urlsplit(self.path)
                 query = parse_qs(url.query, keep_blank_values=True)
-                selection = control.selection
+                if url.path == "/api/info" or (url.path == "/api/project" and not query):
+                    selection, notice = control.current_selection()
+                else:
+                    selection, notice = control.selection, None
                 registry = query.get("registry", [selection["registry"]])[0].strip() or None
                 if url.path == "/api/info":
                     registries = (sorted(str(path / "registry.json") for path in REGISTRIES.iterdir()
                                          if (path / "registry.json").is_file()) if REGISTRIES.is_dir() else [])
                     return self.respond(200, {**selection,
                                               "registries": registries, "token": control.token,
-                                              "selectionNotice": control.selection_notice,
+                                              "selectionNotice": notice,
                                               "injectorRoot": str(ASSETS.parent.parent)})
                 if url.path == "/api/job":
                     return self.respond(200, control.snapshot())

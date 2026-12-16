@@ -324,6 +324,20 @@ class WebTests(unittest.TestCase):
         self.assertTrue(info['selectionNotice'])
         self.assertEqual(self.request('/api/project')[0], 200)
 
+    def test_removed_worktree_falls_back_while_the_server_is_running(self):
+        root = Path(self.temporary.name).resolve()
+        worktree = root / 'worktree'
+        worktree.mkdir()
+        initial = json.loads(self.request('/api/info')[1])
+        selected = {'project': str(worktree), 'registry': str(root / 'registry.json')}
+        self.assertEqual(self.request('/api/project', selected, {'X-Injector-Token': initial['token']})[0], 200)
+        worktree.rmdir()
+        self.assertEqual(self.request('/api/project?' + urlencode(selected))[0], 400)
+        self.assertEqual(self.request('/api/project')[0], 200)
+        info = json.loads(self.request('/api/info')[1])
+        self.assertEqual((info['project'], info['registry']), (str(root), ''))
+        self.assertTrue(info['selectionNotice'])
+
     def test_malformed_saved_selection_falls_back_to_startup_default(self):
         self.selection_file.parent.mkdir()
         self.selection_file.write_text('{', encoding='utf-8')
