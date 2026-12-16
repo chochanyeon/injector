@@ -1,0 +1,79 @@
+"""Find literal Spring placeholder references before a JVM launch."""
+import os
+from pathlib import Path
+import re
+
+from .registry import RegistryError, _project_path
+
+
+_SOURCE_TYPES = {".java", ".kt"}
+_SKIP_DIRS = {".git", ".gradle", ".idea", ".local", "build", "node_modules", "out", "target"}
+_TOKEN = re.compile(
+    r'''//[^\n]*|/\*.*?\*/|""".*?"""'''
+    r'''|@(?:\w+:)?(?:org\.springframework\.beans\.factory\.annotation\.)?Value\s*\(\s*'''
+    r'''(?:value\s*=\s*)?(?P<value>"(?:\\.|[^"\\])*")'''
+    r'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''', re.DOTALL | re.VERBOSE,
+)
+_KEY = re.compile(r"\$\{([A-Za-z0-9_.-]+)([}:])")
+_BRACE = re.compile(r"\$\{|}")
+_READ_LIMIT = 1024 * 1024
+_OUTPUT_LIMIT = 200
+
+
+def _references(source):
+    for token in _TOKEN.finditer(source):
+        value = token["value"]
+        if value is None:
+            continue
+        depth = 0
+        for brace in _BRACE.finditer(value):
+            if brace[0] == "}":
+                depth = max(0, depth - 1)
+                continue
+            if depth == 0 and (key := _KEY.match(value, brace.start())):
+                line = source.count("\n", 0, token.start("value") + brace.start()) + 1
+                yield {"line": line, "key": key[1], "hasDefault": key[2] == ":"}
+            depth += 1
+
+
+def scan(project, sources):
+    root = Path(project).resolve()
+    scopes = [_project_path(root, source, "Spring source path").resolve() for source in sources]
+    if not scopes or any(not (path.is_dir() or path.is_file() and path.suffix in _SOURCE_TYPES) for path in scopes):
+        raise RegistryError("Select existing Java or Kotlin source files or directories inside the checkout")
+    files, issues, matches = set(), [], []
+    count = 0
+
+    def read(path):
+        nonlocal count
+        if path.suffix not in _SOURCE_TYPES or path in files or path.is_symlink() or not path.is_file():
+            return
+        files.add(path)
+        name = path.relative_to(root).as_posix()
+        with path.open("rb") as stream:
+            content = stream.read(_READ_LIMIT + 1)
+        if len(content) > _READ_LIMIT:
+            issues.append({"code": "source_too_large", "path": name})
+            return
+        for hit in _references(content.decode("utf-8-sig", errors="replace")):
+            count += 1
+            if len(matches) < _OUTPUT_LIMIT:
+                matches.append({"path": name, **hit})
+
+    def walk_error(error):
+        raise error
+
+    for scope in scopes:
+        if scope.is_file():
+            read(scope)
+        else:
+            for path, directories, names in os.walk(scope, onerror=walk_error):
+                directory = Path(path)
+                directories[:] = sorted(name for name in directories if name not in _SKIP_DIRS
+                                        and (name != "test" or directory.name != "src")
+                                        and (directory / name).resolve() == directory / name)
+                for name in sorted(names):
+                    read(directory / name)
+    return {"scopes": [path.relative_to(root).as_posix() for path in scopes], "filesScanned": len(files),
+            "references": matches, "referenceCount": count, "issues": issues,
+            "truncated": count > len(matches)}

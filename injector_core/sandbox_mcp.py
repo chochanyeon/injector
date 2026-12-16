@@ -114,9 +114,15 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
     @server.tool()
     def sandbox_check(target: str, profile: str | None = None,
                       variants: list[str] | None = None, scenario: str | None = None,
-                      project: str | None = None) -> dict[str, Any]:
+                      project: str | None = None, spring_sources: list[str] | None = None) -> dict[str, Any]:
         """Check launch requirements without starting a session. Discover targets first and use NODE=VARIANT overrides."""
-        return call("check", project=project, scenario=scenario, broker=True, target=target, profile=profile, variant=variants)
+        return call("check", project=project, scenario=scenario, broker=True, target=target, profile=profile,
+                    variant=variants, **({"spring_source": spring_sources} if spring_sources else {}))
+
+    @server.tool(annotations=read_only)
+    def sandbox_spring_values(sources: list[str], project: str | None = None) -> dict[str, Any]:
+        """Find literal Spring @Value keys in selected checkout-relative Java or Kotlin source paths."""
+        return call("spring-values", project=project, spring_source=sources)
 
     @server.tool()
     def sandbox_start(target: str, profile: str | None = None, request_id: str | None = None,
@@ -142,9 +148,9 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return call("cancel", session=session)
 
     @server.tool(annotations=read_only)
-    def sandbox_list(project: str | None = None) -> dict[str, Any]:
+    def sandbox_list(project: str | None = None, include_archived: bool = False) -> dict[str, Any]:
         """List the sandbox sessions and resources for this configured registry and checkout."""
-        return call("list", project=project, broker=True)
+        return call("list", project=project, broker=True, **({"include_archived": True} if include_archived else {}))
 
     @server.tool(annotations=read_only)
     def sandbox_doctor(session: str | None = None, project: str | None = None, host: bool = False,
@@ -180,9 +186,9 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return call("verifications", session=session, run=run, wait_ms=wait_ms)
 
     @server.tool()
-    def sandbox_stop(session: str) -> dict[str, Any]:
-        """Remove workloads while preserving named volumes, process scratch and evidence."""
-        return call("stop", session=session)
+    def sandbox_stop(session: str, abandon: bool = False) -> dict[str, Any]:
+        """Stop workloads, or archive the session with abandon=true and retain resource ownership."""
+        return call("stop", session=session, **({"abandon": True} if abandon else {}))
 
     @server.tool()
     def sandbox_reset(session: str, confirm: bool = False, preview: bool | None = None) -> dict[str, Any]:

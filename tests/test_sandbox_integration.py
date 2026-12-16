@@ -248,6 +248,7 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             + command[-1]
         )
         self.write_nodes(main=target)
+        (self.project / "Probe.java").write_text('@Value("${probe.url}")', encoding="utf-8")
         scenario = self.project / "trace.json"
         scenario.write_text(json.dumps({"schemaVersion": 2, "name": "trace-probe", "targetEndpoint": "http",
                                         "request": {"method": "GET", "path": "/"},
@@ -282,6 +283,8 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             catalog = await call(client, "capabilities", compact=True)
             self.assertEqual(catalog["profiles"], {"local": {"targets": ["main"]}})
             self.assertNotIn("nodes", catalog)
+            scan = await call(client, "spring_values", sources=["Probe.java"])
+            self.assertEqual(scan["springValues"]["references"][0]["key"], "probe.url")
             started = await call(client, "start", target="main", request_id=uuid4().hex)
             self.assertIn(started["status"], ACTIVE_START, started)
             session = started["sessionId"]
@@ -309,8 +312,9 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual((status["sessionId"], status["attempt"], status["status"]),
                              (session, started["attempt"], "ready"), status)
             self.assertEqual(status["health"]["main"]["status"], "ready", status)
-            blocked = await call(client, "check", target="main")
+            blocked = await call(client, "check", target="main", spring_sources=["Probe.java"])
             self.assertEqual(blocked["error"]["code"], "port_in_use", blocked)
+            self.assertEqual(blocked["springValues"], scan["springValues"])
             self.assertEqual(blocked["error"]["portOwnership"]["owners"],
                              [{"sessionId": session, "node": "main", "runner": "process"}], blocked)
             rejected = await call(client, "verify", session=session, scenario=str(self.project / "unapproved.json"))
@@ -320,6 +324,10 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(report["status"], "complete", report)
             self.assertTrue(Path(report["report"]).is_file(), report)
             self.assertEqual(json.loads(Path(report["observation"]).read_bytes())["variants"], {"main": "local"})
+            self.assertEqual((await call(client, "stop", session=session, abandon=True))["status"], "archived")
+            self.assertFalse((await call(client, "list"))["sessions"])
+            archived = await call(client, "list", include_archived=True)
+            self.assertEqual(archived["sessions"][0]["sessionId"], session)
             self.assertEqual((await call(client, "reset", session=session))["status"], "preview")
             self.assertEqual((await call(client, "reset", session=session, confirm=True))["status"], "reset")
         self.assertEqual((await asyncio.to_thread(self.cli, "broker", "status"))["pid"], broker["pid"])

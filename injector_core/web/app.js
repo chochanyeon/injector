@@ -299,14 +299,14 @@ async function targets(preferred, saved) {
   $('variant-picker').hidden = !options.children.length;
   await refreshPlan();
 }
-async function load(remember = false) {
+async function load(remember = false, startupNotice = '') {
   const generation = ++loadRequest;
   const profile = $('profile').value, target = $('target').value;
   const previous = catalog;
   catalog = null; planReady = false; planRequest++; $('variant-picker').hidden = true; buttons();
   badge('project-state', '불러오는 중', 'running');
   clearPlan('프로젝트를 읽는 중…');
-  selectionWarning = '';
+  selectionWarning = startupNotice;
   feedback('check-result', '');
   suiteChanged();
   resetHistory();
@@ -1109,7 +1109,7 @@ window.addEventListener('beforeunload', event => {
     $('project').value=info.project;
     $('registry').value=info.registry;
     $('registries').replaceChildren(...info.registries.map(path => new Option(path, path)));
-    await load();
+    await load(false, info.selectionNotice || '');
     await poll(true);
   } catch(e) {connection(false); error(e.message);}
 })();

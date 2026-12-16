@@ -37,6 +37,12 @@ python <injector>/injector.py sandbox reset --session <id> --confirm
 
 Read the single JSON response from stdout. Use the same profile, `--variant` selections and, if applicable, `--scenario` for `check` and `start`. A successful check returns `plan` and starts no session. An error returns a nonzero exit and `error.code`, with `error.node` and `error.port` when applicable. Common codes include `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, and `port_in_use`. Check tests registered host ports and current configuration. Builds and readiness probes happen at launch. Poll status while it is `queued`, `starting`, or `cancelling`. An overlapping launch shows `waitingForPort` with the protocol and port. Disjoint port sets can start together. A listener that still occupies a claimed port after startup admission produces `port_in_use`. For `failed` or `degraded`, inspect the affected node and its dependency logs. A `debug-ready` result links to a generated IntelliJ configuration for the operator.
 
+## Inspect Spring placeholders before boot
+
+Run `sandbox spring-values --project <checkout> --spring-source <module>/src/main` to list literal `@Value` keys and source locations. Repeat `--spring-source` for shared modules. Pass the same option to `sandbox check` to include the scan even if launch preflight reports a blocker. MCP exposes `sandbox_spring_values(sources=[...])` and `sandbox_check(spring_sources=[...])`.
+
+The scan reports direct literal keys and whether the placeholder has a default. It omits values and default contents. Spring resolves active profiles, configuration imports, and dynamic expressions at runtime. Use the scan to review candidate settings, then use readiness to confirm startup.
+
 ## Boot a Gradle application in CI
 
 Record the reviewed `execution.gradleBootJar` in an IntelliJ registration draft and run `draft-convert`. Select the resulting `headless` variant with `--variant orders=headless` on `sandbox check` and `sandbox start`. In MCP, pass `variants=["orders=headless"]` to the equivalent tools. If an app dependency also uses IntelliJ by default, select a process or Compose variant for it as well. [Registration protocol](../skills/injector-register-monorepo/references/registration-protocol.md#convert-a-reviewed-draft)
@@ -102,6 +108,8 @@ Cancel queues a cooperative rollback and status becomes `cancelling`. Wait for `
 `doctor` compares the manifest to verified process identities and the selected Podman connection. It reports missing containers, tracked resources, and host listener PIDs where OS permissions allow. It also checks normal `prepare` manifests for the selected registry and checkout. For a legacy run, use `injector.py stop --registry <file> --project <checkout>`. If only a stale record remains, use `injector.py recover` with the same scope after confirming the former resources are gone. Then start a sandbox to create its own ownership record.
 
 When `list` or inventory `doctor` returns `partial: true`, check `issues` before relying on the list. An invalid `status.json` or ownership manifest can leave workloads running. Preserve the files and inspect the host before restoring a known good record. An unfiltered local `sandbox list` can report unreadable status records that cannot be attributed to an approved MCP checkout.
+
+Use `sandbox stop --session <id> --abandon` to archive a session when normal cleanup is blocked or when keeping the workloads is intentional. The command records the archive time and leaves processes, containers, ownership records, and evidence available. Use `sandbox list --include-archived` or inspect the session by ID. When the original checkout and engine are available, use normal `stop` or RESET to clean up. On MCP, pass `abandon=true` to `sandbox_stop` and `include_archived=true` to `sandbox_list`.
 
 ## Register a façade, group, or Spring process
 

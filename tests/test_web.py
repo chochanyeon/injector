@@ -302,12 +302,27 @@ class WebTests(unittest.TestCase):
         self.assertEqual(explicit['registry'], str(registry))
         self.assertEqual(json.loads(self.selection_file.read_bytes()), selected)
 
+        (root / 'registry.json').write_bytes(registry.read_bytes())
         registry.unlink()
         self.stop_server()
         self.start_server()
         info = json.loads(self.request('/api/info')[1])
-        self.assertEqual({key: info[key] for key in selected}, selected)
-        self.assertEqual(self.request('/api/project')[0], 400)
+        self.assertEqual((info['project'], info['registry']), (str(root), ''))
+        self.assertTrue(info['selectionNotice'])
+        self.assertEqual(self.request('/api/project')[0], 200)
+        self.assertEqual(json.loads(self.selection_file.read_bytes()), selected)
+
+    def test_missing_saved_worktree_falls_back_to_the_startup_scope(self):
+        root = Path(self.temporary.name).resolve()
+        self.selection_file.parent.mkdir()
+        saved = {'project': str(root / 'deleted worktree'), 'registry': str(root / 'registry.json')}
+        self.selection_file.write_text(json.dumps(saved), encoding='utf-8')
+        self.stop_server()
+        self.start_server()
+        info = json.loads(self.request('/api/info')[1])
+        self.assertEqual((info['project'], info['registry']), (str(root), ''))
+        self.assertTrue(info['selectionNotice'])
+        self.assertEqual(self.request('/api/project')[0], 200)
 
     def test_malformed_saved_selection_falls_back_to_startup_default(self):
         self.selection_file.parent.mkdir()

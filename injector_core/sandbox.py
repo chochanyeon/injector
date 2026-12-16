@@ -29,7 +29,7 @@ from .strict_json import decode_json
 
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "restart", "restart-target", "cancel", "list", "doctor",
-              "status", "logs", "verify", "verifications", "stop", "reset")
+              "status", "logs", "verify", "verifications", "stop", "reset", "spring-values")
 STARTING = ("queued", "starting")
 PENDING_RUN = ("queued", "running")
 REMEDIATIONS = {
@@ -294,6 +294,8 @@ def _status(session, inspection=None, *, probe=False, manifest=None):
     state = {key: value for key, value in session.state.items()
              if key not in ("worker", "engine", "anonymousVolumes", "projects", "planFingerprint")}
     state.setdefault("attempt", 1)
+    if state.get("archivedAt") is not None:
+        return {**state, "recordedStatus": state["status"], "status": "archived"}
     if state["status"] in STARTING:
         if not _worker_alive(session.state):
             latest = session.read_state()
@@ -572,6 +574,8 @@ def restart(session, *, target_only=False, scenario=None, launch_source="cli"):
             return _status(session)
         if status == "reset":
             raise SandboxError("session_reset", "use a new start request after reset")
+        if status == "archived":
+            raise SandboxError("session_archived", "use a new start request for an archived session")
         if target_only and (not session.state.get("planFingerprint") or not runtime._session(session.directory)
                             or session.state["nodes"].get(session.state["input"]["target"], {}).get("runner")
                             not in ("process", "compose")):
@@ -1066,12 +1070,14 @@ def _legacy_inventory(locations):
                    "ports": ports, "actions": ["stop", "recover"]}, processes
 
 
-def inventory(*, doctor, scope=None, registry=None, project=None, session_id=None):
+def inventory(*, doctor, scope=None, registry=None, project=None, session_id=None, include_archived=False):
     filters = _inventory_filters(registry, project, scope)
     records, locations, process_ids, claims = [], set(), set(), set()
     inventory_issues = []
     for session in _inventory_sessions(filters, session_id, issues=inventory_issues):
         state = session.state
+        if state.get("archivedAt") is not None and not (doctor or session_id or include_archived):
+            continue
         spec = state["input"]
         locations.add((spec["project"], spec["registry"]))
         try:
@@ -1099,6 +1105,8 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
         records.append({"sessionId": session.id, "attempt": session.attempt, "status": current["status"],
                         "recordedStatus": state["status"], "input": spec, "resources": resources, "issues": issues,
                         "endpoints": {node: entry["endpoints"] for node, entry in state["nodes"].items()}, "ports": ports})
+        if "archivedAt" in state:
+            records[-1]["archivedAt"] = state["archivedAt"]
         if doctor and (session_id or state["status"] != "reset"):
             claims.update((port["protocol"], port["port"]) for port in ports)
             process_ids.update(processes)
@@ -1132,6 +1140,23 @@ def _spring_directories(session):
         runtime._artifact_path(session.directory, path)
         if path.exists():
             yield attempt, path
+
+
+def _archive_session(session):
+    if session.state["status"] in STARTING and _worker_alive(session.state):
+        raise SandboxError("busy", "cancel startup and wait for rollback before archiving")
+    with runtime._lock(session.directory), session.control():
+        session = _session(session.id)
+        if session.state["status"] in STARTING and _worker_alive(session.state):
+            raise SandboxError("busy", "cancel startup and wait for rollback before archiving")
+        if not session.state.get("archivedAt"):
+            runs = _attempt_verifications(session, session.attempt_directory, session.attempt)
+            if any(run["status"] in PENDING_RUN for run in runs):
+                raise SandboxError("busy", "wait for verification to finish before archiving")
+            session.update(archivedAt=_now())
+        return {"status": "archived", "archivedAt": session.state["archivedAt"],
+                "nextAction": {"code": "inspect_retained_resources",
+                               "message": "Use sandbox doctor with this session ID to inspect retained resources."}}
 
 
 def cleanup(session, *, reset=False, preview=False):
@@ -1215,6 +1240,16 @@ def dispatch(operation, *, scope=None, **options):
     if session_id is not None:
         reply["sessionId"] = session_id
     try:
+        if operation in ("check", "spring-values") and (sources := options.pop("spring_source", None)):
+            from .spring_values import scan
+
+            paths = {**options, **(scope or {})}
+            project = source_project(paths.get("project"), registry=paths.get("registry"))
+            reply["springValues"] = scan(project, sources)
+        if operation == "spring-values":
+            if "springValues" not in reply:
+                raise SandboxError("source_scope_required", "select at least one Spring source path")
+            return {**reply, "status": "ok"}
         if operation == "capabilities":
             result = capabilities(**{**options, **(scope or {})})
         elif operation == "check":
@@ -1236,7 +1271,7 @@ def dispatch(operation, *, scope=None, **options):
             elif operation == "verifications":
                 result = verifications(session, **options)
             elif operation == "stop":
-                result = cleanup(session)
+                result = _archive_session(session) if options.get("abandon") else cleanup(session)
             elif operation == "reset":
                 confirm, preview = options.get("confirm", False), options.get("preview")
                 if preview is False and confirm is not True:
@@ -1267,6 +1302,9 @@ def argument_parser():
         catalog.add_argument("--" + flag)
     catalog.add_argument("--variant", action="append")
     catalog.add_argument("--compact", action="store_true", help="show profiles and targets with an optional selected plan")
+    spring = sub.add_parser("spring-values")
+    spring.add_argument("--project", required=True)
+    spring.add_argument("--spring-source", action="append", required=True)
     for operation in ("check", "start"):
         begin = sub.add_parser(operation)
         begin.add_argument("--registry", required=True)
@@ -1277,10 +1315,14 @@ def argument_parser():
         if operation == "start":
             begin.add_argument("--request-id")
             begin.add_argument("--retry", action="store_true")
+        else:
+            begin.add_argument("--spring-source", action="append", help="scan a checkout-relative Java or Kotlin source path")
     for operation in ("list", "doctor"):
         command = sub.add_parser(operation)
         command.add_argument("--registry")
         command.add_argument("--project")
+        if operation == "list":
+            command.add_argument("--include-archived", action="store_true")
         if operation == "doctor":
             command.add_argument("--session")
             command.add_argument("--host", action="store_true")
@@ -1307,6 +1349,8 @@ def argument_parser():
             command.add_argument("--run")
         elif operation in ("restart", "restart-target"):
             command.add_argument("--scenario")
+        elif operation == "stop":
+            command.add_argument("--abandon", action="store_true", help="archive the session and retain its resource ownership")
         elif operation == "reset":
             reset = command.add_mutually_exclusive_group()
             reset.add_argument("--preview", action="store_true", default=None)

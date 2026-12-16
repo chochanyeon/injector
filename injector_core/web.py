@@ -45,6 +45,7 @@ class Control:
         self.selection = {"project": str(Path(project).resolve()),
                           "registry": str(registry_path(project, registry)) if registry is not None else ""}
         self.selection_file = selection_file
+        self.selection_notice = None
         if selection_file is not None and restore_selection:
             try:
                 saved = json.loads(_selection_path(selection_file).read_text(encoding="utf-8"))
@@ -53,7 +54,10 @@ class Control:
                     if (isinstance(source, str) and Path(source).is_absolute() and "\x00" not in source
                             and isinstance(settings, str) and "\x00" not in settings
                             and (not settings or Path(settings).is_absolute())):
-                        self.selection = {"project": source, "registry": settings}
+                        if Path(source).is_dir() and registry_path(source, settings or None).is_file():
+                            self.selection = {"project": source, "registry": settings}
+                        else:
+                            self.selection_notice = "저장된 프로젝트 또는 Registry가 사라져 시작 경로를 사용합니다."
             except (OSError, ValueError, RuntimeError):
                 pass
         self.token = secrets.token_urlsafe(32)
@@ -88,6 +92,7 @@ class Control:
         with self.lock:
             self._require_running_server()
             self.selection = {key: result[key] for key in ("project", "registry")}
+            self.selection_notice = None
             if self.selection_file is not None:
                 try:
                     _replace_file(_selection_path(self.selection_file),
@@ -296,6 +301,7 @@ def make_server(project, port=18770, *, registry=None, selection_file=None, rest
                                          if (path / "registry.json").is_file()) if REGISTRIES.is_dir() else [])
                     return self.respond(200, {**selection,
                                               "registries": registries, "token": control.token,
+                                              "selectionNotice": control.selection_notice,
                                               "injectorRoot": str(ASSETS.parent.parent)})
                 if url.path == "/api/job":
                     return self.respond(200, control.snapshot())

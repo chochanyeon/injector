@@ -37,6 +37,12 @@ python <injector>/injector.py sandbox reset --session <id> --confirm
 
 stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로필, `--variant` 선택, 필요한 경우 `--scenario`를 전달한다. 사전 검사는 세션을 시작하지 않고 `plan`을 반환한다. 실패 시 종료 코드와 `error.code`, 해당하는 경우 `error.node`와 `error.port`를 반환한다. 대표 코드는 `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, `port_in_use`다. 현재 설정과 등록한 호스트 포트를 검사하며 빌드와 readiness probe는 실행할 때 진행한다. `queued`, `starting`, `cancelling` 동안 상태를 조회한다. 겹치는 시작은 `waitingForPort`에 프로토콜과 포트를 표시하며, 포트가 겹치지 않는 세션은 동시에 시작할 수 있다. 시작 순서가 돌아온 뒤에도 포트에 리스너가 있으면 `port_in_use`를 반환한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
 
+## 기동 전 Spring 플레이스홀더 조사
+
+`sandbox spring-values --project <checkout> --spring-source <module>/src/main`을 실행하면 리터럴 `@Value` 키와 소스 위치를 확인할 수 있다. 공통 모듈은 `--spring-source`를 반복해서 지정한다. `sandbox check`에도 같은 옵션을 전달하면 실행 전 점검이 차단된 경우에도 스캔 결과를 확인할 수 있다. MCP에서는 `sandbox_spring_values(sources=[...])`와 `sandbox_check(spring_sources=[...])`를 사용한다.
+
+스캔은 리터럴 키와 플레이스홀더에 기본값이 있는지를 반환하며 실제 값과 기본값 내용은 생략한다. 활성 프로필, 설정 import, 동적 표현식은 Spring이 실행 중 해석한다. 스캔에서 확인한 설정 후보를 검토하고 readiness로 기동을 확인한다.
+
 ## CI에서 Gradle 앱 기동 검증
 
 IntelliJ 등록 초안에 확인한 `execution.gradleBootJar`를 적고 `draft-convert`를 실행한다. `sandbox check`와 `sandbox start`에서 `--variant orders=headless`로 생성된 variant를 선택한다. MCP에서는 해당 도구에 `variants=["orders=headless"]`를 전달한다. 앱의 의존 서비스도 기본값이 IntelliJ이면 해당 노드의 process 또는 Compose variant를 함께 지정한다. [등록 절차](../skills/injector-register-monorepo/references/registration-protocol.ko.md)
@@ -102,6 +108,8 @@ Stop은 소유 컨테이너와 쓰기 레이어를 제거한다. 프로젝트 �
 `doctor`는 매니페스트를 검증 가능한 프로세스 식별 정보와 선택한 Podman 연결에 대조한다. 누락된 컨테이너와 추적 리소스, OS 권한이 허용하는 호스트 리스너 PID를 보여준다. 선택한 registry와 체크아웃의 일반 `prepare` 매니페스트도 검사한다. 기존 실행 환경은 `injector.py stop --registry <file> --project <checkout>`으로 종료한다. 이전 리소스가 사라지고 기록만 남은 것을 확인했다면 같은 범위에서 `injector.py recover`를 실행한다. 이후 샌드박스를 시작하면 독립된 소유권 기록을 만든다.
 
 `list`나 세션 조회용 `doctor`가 `partial: true`를 반환하면 `issues`를 먼저 확인한다. `status.json`이나 소유권 기록이 손상된 세션도 실제로 실행 중일 수 있다. 파일을 보존하고 호스트에서 실행 상태를 확인한 뒤 정상 기록을 복원한다. MCP가 승인된 체크아웃에 속하는지 확인할 수 없는 상태 파일은 필터 없는 로컬 `sandbox list`에서 확인한다.
+
+정리가 막혔거나 워크로드를 둘 필요가 있으면 `sandbox stop --session <id> --abandon`으로 세션을 보관한다. 명령은 보관 시각을 기록하고 프로세스, 컨테이너, 소유권 기록과 증거를 보존한다. `sandbox list --include-archived` 또는 세션 ID로 조회한다. 원래 체크아웃과 엔진을 사용할 수 있을 때 일반 `stop`이나 RESET으로 정리한다. MCP에서는 `sandbox_stop`에 `abandon=true`, `sandbox_list`에 `include_archived=true`를 전달한다.
 
 ## 별칭, 그룹, Spring 프로세스 등록
 

@@ -23,6 +23,65 @@ from test_runtime import fixture, free_port, process_variant, write_registry
 
 
 class SandboxTests(unittest.TestCase):
+    def test_abandon_archives_the_session_and_retains_ownership_for_cleanup(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            fixture(root)
+            scope = {"project": str(root), "registry": str(root / "registry.json")}
+            session = dispatch("start", scope=scope, target="main")["sessionId"]
+            directory = Session(session).directory
+            try:
+                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                manifest = runtime._session(directory)
+                archived = dispatch("stop", scope=scope, session=session, abandon=True)
+                self.assertEqual(archived["status"], "archived", archived)
+                self.assertEqual(dispatch("stop", session=session, abandon=True)["archivedAt"], archived["archivedAt"])
+                self.assertEqual(runtime._session(directory), manifest)
+                self.assertTrue(all(runtime._live_owned_process(item) for item in manifest["resources"]))
+                self.assertFalse(dispatch("list", scope=scope)["sessions"])
+                self.assertEqual(dispatch("list", scope=scope, include_archived=True)["sessions"][0]["sessionId"], session)
+                self.assertEqual(dispatch("status", session=session)["recordedStatus"], "ready")
+                self.assertEqual(dispatch("restart", session=session)["error"]["code"], "session_archived")
+                self.assertEqual(dispatch("stop", session=session)["status"], "stopped")
+                self.assertIsNone(runtime._session(directory))
+                self.assertEqual(dispatch("status", session=session)["status"], "archived")
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
+    def test_spring_value_scan_is_available_before_an_external_launch_blocker(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            data["nodes"][0]["variants"]["local"]["execution"] = {"type": "external"}
+            write_registry(root, data)
+            source = root / "src/main"
+            source.mkdir(parents=True)
+            (source / "Config.java").write_text('''// @Value("${comment.ignored}")
+/* @Value("${block.ignored}") */
+@Value(
+    value = "${client.jwks-uri}")
+@Value("${secret.key:test-default-should-not-be-printed}")
+''', encoding="utf-8")
+            (source / "Config.kt").write_text(r'@field:Value("\${service.url}") val uri: String', encoding="utf-8")
+            test = root / "src/test"
+            test.mkdir()
+            (test / "ConfigTest.java").write_text('@Value("${test.ignored}")', encoding="utf-8")
+            scoped = dispatch("spring-values", project=str(root), spring_source=["src"])
+            self.assertEqual(scoped["status"], "ok", scoped)
+            hits = scoped["springValues"]
+            self.assertEqual(hits["references"], [
+                {"path": "src/main/Config.java", "line": 4, "key": "client.jwks-uri", "hasDefault": False},
+                {"path": "src/main/Config.java", "line": 5, "key": "secret.key", "hasDefault": True},
+                {"path": "src/main/Config.kt", "line": 1, "key": "service.url", "hasDefault": False},
+            ])
+            self.assertNotIn("test-default", json.dumps(hits))
+            blocked = dispatch("check", project=str(root), registry=str(root / "registry.json"), target="main",
+                               spring_source=["src"])
+            self.assertEqual(blocked["springValues"], hits)
+            self.assertEqual(blocked["error"]["code"], "unmanaged_external", blocked)
+            outside = dispatch("spring-values", project=str(root), spring_source=[".."])
+            self.assertEqual(outside["status"], "error", outside)
+
     def test_restart_after_removing_a_running_dependency_and_preview_all_spring_attempts(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

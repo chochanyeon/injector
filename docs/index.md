@@ -116,6 +116,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1000](work-items/T-1000.md) | Broker recovery and IDE handoff | Verified | Lifetime lock, startup diagnostics and IDE next action | [Verification](work-items/T-1000.md#verification) |
 | [T-1010](work-items/T-1010.md) | Selective verification and actionable status | Verified | Usage criteria, plan scope warnings and compact check results | [Verification](work-items/T-1010.md#verification) |
 | [T-1020](work-items/T-1020.md) | Headless Gradle launch scaffolding | Verified | Registration, exact boot archive, CI readiness and build cancellation | [Verification](work-items/T-1020.md#verification) |
+| [T-1030](work-items/T-1030.md) | Sandbox recovery and pre-boot diagnostics | Implemented | Session archive, Spring placeholder scan and stale web selection fallback | [Verification](work-items/T-1030.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
