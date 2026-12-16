@@ -39,6 +39,12 @@ stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로�
 
 ## 실시간 health와 실패 진단
 
+세션이 `debug-ready`에 도달하면 `nextAction`에서 생성된 IntelliJ 실행 설정과 실행 방법을 확인한다. IntelliJ 프로젝트 밖에 저장된 설정은 프로젝트로 가져온다. IDE 없이 앱을 시작하려면 설정된 process 또는 Compose variant를 사용한다.
+
+브로커 시작은 각 Injector 상태 디렉터리에서 직렬화한다. 별도의 운영체제 잠금은 브로커가 응답하는 동안 유지되며 소유자 기록에서 프로세스를 확인할 수 있다. 브로커가 종료되었고 MCP 실행 요청이 접수되기 전에 거부됐다면, Injector가 브로커를 새로 시작하거나 교체된 브로커를 사용해 한 번 재시도한다. 작업 요청의 접수 여부가 불확실하면 다시 보내기 전에 세션이나 검증 실행 상태를 확인한다. 조회 전용 list와 doctor는 브로커를 시작하지 않는다.
+
+브로커 오류에는 로그 경로가 포함된다. 시작에 실패하면 길이를 제한한 `startupLogTail`, 자식이 종료된 경우 `startupExitCode`, 제한 시간을 넘긴 경우 `startupTimedOut`을 확인할 수 있다. 연결 오류에서는 브로커 리비전과 갱신 명령이 함께 나올 수 있다. 세부 내용은 로컬 로그에서 확인한다.
+
 `sandbox check`의 `port_in_use` 응답에서는 `error.portOwnership`을 확인한다. `owners`에 세션 ID가 있으면 대상과 현재 상태를 조회하고 작업에 맞는 세션을 재사용한다. `hasOutOfScopeOwner`는 MCP 범위 밖 샌드박스가 일치하는 리스너나 포트 매핑을 소유한다는 뜻이다. 소유권을 확인할 수 없으면 다른 포트를 선택하거나 doctor에서 점유 상태를 확인한다.
 
 `sandbox status`는 각 관리 노드의 기동 시점 readiness를 다시 검사한다. `health`와 `issues`에서 HTTP 응답 코드, TCP 연결 실패, Compose health, 누락된 워크로드를 확인한다. 검사에 실패하면 `degraded`로 표시하고 회복하면 `ready`로 돌아간다. `healthProbeDeferred`가 참이면 진행 중인 검사나 관측이 끝난 뒤 다시 조회한다. 이렇게 하면 상태 조회가 검증에 트래픽을 추가하는 일을 피할 수 있다. readiness 기록이 없는 이전 세션은 다시 시작한다. `diagnostics.workerLog`에서 현재 시도의 워커 출력과 traceback을 읽을 수 있다. `sandbox broker status`는 브로커 로그 경로와 시작 시점 버전·리비전·Python·Podman 정보를 반환한다. 브로커 토큰과 환경변수 값은 응답에서 제외한다.

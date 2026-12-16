@@ -334,6 +334,14 @@ def _status(session, inspection=None, *, probe=False, manifest=None):
         if (state["status"] == "ready" and (state.get("observationEdge") or
                 not state.get("verificationRuns") and state["input"]["scenario"]) and not _worker_alive(session.state)):
             state.update(status="degraded", issues=[{"code": "observation_worker_exited"}])
+    result = state.get("result") or {}
+    if state["status"] == "debug-ready" and result.get("runConfiguration"):
+        message = ("Import the generated run configuration into the IntelliJ project, then Run or Debug it."
+                   if result.get("externalRunConfiguration") else
+                   "Select the generated run configuration in IntelliJ and press Run or Debug.")
+        state["nextAction"] = {"code": "launch_intellij_configuration", "message": message,
+                               "runConfiguration": result["runConfiguration"],
+                               "runConfigurationName": result.get("runConfigurationName")}
     return state
 
 

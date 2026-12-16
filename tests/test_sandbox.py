@@ -184,6 +184,9 @@ class SandboxTests(unittest.TestCase):
                 status = self.wait_for_start(session)
                 self.assertEqual(status["status"], "debug-ready", status)
                 artifact = Path(status["result"]["runConfiguration"])
+                self.assertEqual(status["nextAction"]["code"], "launch_intellij_configuration")
+                self.assertEqual(status["nextAction"]["runConfiguration"], str(artifact))
+                self.assertIn("Run or Debug", status["nextAction"]["message"])
                 self.assertTrue(artifact.is_relative_to(Session(session).directory) and artifact.is_file())
                 self.assertFalse((root / ".run").exists())
             finally:

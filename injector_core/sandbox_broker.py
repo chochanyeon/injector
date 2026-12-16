@@ -1,5 +1,7 @@
 """Local launcher whose workers survive the MCP client's subprocess lifetime."""
 import argparse
+from contextlib import ExitStack
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler
 import json
 import os
@@ -10,12 +12,14 @@ import subprocess
 import sys
 from threading import Thread
 import time
+from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 import psutil
 
 from . import runtime
 from .loopback import LoopbackHTTPServer
+from .registry import RegistryError
 from .sandbox import ROOT, SandboxError, _diagnostic, _launch_lock, _private_file, _read, _worker_alive, _write, dispatch
 
 
@@ -24,10 +28,43 @@ RECORD = DIRECTORY / "broker.json"
 DIAGNOSTICS = DIRECTORY / "broker.log"
 
 
+class _RequestError(SandboxError):
+    def __init__(self, error):
+        super().__init__("broker_unavailable", "could not reach the local sandbox broker")
+        cause = error.reason if isinstance(error, URLError) else error
+        self.before_dispatch = isinstance(cause, ConnectionRefusedError) or (
+            isinstance(error, HTTPError) and error.code == 403)
+        self.diagnostics = {"transportError": str(cause)[:512]}
+
+
+class _StartupError(SandboxError):
+    def __init__(self, code, message, diagnostics):
+        super().__init__(code, message)
+        self.diagnostics = {"brokerLog": str(DIAGNOSTICS), **diagnostics}
+
+
+def _owner_path():
+    return DIRECTORY / "lifetime" / "owner.json"
+
+
+def _read_record(path):
+    runtime._artifact_path(ROOT, path)
+    try:
+        record = _read(path)
+    except ValueError:
+        return None
+    if (isinstance(record, dict) and type(record.get("pid")) is int and record["pid"] > 0
+            and type(record.get("createdAt")) in (int, float)):
+        return record
+    return None
+
+
 def _record():
-    runtime._artifact_path(ROOT, RECORD)
-    record = _read(RECORD)
-    return record if record and _worker_alive({"worker": record}) else None
+    for path in (_owner_path(), RECORD):
+        record = _read_record(path)
+        if record and _worker_alive({"worker": record}):
+            return record
+    return None
 
 
 def _public_status(status, record=None):
@@ -49,7 +86,9 @@ def _checkout_revision():
 def _with_checkout_status(status):
     if status["status"] == "stopped":
         return status
-    running = status.get("runtime") or {}
+    running = status.get("runtime")
+    if not isinstance(running, dict):
+        running = {}
     commit, revision = running.get("commit"), running.get("revision")
     current = _checkout_revision()
     stale = None
@@ -77,6 +116,9 @@ def _request(operation, body=None, *, record=None):
     record = record or _record()
     if record is None:
         raise SandboxError("broker_unavailable", "start injector.py sandbox broker start outside the MCP client")
+    if (type(record.get("port")) is not int or not 0 < record["port"] <= 65535
+            or not isinstance(record.get("token"), str) or not record["token"]):
+        raise SandboxError("broker_unavailable", "the live sandbox broker record has no usable endpoint")
     url = f"http://127.0.0.1:{record['port']}/{operation}"
     request = Request(url, json.dumps(body or {}).encode("utf-8"),
                       headers={"Authorization": "Bearer " + record["token"], "Content-Type": "application/json"})
@@ -85,8 +127,51 @@ def _request(operation, body=None, *, record=None):
             2 if operation == "health" else 6)
         with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             return json.load(response)
-    except (OSError, ValueError) as error:
-        raise SandboxError("broker_unavailable", "could not reach the local sandbox broker") from error
+    except (OSError, ValueError, HTTPException) as error:
+        raise _RequestError(error) from error
+
+
+def _health(record):
+    status = _request("health", record=record)
+    if (not isinstance(status, dict) or status.get("pid") != record["pid"]
+            or status.get("startedAt") != record["createdAt"]):
+        raise SandboxError("broker_unavailable", "the sandbox broker endpoint reported a different process identity")
+    return status
+
+
+def _request_with_recovery(operation, body, record, *, validate=None):
+    if record is None:
+        _manage("start", automatic=True)
+        record = _record()
+    if validate is not None:
+        validate(record)
+    try:
+        return _request(operation, body, record=record)
+    except _RequestError as error:
+        if not record or _worker_alive({"worker": record}):
+            raise
+        if not error.before_dispatch and operation != "check":
+            raise SandboxError(
+                "broker_unavailable",
+                "The broker exited after the request may have been accepted. Check session or run status before retrying.",
+            ) from error
+        _manage("start", automatic=True)
+        replacement = _record()
+        if validate is not None:
+            validate(replacement)
+        return _request(operation, body, record=replacement)
+
+
+def _failure_diagnostics(error, record=None):
+    result = {"brokerLog": str(DIAGNOSTICS), **getattr(error, "diagnostics", {})}
+    if record is None:
+        try:
+            record = _record()
+        except (OSError, ValueError):
+            pass
+    if record:
+        result["broker"] = _with_checkout_status(_public_status("unreachable", record))
+    return result
 
 
 def broker_health():
@@ -95,13 +180,14 @@ def broker_health():
         record = _record()
         if record is None:
             return _public_status("stopped")
-        return _with_checkout_status(_request("health", record=record))
+        return _with_checkout_status(_health(record))
     except (OSError, ValueError) as error:
         return _with_checkout_status({**_public_status("unreachable", record),
                                       "error": _diagnostic(error, "broker_unavailable")})
 
 
 def mcp_launch(operation, scope, **options):
+    record = None
     try:
         if operation in ("list", "doctor"):
             if record := _record():
@@ -114,12 +200,10 @@ def mcp_launch(operation, scope, **options):
                     pass
             return dispatch(operation, scope=scope, **options)
         record = _record()
-        if record is None:
-            _manage("start", automatic=True)
-        return _request(operation, {**options, "scope": scope}, record=record)
+        return _request_with_recovery(operation, {**options, "scope": scope}, record)
     except (OSError, ValueError) as error:
         return {"schemaVersion": 1, "operation": operation, "status": "error",
-                "error": _diagnostic(error, "broker_unavailable"), "diagnostics": {"brokerLog": str(DIAGNOSTICS)}}
+                "error": _diagnostic(error, "broker_unavailable"), "diagnostics": _failure_diagnostics(error, record)}
 
 
 def verifier_in_broker(operation, project, policy, *, storage, **options):
@@ -130,25 +214,43 @@ def verifier_in_broker(operation, project, policy, *, storage, **options):
         return doctor(project, policy)
     if record is None and operation == "plan":
         return describe(project, policy, **options)
-    if record is None and operation == "start":
-        _manage("start", automatic=True)
-        record = _record()
-    if record is None:
-        raise SandboxError("broker_unavailable", "Start the broker from the intended verification environment")
-    if (record.get("verifierEvidenceVersion") != EVIDENCE_VERSION or "verifierStorage" not in record
-            or record.get("verifierSparseCheckout") != 2):
-        raise SandboxError("broker_refresh_required", "Refresh the broker with injector.py sandbox broker refresh")
-    if (operation == "plan" or options.get("keep_failed_checkouts")) and not record.get("verifierPlanAndRetention"):
-        raise SandboxError("broker_refresh_required", "Refresh the broker with injector.py sandbox broker refresh")
-    if storage != Path(record["verifierStorage"]):
-        raise SandboxError("broker_storage_mismatch", "Set the same absolute INJECTOR_VERIFIER_DATA for MCP and the "
-                           "broker, then run injector.py sandbox broker refresh")
-    return _request(f"change-{operation}", {"project": str(project), "policy": str(policy), **options}, record=record)
+    def validate(current):
+        if current is None:
+            raise SandboxError("broker_unavailable", "Start the broker from the intended verification environment")
+        if (current.get("verifierEvidenceVersion") != EVIDENCE_VERSION or "verifierStorage" not in current
+                or current.get("verifierSparseCheckout") != 2 or
+                (operation == "plan" or options.get("keep_failed_checkouts")) and not current.get("verifierPlanAndRetention")):
+            raise SandboxError("broker_refresh_required", "Refresh the broker with injector.py sandbox broker refresh")
+        if storage != Path(current["verifierStorage"]):
+            raise SandboxError("broker_storage_mismatch", "Set the same absolute INJECTOR_VERIFIER_DATA for MCP and the "
+                               "broker, then run injector.py sandbox broker refresh")
+
+    body = {"project": str(project), "policy": str(policy), **options}
+    if operation == "start":
+        return _request_with_recovery("change-start", body, record, validate=validate)
+    validate(record)
+    return _request(f"change-{operation}", body, record=record)
 
 
 def _serve():
+    owner = _owner_path()
+    runtime._artifact_path(ROOT, owner)
+    owner.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # The manager's separate startup lock is released after admission.
+    with ExitStack() as lifetime:
+        try:
+            lifetime.enter_context(runtime._lock(owner.parent))
+        except RegistryError as error:
+            raise SandboxError("broker_already_running", "a serving sandbox broker holds the lifetime lock") from error
+        if _record() is not None:
+            raise SandboxError("broker_already_running", "a broker already owns this state directory")
+        _serve_locked(owner)
+
+
+def _serve_locked(owner):
     token = secrets.token_urlsafe(32)
     launch_source = os.environ.pop("INJECTOR_INTERNAL_BROKER_SOURCE", "cli")
+    launch_id = os.environ.pop("INJECTOR_INTERNAL_BROKER_LAUNCH", None)
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -219,9 +321,11 @@ def _serve():
         metadata = _runtime_metadata()
         metadata["launchSource"] = launch_source
         record = {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
-                  "port": server.server_port, "token": token, "runtime": metadata, "verifierStorage": str(storage_root()),
+                  "port": server.server_port, "token": token, "runtime": metadata, "launchId": launch_id,
+                  "verifierStorage": str(storage_root()),
                   "verifierEvidenceVersion": EVIDENCE_VERSION, "verifierSparseCheckout": 2,
                   "verifierPlanAndRetention": True}
+        _write(owner, record)
         _write(RECORD, record)
         print(f"Broker start pid={os.getpid()} revision={metadata['revision']}", file=sys.stderr, flush=True)
         server.serve_forever()
@@ -231,23 +335,59 @@ def _spawn(automatic):
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     if automatic and os.name == "nt":
         flags |= subprocess.CREATE_BREAKAWAY_FROM_JOB
-    try:
-        with open(DIAGNOSTICS, "ab", opener=_private_file) as output:
+    launch_id = secrets.token_hex(16)
+    with open(DIAGNOSTICS, "ab", opener=_private_file) as output:
+        offset = output.tell()
+        try:
             process = subprocess.Popen([sys.executable, str(ROOT / "injector.py"), "sandbox", "broker", "_serve"],
                                        cwd=ROOT, creationflags=flags, start_new_session=os.name != "nt",
-                                       env={**os.environ, "INJECTOR_INTERNAL_BROKER_SOURCE": "mcp" if automatic else "cli"},
+                                       env={**os.environ, "INJECTOR_INTERNAL_BROKER_SOURCE": "mcp" if automatic else "cli",
+                                            "INJECTOR_INTERNAL_BROKER_LAUNCH": launch_id},
                                        stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
-    except OSError as error:
-        if automatic and os.name == "nt" and getattr(error, "winerror", None) == 5:
-            raise SandboxError("broker_external_required", "run sandbox broker start from a shell outside the MCP client") from error
-        raise
-    Thread(target=process.wait, daemon=True).start()
+        except OSError as error:
+            output.write(f"Broker spawn failed: {error}\n".encode("utf-8", errors="replace"))
+            output.flush()
+            external = automatic and os.name == "nt" and getattr(error, "winerror", None) == 5
+            message = ("run sandbox broker start from a shell outside the MCP client" if external
+                       else "could not spawn the local sandbox broker")
+            raise _StartupError("broker_external_required" if external else "broker_unavailable",
+                                message, _startup_diagnostics(offset)) from error
     deadline = time.monotonic() + 6
+    diagnostics = {}
     while time.monotonic() < deadline and process.poll() is None:
-        if record := _record():
-            return _public_status("running", record)
+        try:
+            record = _record()
+            # Windows virtual environments can launch the real Python as a child process.
+            if record and record.get("launchId") == launch_id:
+                status = _health(record)
+                Thread(target=process.wait, daemon=True).start()
+                return status
+        except (OSError, ValueError) as error:
+            diagnostics["startupProbeError"] = str(error)
         time.sleep(0.1)
-    raise SandboxError("broker_unavailable", "local sandbox broker did not start")
+    exit_code = process.poll()
+    if exit_code is None:
+        try:
+            children = psutil.Process(process.pid).children(recursive=True)
+            process.kill()
+            for child in reversed(children):
+                try:
+                    child.kill()
+                except psutil.NoSuchProcess:
+                    pass
+            process.wait(timeout=3)
+        except (OSError, psutil.Error, subprocess.TimeoutExpired) as error:
+            diagnostics["startupCleanupError"] = str(error)
+    diagnostics.update(_startup_diagnostics(offset), startupExitCode=exit_code, startupTimedOut=exit_code is None)
+    raise _StartupError("broker_unavailable", "local sandbox broker did not start", diagnostics)
+
+
+def _startup_diagnostics(offset):
+    with DIAGNOSTICS.open("rb") as log:
+        end = log.seek(0, os.SEEK_END)
+        log.seek(max(offset, end - 4096))
+        tail = log.read(4096).decode("utf-8", errors="replace").strip()
+    return {"startupLogTail": tail} if tail else {}
 
 
 def _manage(action, automatic=False):
@@ -260,10 +400,11 @@ def _manage(action, automatic=False):
         record = _record()
         if record is not None:
             if action == "start":
-                return _public_status("running", record)
+                return _with_checkout_status(_health(record))
+            _health(record)
             _request("stop", record=record)
             deadline = time.monotonic() + 6
-            while _record() is not None:
+            while _worker_alive({"worker": record}):
                 if time.monotonic() >= deadline:
                     raise SandboxError("broker_unavailable", "local sandbox broker did not exit")
                 time.sleep(0.1)
@@ -285,6 +426,7 @@ def main(argv):
     try:
         result = broker_health() if action == "status" else _manage(action)
     except (OSError, ValueError) as error:
-        result = {**_public_status("error"), "error": str(error)}
+        result = {**_public_status("error"), "error": str(error),
+                  "diagnostics": _failure_diagnostics(error)}
     print(json.dumps({"schemaVersion": 1, "operation": "broker", **result}))
     return int(result["status"] in ("error", "unreachable"))

@@ -10,6 +10,7 @@ import socket
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.error import URLError
 
 from injector_core import runtime, sandbox, sandbox_broker, sandbox_health, sandbox_mcp
 from injector_core.registry import RegistryError
@@ -116,7 +117,7 @@ class SandboxContractTests(unittest.TestCase):
             with (
                 self.subTest(runtime=runtime, current=current),
                 patch.object(sandbox_broker, "_record", return_value={"pid": 42}),
-                patch.object(sandbox_broker, "_request", return_value={"status": "running", "runtime": runtime}),
+                patch.object(sandbox_broker, "_health", return_value={"status": "running", "runtime": runtime}),
                 patch.object(sandbox_broker, "_checkout_revision", return_value=current),
             ):
                 result = sandbox_broker.broker_health()
@@ -135,6 +136,55 @@ class SandboxContractTests(unittest.TestCase):
               patch.object(sandbox_broker, "_checkout_revision", return_value="b" * 40)):
             result = sandbox_broker.mcp_launch("doctor", {})
         self.assertIs(result["broker"]["stale"], True)
+
+    def test_mcp_recovers_dead_broker_once_for_a_refused_request(self):
+        old = {"pid": 42, "createdAt": 1}
+        replacement = {"pid": 43, "createdAt": 2}
+        refused = sandbox_broker._RequestError(URLError(ConnectionRefusedError()))
+        with (patch.object(sandbox_broker, "_record", side_effect=[old, replacement]),
+              patch.object(sandbox_broker, "_worker_alive", return_value=False),
+              patch.object(sandbox_broker, "_manage") as manage,
+              patch.object(sandbox_broker, "_request", side_effect=[refused, {"status": "queued"}]) as request):
+            result = sandbox_broker.mcp_launch("start", {"project": "test"}, request_id="same-request")
+        self.assertEqual(result["status"], "queued")
+        manage.assert_called_once_with("start", automatic=True)
+        self.assertEqual([call.kwargs["record"] for call in request.call_args_list], [old, replacement])
+        self.assertEqual([call.args[1]["request_id"] for call in request.call_args_list], ["same-request"] * 2)
+
+    def test_mcp_leaves_live_brokers_and_uncertain_mutations_for_diagnosis(self):
+        record = {"pid": 42, "createdAt": 1, "runtime": {"revision": "a" * 7}}
+        for alive, failure in ((True, URLError(ConnectionRefusedError())), (False, TimeoutError())):
+            with (
+                self.subTest(alive=alive),
+                patch.object(sandbox_broker, "_record", return_value=record),
+                patch.object(sandbox_broker, "_worker_alive", return_value=alive),
+                patch.object(sandbox_broker, "_checkout_revision", return_value="b" * 40),
+                patch.object(sandbox_broker, "_manage") as manage,
+                patch.object(sandbox_broker, "_request", side_effect=sandbox_broker._RequestError(failure)) as request,
+            ):
+                result = sandbox_broker.mcp_launch("restart", {}, session="fixture")
+            self.assertEqual(result["error"]["code"], "broker_unavailable")
+            self.assertIs(result["diagnostics"]["broker"]["stale"], True)
+            if not alive:
+                self.assertIn("may have been accepted", result["error"]["message"])
+            manage.assert_not_called()
+            request.assert_called_once()
+
+    def test_broker_start_failure_surfaces_child_stderr_and_exit_code(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            log = root / "broker.log"
+            (root / "injector.py").write_text(
+                "import sys\nprint('fixture bind failure', file=sys.stderr)\nraise SystemExit(23)\n", encoding="utf-8")
+            with (patch.object(sandbox_broker, "ROOT", root), patch.object(sandbox_broker, "DIAGNOSTICS", log),
+                  patch.object(sandbox_broker, "_record", return_value=None)):
+                with self.assertRaises(sandbox_broker._StartupError) as caught:
+                    sandbox_broker._spawn(False)
+                with patch.object(sandbox_broker, "_manage", side_effect=caught.exception):
+                    result = sandbox_broker.mcp_launch("start", {})
+            self.assertEqual(result["diagnostics"]["startupExitCode"], 23)
+            self.assertIn("fixture bind failure", result["diagnostics"]["startupLogTail"])
+            self.assertIn("fixture bind failure", log.read_text(encoding="utf-8"))
 
     def test_capabilities_discovers_choices_without_resolving_secret_values(self):
         with TemporaryDirectory() as folder:

@@ -39,6 +39,12 @@ Read the single JSON response from stdout. Use the same profile, `--variant` sel
 
 ## Read live health and diagnose failures
 
+When a session reaches `debug-ready`, read `nextAction` for the generated IntelliJ run configuration and launch instruction. A configuration stored outside the IntelliJ project needs to be imported there. Headless app startup requires a configured process or Compose variant.
+
+Broker startup is serialized in each Injector state directory. A separate operating-system lock stays held for the lifetime of the serving broker, and its owner record identifies the process. If a broker exits and an MCP launch request was refused before it could be handled, Injector starts or reuses a replacement and retries once. For an interrupted mutation whose admission is uncertain, check the session or run before retrying. Read-only list and doctor calls leave a stopped broker stopped.
+
+Broker errors include the log path. Failed starts can also report a bounded `startupLogTail`, a `startupExitCode` when the child exited, or `startupTimedOut` when startup exceeded the deadline. Connection failures can include the broker's revision and refresh command. Read the local logs for additional detail.
+
 For `port_in_use` from `sandbox check`, read `error.portOwnership`. If `owners` contains a session ID, check its target and live status and reuse the session when it matches the task. `hasOutOfScopeOwner` means a sandbox owns a matching binding outside the MCP scope. For an unattributed port, select another port or inspect listeners in doctor.
 
 `sandbox status` rechecks the readiness selected at launch for every managed node. Use `health` and `issues` to distinguish an HTTP response code, a TCP connection failure, Compose health, and a missing workload. A failed probe returns `degraded` and can return to `ready` after recovery. When `healthProbeDeferred` is true, check again after the current probe or capture completes. This keeps status requests from adding traffic to a verification. An older running session can require a restart to record its readiness settings. `diagnostics.workerLog` points to the current attempt's worker output and tracebacks. `sandbox broker status` gives the broker log path and its startup version, revision, Python, and Podman availability. It omits the broker token and environment values.

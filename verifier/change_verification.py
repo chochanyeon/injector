@@ -56,6 +56,8 @@ def blocked_result(error):
     result = {"schemaVersion": 1, "state": "blocked", "reason": str(error)}
     if isinstance(error, PreflightError):
         result["issues"] = [error.issue]
+    if diagnostics := getattr(error, "diagnostics", None):
+        result["diagnostics"] = diagnostics
     return result
 
 

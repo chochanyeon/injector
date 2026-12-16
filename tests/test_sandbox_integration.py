@@ -1,5 +1,6 @@
 """Opt-in checks with real Podman and MCP subprocesses."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -70,6 +71,34 @@ class SandboxFixture:
                                                  "variants": {"local": variant}} for key, variant in variants.items()],
                                       "profiles": {"local": {"targets": ["main"],
                                                              "selections": dict.fromkeys(variants, "local")}}})
+
+
+class BrokerLifecycleTest(SandboxFixture, unittest.TestCase):
+    def test_concurrent_broker_starts_share_one_owner_and_ignore_stale_public_record(self):
+        directory = self.checkout / ".local/sandbox-broker"
+        directory.mkdir(parents=True)
+        public = directory / "broker.json"
+        public.write_text(json.dumps({"pid": os.getpid(), "createdAt": 0, "port": 1, "token": "stale"}),
+                          encoding="utf-8")
+        self.addCleanup(self.cli, "broker", "stop")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            starts = list(pool.map(lambda _: self.cli("broker", "start"), range(4)))
+        self.assertTrue(all(item["status"] == "running" for item in starts), starts)
+        pid = starts[0]["pid"]
+        self.assertEqual({item["pid"] for item in starts}, {pid})
+
+        duplicate = subprocess.run([sys.executable, str(self.entry), "sandbox", "broker", "_serve"],
+                                   cwd=self.checkout, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertIn("lifetime lock", duplicate.stderr)
+
+        public.write_text("{broken", encoding="utf-8")
+        status = self.cli("broker", "status")
+        self.assertEqual((status["status"], status["pid"]), ("running", pid))
+        self.assertEqual(self.cli("broker", "stop")["status"], "stopped")
+        recovered = self.cli("broker", "start")
+        self.assertEqual(recovered["status"], "running", recovered)
+        self.assertNotEqual((recovered["pid"], recovered["startedAt"]), (pid, starts[0]["startedAt"]))
 
 
 @unittest.skipUnless(os.getenv("INJECTOR_TEST_PODMAN") == "1", "set INJECTOR_TEST_PODMAN=1 to run Podman")
