@@ -2,7 +2,7 @@
 
 **[English](devin.md)** · 한국어
 
-플러그인에는 일반 코드 수정 작업에서 먼저 실행하는 [코드 변경 검증 절차](change-verification.ko.md)도 있다. 검토된 정책을 준비하고 독립 Verifier MCP를 등록하거나 기존 sandbox MCP에 연결한다.
+플러그인에는 사용자 요청, 저장소 규칙 또는 추가 증거가 필요한 변경에 사용할 [코드 변경 검증 절차](change-verification.ko.md)도 있다. 검토된 정책을 준비하고 독립 Verifier MCP를 등록하거나 기존 sandbox MCP에 연결한다.
 
 ## Devin Cloud
 

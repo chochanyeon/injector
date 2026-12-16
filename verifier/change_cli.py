@@ -46,7 +46,7 @@ def main(argv):
         if action == "gate":
             command.add_argument("--claim-id", help="Check one behavior claim instead of the full policy")
         if action == "status":
-            command.add_argument("--compact", action="store_true", help="Print progress and verdicts only")
+            command.add_argument("--compact", action="store_true", help="Print progress, check verdicts and run issues")
         if action == "reduce":
             command.add_argument("--base", required=True)
             command.add_argument("--check", required=True)

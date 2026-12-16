@@ -2,7 +2,7 @@
 
 **English** · [한국어](devin.ko.md)
 
-For normal code-changing tasks, the plugin also includes the proactive [change verification workflow](change-verification.md). Set up a reviewed policy and register the standalone Verifier MCP or add it to the sandbox MCP.
+The plugin includes a [change verification workflow](change-verification.md) for user requests, repository requirements or changes that need additional evidence. Set up a reviewed policy and register the standalone Verifier MCP or add it to the sandbox MCP.
 
 ## Devin Cloud
 

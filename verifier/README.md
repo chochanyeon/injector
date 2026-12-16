@@ -2,7 +2,7 @@
 
 **English** · [한국어](README.ko.md) · [Injector](../README.md)
 
-For ordinary coding tasks, use the [Verifier change workflow](../docs/change-verification.md) to collect evidence from baseline comparison, tests, mutations, and approved failure scenarios via MCP or CLI.
+Use the [Verifier change workflow](../docs/change-verification.md) when requested, required by repository policy, or when a change needs evidence such as baseline comparison or an approved failure scenario.
 
 Verifier compares an application's behavior before and after a dependency upgrade. The Gradle verifier runs on Java 17+ and supports Spring Boot 3.x, Spring MVC, and Jackson 2. It profiles the application classpath, Spring beans and MVC mappings, DTO serialization, selected JSON GET responses, and user-defined probes.
 

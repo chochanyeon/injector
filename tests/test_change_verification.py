@@ -327,7 +327,9 @@ class ChangeVerificationTest(unittest.TestCase):
         result = subprocess.run([sys.executable, *self.cli("plan")], env=self.env,
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("earlier comparison commit", json.loads(result.stdout)["reason"])
+        blocked = json.loads(result.stdout)
+        self.assertEqual((blocked["state"], blocked["reasonCode"]), ("blocked", "comparison_base_required"))
+        self.assertIn("earlier comparison commit", blocked["reason"])
 
     def test_inconsistent_regression_is_flaky(self):
         self.configure(self.regression("flaky"))
@@ -642,12 +644,25 @@ class ChangeVerificationTest(unittest.TestCase):
         code, run = self.run_cli("--affected", "--claim-id", "order-once")
         self.assertEqual(code, 0, run)
         self.assertEqual(run["policyVerdict"], "incomplete")
+        self.assertNotIn("warnings", run)
         self.assertEqual(run["missingPolicyChecks"], ["catalog-tests"])
         self.assertEqual(run["impact"]["changedPaths"], ["shared/source.txt"])
         reasons = {entry["id"]: entry["reasons"] for entry in run["impact"]["recommendedChecks"]}
         self.assertEqual(reasons["frontend-tests"][0]["dependencyChain"], ["shared", "orders", "frontend"])
         self.assertEqual(reasons["claim-tests"], [{"code": "required_by_claim"}])
         (self.project / "settings.gradle").touch()
+
+        def plan(*options):
+            return json.loads(subprocess.check_output([sys.executable, *self.cli("plan", *options)],
+                                                      env=self.env, text=True, timeout=15))
+
+        for options, fallback in (([], "baseline_unavailable"), (["--base", self.base], "unmapped_paths")):
+            with self.subTest(fallback=fallback):
+                expanded = plan("--affected", *options)
+                warning = expanded["warnings"][0]
+                self.assertEqual((warning["code"], warning["reasonCode"]), ("affected_fallback_full_policy", fallback))
+                self.assertEqual(expanded["missingPolicyChecks"], [])
+        self.assertNotIn("warnings", plan("--base", self.base, "--check", "global-tests"))
         code, run = self.run_cli("--affected")
         self.assertEqual(code, 0, run)
         self.assertEqual(run["policyVerdict"], "supported")
@@ -925,6 +940,10 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(inspect("doctor")[1]["issues"], [issue])
         code, blocked = self.run_cli()
         self.assertEqual((code, blocked["state"], blocked["issues"], blocked["results"]), (1, "blocked", [issue], []))
+        _, compact = inspect("status", blocked["runId"], "--compact")
+        self.assertEqual((compact["reasonCode"], compact["issues"], compact["issueCount"]),
+                         ("missing_execution_input", [issue], 1))
+        self.assertEqual(compact["checkResults"], [])
         self.env["VERIFIER_REQUIRED_FIXTURE"] = "available"
         self.assertNotIn("issues", inspect("plan")[1])
 
@@ -1391,12 +1410,14 @@ class ChangeVerificationTest(unittest.TestCase):
                 await asyncio.wait_for(client.initialize(), timeout=15)
                 refused = await call(client, "change_run", {"base": self.base, "checks": ["order-fix"]})
                 self.assertEqual(refused.get("state"), "blocked", refused)
+                self.assertEqual(refused["reasonCode"], "broker_storage_mismatch")
                 self.assertIn("INJECTOR_VERIFIER_DATA", refused["reason"])
                 self.assertFalse(Path(self.env["INJECTOR_VERIFIER_DATA"]).exists())
 
         async with stdio_client(parameters) as streams, ClientSession(*streams) as client:
             initialized = await asyncio.wait_for(client.initialize(), timeout=15)
-            self.assertIn("user need not request verification", initialized.instructions)
+            self.assertIn("Start with the project's targeted tests", initialized.instructions)
+            self.assertIn("when the user requests it, repository policy requires it", initialized.instructions)
             refused = await call(client, "change_plan", {"project": str(self.root)})
             self.assertEqual(refused["state"], "blocked", refused)
             doctor = await call(client, "change_doctor", {})
@@ -1422,6 +1443,7 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertEqual(result.get("verdict"), "supported",
                              (result, (Path(run["evidencePath"]) / "worker.log").read_text(errors="replace")))
             self.assertEqual((result["completedChecks"], result["totalChecks"]), (1, 1))
+            self.assertEqual(result["checkResults"], [{"id": "order-fix", "verdict": "proved"}])
             self.assertNotIn("results", result)
             saved = await call(client, "change_evidence", {"run_id": run["runId"]})
             self.assertEqual(saved["candidateSha256"], run["candidateSha256"])

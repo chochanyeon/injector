@@ -55,7 +55,10 @@ class PreflightError(VerificationError):
 def blocked_result(error):
     result = {"schemaVersion": 1, "state": "blocked", "reason": str(error)}
     if isinstance(error, PreflightError):
+        result["reasonCode"] = error.issue["code"]
         result["issues"] = [error.issue]
+    elif code := getattr(error, "code", None):
+        result["reasonCode"] = code
     if diagnostics := getattr(error, "diagnostics", None):
         result["diagnostics"] = diagnostics
     return result
@@ -470,9 +473,11 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
             upstream = git(project, "rev-parse", "--verify", "@{upstream}^{commit}").decode().strip()
             base = git(project, "merge-base", head, upstream).decode().strip()
         except VerificationError:
-            raise VerificationError("Set --base or the MCP base argument to the task's comparison commit") from None
+            raise PreflightError("comparison_base_required",
+                                 "Set --base or the MCP base argument to the task's comparison commit") from None
         if base == head and not _changed_paths(project, head):
-            raise VerificationError("The checkout already matches its upstream baseline. Specify an earlier comparison commit.")
+            raise PreflightError("comparison_base_required",
+                                 "The checkout matches its upstream baseline. Specify an earlier comparison commit.")
     _check_gitlink_index(project, head)
     revisions = {head: _gitlinks(project, head)}
     if needs_base and base != head:
@@ -498,6 +503,11 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
         report["issues"] = issues
     if impact is not None:
         report.update(impact=impact, affectedSelection=affected)
+        if affected and impact["fallback"]:
+            report["warnings"] = [{
+                "code": "affected_fallback_full_policy", "reasonCode": impact["fallback"],
+                "message": "Affected selection expanded to the full policy. Review the selected checks before starting.",
+            }]
     if omitted:
         report["omittedGitlinks"] = omitted
     for check in chosen:
@@ -1316,8 +1326,8 @@ def run_checks(run):
         if any(check.get("sparseCheckout") for check in selected):
             plan["sparseGit"] = _sparse_git(project)
         if issues := _missing_execution_inputs(selected):
-            plan.update(state="blocked", verdict="inconclusive", reason="Required execution inputs are missing",
-                        issues=issues)
+            plan.update(state="blocked", verdict="inconclusive", reasonCode="missing_execution_input",
+                        reason="Required execution inputs are missing", issues=issues)
             write_json(report_path, plan)
             return plan
         plan.pop("issues", None)
@@ -1387,7 +1397,7 @@ def run_checks(run):
     except RunBudgetExceeded:
         plan.update(state="blocked", verdict="inconclusive", reasonCode="run_timeout", reason="Run time budget expired")
     except PreflightError as error:
-        plan.update(state="blocked", verdict="inconclusive", reason=str(error), issues=[error.issue])
+        plan.update(blocked_result(error), verdict="inconclusive")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         plan.update(state="blocked", verdict="inconclusive", reason=str(error))
     finally:

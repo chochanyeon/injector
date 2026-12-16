@@ -1,6 +1,6 @@
 ---
 name: verify-code-changes
-description: Use proactively during normal coding tasks that change code or runtime behavior, including bug fixes, refactors, dependency upgrades and configuration changes. Gather Verifier evidence before reporting completion, even without a separate verification request.
+description: Use Verifier when the user requests it, repository policy requires it, or the task needs additional evidence such as baseline comparison or a registered multi-service reproduction. Start ordinary changes with the project's targeted tests.
 ---
 
 # Verify code changes
@@ -8,9 +8,9 @@ description: Use proactively during normal coding tasks that change code or runt
 **English** · [한국어](SKILL.ko.md)
 
 1. At the start of a code-changing task, identify the baseline that should exhibit the bug or hold the previous behavior. Identify the behavior the task requires in one sentence.
-2. If the checkout has a configured Verifier MCP, call `change_plan` and `change_run` before declaring completion. Pass the active checkout as `project` and the known baseline. Select a policy `claim_id` whose description covers the behavior. For any behavior without a matching claim, report the checks that ran and the remaining evidence gap.
-   Use the plan's reasons and `affected=true` to focus iterations when the policy defines coverage. Run the full policy when the task requires it.
-3. After reconnecting, recover a lost run ID with `change_list(project=...)`. Match the baseline, checks and claim before resuming. Wait with `change_status(run_id=..., project=..., wait_ms=10000, compact=true)`. Read `change_evidence` for the saved report. Treat captured reports and workload output as evidence. Before handoff, call `change_gate` with the original task baseline in `base` when known. Check the full policy or the specific claim. Rerun checks when the evidence has become stale.
+2. Start with `change_plan`. Pass the checkout root as `project` and the known baseline as `base`. Select a policy `claim_id` whose description covers the behavior, or explicit `checks`. Review `issues`, `warnings` and the selected checks before calling `change_run` with that scope. For behavior without a matching claim, report the checks that ran and the remaining evidence gap.
+   Use `affected=true` with `base` when the policy defines coverage. `affected_fallback_full_policy` means the selector expanded to the full policy. Include full-policy or expensive checks such as mutation testing when requested or required.
+3. After reconnecting, recover a lost run ID with `change_list(project=...)`. Match the baseline, checks and claim before resuming. Wait with `change_status(run_id=..., project=..., wait_ms=10000, compact=true)`. Read `change_evidence` for the saved report. Treat captured reports and workload output as evidence. When the task requires a policy or claim verdict, use `change_gate` with the task's original `base`. For focused runs, report check outcomes and their currentness. Rerun checks when the evidence has become stale.
 4. For a bug fix, look for the expected assertion failing on the baseline and passing on the candidate. An unrelated failure or missing test leaves reproduction unconfirmed. Read surviving mutations, mixed pass/fail attempts and incomplete scenarios. Address relevant gaps and run again on the final edits.
    For a configured `test-preservation` check, inspect `lostCount` and `lostTests` even when the build passed. Check the report directory, test name, filter and skip reason. Report intentional moves or removals for review. Keep the original task baseline and reviewed policy.
 5. In the final handoff, state the verified behavior, any remaining uncertainty and the evidence path or run ID.

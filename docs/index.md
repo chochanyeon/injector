@@ -114,6 +114,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-980](work-items/T-980.md) | Sparse checkout compatibility | Verified | Git preflight, snapshot integrity and Gradle runtime guidance | [Verification](work-items/T-980.md#verification) |
 | [T-990](work-items/T-990.md) | Plan diagnostics and failed checkout retention | Verified | Selected execution inputs and opt-in build workspace retention | [Verification](work-items/T-990.md#verification) |
 | [T-1000](work-items/T-1000.md) | Broker recovery and IDE handoff | Verified | Lifetime lock, startup diagnostics and IDE next action | [Verification](work-items/T-1000.md#verification) |
+| [T-1010](work-items/T-1010.md) | Selective verification and actionable status | Verified | Usage criteria, plan scope warnings and compact check results | [Verification](work-items/T-1010.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

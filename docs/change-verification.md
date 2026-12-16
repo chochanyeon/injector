@@ -2,11 +2,11 @@
 
 **English** · [한국어](change-verification.ko.md)
 
-## Use in ordinary coding tasks
+## When to use Verifier
 
-Install the [Injector plugin](devin.md) and enable its `verify-code-changes` skill. In a normal bug fix, refactor, configuration change, or dependency update, the skill and MCP server instructions tell the agent to run verification before reporting completion. The agent describes the expected behavior, checks the result, and follows up on gaps. Team policy for required checks belongs in CI.
+Start routine changes with the project's targeted tests. Use Verifier when the user requests it, repository policy requires it, or the task needs additional evidence such as a baseline/candidate comparison or a registered multi-service reproduction. Run full-policy or expensive checks such as PIT when requested or required. Team policy for required checks belongs in CI.
 
-For other agents, add this instruction to the target repository's `AGENTS.md`: “For any change to code or runtime behavior, run the configured Verifier before reporting completion. State the result for each relevant claim, any evidence still missing, and the verification run ID.”
+Install the [Injector plugin](devin.md) and enable its `verify-code-changes` skill. For other agents, add the same selection criteria to the target repository's `AGENTS.md`. When an agent uses Verifier, ask it to report the relevant claim or check results, missing evidence and the run ID.
 
 Create a reviewed verification policy for the target checkout. Start with the [Gradle example](../verifier/change-policy.example.json). Use the target's wrapper, test tasks, and existing PIT configuration with XML output. Bind the MCP entry to an approved checkout and policy. The project should use reviewed source, commands, and fixtures. Tests run with the executing account's permissions.
 
@@ -104,7 +104,7 @@ An optional policy `claims` array declares behaviors with an `id`, `description`
 
 To scope checks, declare a policy `modules` object. For example, `"orders": {"path": "services/orders", "dependsOn": ["shared"]}` defines a consumer of the configured `shared` module. Checks can list `modules` or checkout-relative `paths`. Each path matches a file or an entire directory. A check without either field applies globally.
 
-The plan reports changed paths and why each check was recommended. Use `--affected --base BASE_COMMIT` in CLI or `affected=true` with `base` in MCP for a focused run. The selector considers committed and working-tree edits, including deletions, and follows the reviewed dependencies from a changed module to its consumers. Global and selected-claim requirements remain included. Missing comparison information or paths outside the reviewed coverage select the full policy.
+The plan reports changed paths and why each check was recommended. Use `--affected --base BASE_COMMIT` in CLI or `affected=true` with `base` in MCP for a focused run. The selector considers committed and working-tree edits, including deletions, and follows the reviewed dependencies from a changed module to its consumers. Global and selected-claim requirements remain included. When selection falls back to the full policy, `warnings` contains `affected_fallback_full_policy` with a `reasonCode` such as `baseline_unavailable` or `unmapped_paths`. Review `checks` before starting. Supply the task's baseline or select explicit checks when appropriate.
 
 ## Local and CI
 
@@ -114,7 +114,7 @@ python3 /path/to/injector/injector.py verify-change run --project /path/to/proje
 
 Replace `BASE_COMMIT` with the task baseline or the PR merge base. When omitted, comparison checks use the merge base with the configured upstream. Use `plan` to see selected checks, or repeat `--check CHECK_ID` for focused execution. CI can use the same command and upload the run directory listed in `evidencePath`. Use a reviewed policy version for the merge check.
 
-When a clean checkout has already been pushed to its tracking branch, specify the task's earlier baseline. At handoff, use `change_evidence` or CLI `status` to check applicability. A different HEAD, working tree, policy, recorded scenario configuration or execution fingerprint leaves the current verdict inconclusive. Full and compact status retain the historical result in `recordedVerdict` and the corresponding `recordedChecksVerdict`, `recordedPolicyVerdict` and `recordedClaimVerdict` fields when available. Runs before evidence version 6 require a fresh run for approval. Scenario configuration includes the suite, its cases and registries, and registered node files. Run again after external infrastructure changes unless their identity is already tracked by a declared input.
+If planning reports `comparison_base_required`, pass the task's baseline explicitly. For a clean checkout that already matches its tracking branch, use an earlier commit. At handoff, use `change_evidence` or CLI `status` to check applicability. A different HEAD, working tree, policy, recorded scenario configuration or execution fingerprint leaves the current verdict inconclusive. Full and compact status retain the historical result in `recordedVerdict` and the corresponding `recordedChecksVerdict`, `recordedPolicyVerdict` and `recordedClaimVerdict` fields when available. Runs before evidence version 6 require a fresh run for approval. Scenario configuration includes the suite, its cases and registries, and registered node files. Run again after external infrastructure changes unless their identity is already tracked by a declared input.
 
 After a disconnect, call `change_list(project=...)` or run the command below to recover a lost ID. The list matches both checkout and policy paths, orders reports by modification time, and skips unreadable records. The default limit is 10. Increase it up to 50 when `hasMore` is true. Match the baseline, checks and claim to the task. Use `change_status` for live state because `recordedState` reflects the last saved report.
 
@@ -134,7 +134,7 @@ python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/
 
 The gate checks the run ID, ordered results, attempts supporting successful checks, suite cases, required claims and the policy summary. A damaged or inconsistent record returns `blocked`. Preserve the report for diagnosis and run again. These checks assume trusted local storage and do not authenticate the origin of the evidence.
 
-Poll running jobs with MCP `change_status(compact=true)` or CLI `status --compact` to read progress and verdicts. Use `change_evidence` or regular CLI `status` for individual results and report paths.
+Poll running jobs with MCP `change_status(compact=true)` or CLI `status --compact` for progress, `checkResults` and run issues. The reply shows up to ten issues and their total count. Check `currentness` before using any recorded verdict. Use `change_evidence` or regular CLI `status` for detailed results and report paths.
 
 The CLI's optional `--save-inputs` keeps a ZIP of the uncommitted candidate files. For a local reproduction, check out the recorded `head`, extract the files and apply `candidateInputs.deleted`. Keep this source archive local unless it is approved for sharing.
 

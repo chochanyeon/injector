@@ -2,11 +2,11 @@
 
 **한국어** · [English](change-verification.md)
 
-## 일반 코드 작업에서 사용
+## Verifier 사용 시점
 
-[Injector 플러그인](devin.ko.md)을 설치하고 `verify-code-changes` 스킬을 사용한다. 버그 수정, 리팩터링, 설정이나 의존성 변경을 요청하면 스킬과 MCP 지침이 완료 보고 전에 검증을 실행하도록 안내한다. 에이전트는 기대 동작을 설명하고 결과를 읽어 부족한 검증을 보강한다. 팀의 필수 검사는 CI 정책으로 관리한다.
+일반 변경에는 프로젝트에서 변경과 관련된 테스트부터 실행한다. 사용자가 요청하거나 저장소 정책이 요구하거나, 기준본과 수정본 비교 또는 등록된 여러 서비스에서의 재현처럼 추가 증거가 필요하면 Verifier를 사용한다. 전체 정책이나 PIT처럼 비용이 큰 검사는 요청이나 요구 사항에 따라 실행한다. 팀의 필수 검사는 CI 정책으로 관리한다.
 
-다른 에이전트를 쓰는 저장소에는 `AGENTS.md`에 다음 지침을 추가한다. “코드나 런타임 동작을 바꾼 경우 완료 보고 전에 설정된 Verifier를 실행한다. 관련 주장별 결과, 아직 확보하지 못한 증거, 검증 실행 ID를 남긴다.”
+[Injector 플러그인](devin.ko.md)을 설치하고 `verify-code-changes` 스킬을 사용한다. 다른 에이전트를 쓰는 저장소라면 `AGENTS.md`에 같은 사용 기준을 적는다. Verifier를 실행한 경우 관련 동작이나 검사별 결과, 확보하지 못한 증거, 실행 ID를 보고하도록 한다.
 
 대상 체크아웃의 검토된 검증 정책을 준비한다. [Gradle 예제](../verifier/change-policy.example.json)를 시작점으로 삼고 대상 프로젝트의 래퍼, 테스트 태스크와 XML 출력을 켠 PIT 설정을 사용한다. MCP를 승인된 체크아웃과 정책에 연결한다. 검토된 소스, 명령과 테스트 대역을 사용한다. 테스트는 실행 계정의 권한으로 동작한다.
 
@@ -104,7 +104,7 @@ test {
 
 검사 범위를 지정하려면 정책에 `modules` 객체를 선언한다. 예를 들어 `"orders": {"path": "services/orders", "dependsOn": ["shared"]}`는 등록된 `shared` 모듈의 소비자를 정의한다. 검사에 `modules`나 체크아웃 기준 `paths`를 지정할 수 있다. 경로는 파일 하나나 디렉터리 전체와 일치하며 범위를 지정하지 않은 검사는 공통 적용된다.
 
-계획은 변경 경로와 검사별 추천 사유를 보여준다. 영향 검사만 실행하려면 CLI에서 `--affected --base BASE_COMMIT`을, MCP에서 `affected=true`와 `base`를 사용한다. 커밋한 변경과 작업 트리의 변경·삭제를 반영하고 검토된 의존성을 따라 소비자까지 포함한다. 공통 검사와 선택한 동작의 필수 검사도 포함한다. 비교 정보가 없거나 검토 범위 밖의 경로가 있으면 전체 정책을 실행한다.
+계획은 변경 경로와 검사별 추천 사유를 보여준다. 영향 검사만 실행하려면 CLI에서 `--affected --base BASE_COMMIT`을, MCP에서 `affected=true`와 `base`를 사용한다. 커밋한 변경과 작업 트리의 변경·삭제를 반영하고 검토된 의존성을 따라 소비자까지 포함한다. 공통 검사와 선택한 동작의 필수 검사도 포함한다. 전체 정책으로 확대되면 `warnings`에 `affected_fallback_full_policy`와 `baseline_unavailable`, `unmapped_paths` 등의 사유 코드가 표시된다. 실행 전에 `checks`를 확인하고 필요하면 작업의 기준 커밋이나 검사 ID를 직접 지정한다.
 
 ## 로컬과 CI
 
@@ -114,7 +114,7 @@ python3 /path/to/injector/injector.py verify-change run --project /path/to/proje
 
 `BASE_COMMIT`에는 작업 기준 커밋이나 PR의 병합 기준을 넣는다. 생략하면 비교 검사는 upstream과의 병합 기준을 사용한다. `plan`으로 검사 구성을 확인하고, 검사를 좁힐 때 `--check CHECK_ID`를 반복 지정한다. CI도 같은 명령을 실행하고 `evidencePath`의 실행 기록을 보존할 수 있다. 병합 검사에는 검토된 정책 버전을 사용한다.
 
-깨끗한 체크아웃을 추적 브랜치에 이미 푸시했다면 변경 전 기준 커밋을 지정한다. 완료 보고에서 `change_evidence`나 CLI `status`로 증거가 적용되는지 확인한다. HEAD, 작업 트리, 정책, 기록한 시나리오 구성 또는 실행 입력 지문이 바뀌면 현재 판정을 보류한다. 상세·간결 응답은 기존 판정을 `recordedVerdict`에 남긴다. 검사·정책·동작별 판정이 있으면 각각 `recordedChecksVerdict`, `recordedPolicyVerdict`, `recordedClaimVerdict`에 남긴다. 버전 6 이전 증거로 승인하려면 검증을 다시 실행한다. 시나리오 구성에는 스위트와 케이스, registry와 등록된 노드 파일이 포함된다. 선언한 입력으로 추적하지 않는 외부 인프라가 달라지면 다시 검사한다.
+계획이 `comparison_base_required`를 반환하면 작업의 기준 커밋을 직접 전달한다. 변경이 없는 체크아웃이 추적 브랜치와 같으면 이전 커밋을 기준으로 지정한다. 완료 보고에서 `change_evidence`나 CLI `status`로 증거가 적용되는지 확인한다. HEAD, 작업 트리, 정책, 기록한 시나리오 구성 또는 실행 입력 지문이 바뀌면 현재 판정을 보류한다. 상세·간결 응답은 기존 판정을 `recordedVerdict`에 남긴다. 검사·정책·동작별 판정이 있으면 각각 `recordedChecksVerdict`, `recordedPolicyVerdict`, `recordedClaimVerdict`에 남긴다. 버전 6 이전 증거로 승인하려면 검증을 다시 실행한다. 시나리오 구성에는 스위트와 케이스, registry와 등록된 노드 파일이 포함된다. 선언한 입력으로 추적하지 않는 외부 인프라가 달라지면 다시 검사한다.
 
 재연결 후 실행 ID를 모르면 `change_list(project=...)` 또는 아래 명령으로 찾는다. 체크아웃과 정책 경로가 모두 일치하는 보고서를 최근 수정 순으로 보여주며 읽을 수 없는 기록은 건너뛴다. 기본 10건이며 `hasMore`가 참이면 최대 50건까지 조회할 수 있다. 기준 커밋, 검사 목록과 동작 ID가 작업과 일치하는지 확인한다. `recordedState`는 마지막으로 저장된 상태이므로 현재 상태는 `change_status`로 조회한다.
 
@@ -134,7 +134,7 @@ python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/
 
 완료 검사에서 실행 ID, 순서대로 기록된 결과, 성공 판정의 근거가 된 반복 기록, 시나리오 목록, 동작별 요구 사항과 정책 요약을 대조한다. 기록이 손상되거나 일치하지 않으면 `blocked`를 반환한다. 진단용 기록을 보존하고 다시 실행한다. 신뢰할 수 있는 로컬 저장소를 전제로 하며 증거의 출처를 인증하는 기능은 없다.
 
-실행 중에는 MCP의 `change_status(compact=true)` 또는 CLI의 `status --compact`로 진행률과 판정을 조회한다. 검사별 결과와 보고서 경로는 `change_evidence`나 기본 CLI `status`에서 확인한다.
+실행 중에는 MCP의 `change_status(compact=true)` 또는 CLI의 `status --compact`로 진행률, 검사별 판정인 `checkResults`, 실행 문제를 조회한다. 응답에는 최대 10개의 문제와 전체 문제 수가 표시된다. 저장된 판정을 사용하기 전에 `currentness`를 확인한다. 상세 결과와 보고서 경로는 `change_evidence`나 기본 CLI `status`에서 확인한다.
 
 CLI에서 `--save-inputs`를 지정하면 미커밋 파일을 ZIP으로 남긴다. 기록된 `head`를 체크아웃해 파일을 풀고 `candidateInputs.deleted`에 있는 파일을 삭제하면 해당 소스를 로컬에서 복원할 수 있다. 공유 승인을 받은 경우에만 소스 아카이브를 외부에 보낸다.
 

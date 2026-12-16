@@ -2,7 +2,7 @@
 
 [English](README.md) · **한국어** · [Injector](../README.ko.md)
 
-일반 코드 수정에서는 [Verifier 변경 검증](../docs/change-verification.ko.md)을 사용한다. MCP나 CLI로 기준본 비교, 테스트, 변이, 승인된 장애 시나리오의 증거를 모을 수 있다.
+사용자 요청이나 저장소 정책이 있거나, 기준본 비교나 승인된 장애 시나리오처럼 추가 증거가 필요한 변경에는 [Verifier 변경 검증](../docs/change-verification.ko.md)을 사용한다.
 
 Gradle 업그레이드를 읽기 전용으로 검토하려면 Codex에 [업그레이드 리뷰 스킬](../skills/java-upgrade-review/SKILL.ko.md), 좌표나 플러그인 ID, 목표 버전, 모듈 경로를 지정한다. 보조 명령은 카탈로그와 소스 위치, configuration별 잠금 기록을 연결한다. [Gradle 도그푸딩](../docs/work-items/T-530.ko.md)
 

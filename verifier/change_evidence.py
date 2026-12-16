@@ -211,5 +211,10 @@ def compact_status(report):
     keys = ("schemaVersion", "runId", "state", "verdict", "reason", "reasonCode", "currentness", "currentnessReason",
             "checksVerdict", "policyVerdict", "claimVerdict", "recordedVerdict",
             "recordedChecksVerdict", "recordedPolicyVerdict", "recordedClaimVerdict")
-    return {**{key: report[key] for key in keys if key in report}, "completedChecks": len(report.get("results", [])),
-            "totalChecks": len(report.get("checks", []))}
+    results = report.get("results", [])
+    summary = {key: report[key] for key in keys if key in report}
+    summary.update(completedChecks=len(results), totalChecks=len(report.get("checks", [])),
+                   checkResults=[{"id": result["id"], "verdict": result["verdict"]} for result in results])
+    if issues := report.get("issues"):
+        summary.update(issues=issues[:10], issueCount=len(issues))
+    return summary

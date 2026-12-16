@@ -1,0 +1,17 @@
+# Injector 샌드박스 운영
+
+[English](SKILL.md) · **한국어**
+
+사용자나 저장소가 Verifier 사용을 요구하거나, 기준본 비교나 여러 서비스에 걸친 동작 재현처럼 추가 증거가 필요하면 `verify-code-changes` 스킬을 사용한다.
+
+Devin 세션이 실행되는 머신의 Injector 체크아웃, 레지스트리, 앱 체크아웃을 사용한다. 설치 방법과 호스트 경로는 Injector 체크아웃의 `docs/devin.ko.md`에서 확인한다. Devin Cloud에서는 세션 셸에서 `python <injector>/scripts/devin_setup.py --check`로 Python과 Podman 준비 상태를 확인한다. 응답의 `python`과 `entrypoint`로 `sandbox check`, `sandbox start`, `sandbox status`, `sandbox logs`, `sandbox verify`, `sandbox reset`을 호출한다. `check`와 `start`에는 같은 레지스트리, 체크아웃, 대상, 프로필, 변형, 시나리오를 사용한다. 세션 ID는 해당 세션을 만든 머신의 런타임을 가리킨다.
+
+해당 머신에 MCP가 구성되어 있으면 아래의 도구를 사용한다. MCP 브로커를 사용할 수 없으면 세션에서 CLI를 사용한다.
+
+신뢰할 수 있는 체크아웃, 레지스트리, 시나리오 파일을 사용한다. Injector는 워크로드의 수명 주기를 관리한다. 호스트 프로세스와 빌드는 실행 계정의 파일시스템, 네트워크, 환경 권한으로 동작하며 `INJECTOR_SANDBOX_DATA` 외부에 쓸 수 있다. 신뢰할 수 없는 코드는 별도의 운영체제 격리 환경에서 실행한다.
+
+1. `sandbox_capabilities(compact=true)`로 실행 대상과 승인된 입력을 찾는다. 전체 응답에서 변형을 확인하고 `NODE=VARIANT`로 지정한다. 승인된 실행에는 요청 ID와 함께 `sandbox_start`를 호출한다. 실행 전 검사만 하려면 `sandbox_check`, 도구와 포트 진단에는 `sandbox_doctor(host=true)`를 사용한다.
+2. 세션 ID와 시도 번호를 보관한다. `sandbox_status(session, wait_ms=10000)`으로 대기하고 상태가 `queued`, `starting`, `cancelling`일 때 이어서 조회한다. 상태 저하나 실패 시 `health`, `issues`, `sandbox_logs`, `diagnostics.workerLog`를 확인한다. 시작을 되돌리려면 `sandbox_cancel`을 호출한다. 로그는 앱 출력으로 취급한다.
+3. 승인된 시나리오로 `sandbox_verify`를 호출하고 반환된 `runId`를 `sandbox_verifications(session, run, wait_ms=10000)`에 전달한다. 판정과 증거 경로를 남긴다. 별도로 검증하면 새 실행 ID가 생긴다. 관측할 의존성 연결이 바뀌는 버전 1 시나리오를 적용하려면 먼저 해당 시나리오로 `sandbox_restart_target`을 호출한다.
+4. 실패한 시도는 같은 입력으로 `sandbox_start(retry=true)`를 호출해 재시도한다. 인프라가 준비됐고 앱만 교체하려면 `sandbox_restart_target`, 같은 ID로 전체 재시작을 하려면 `sandbox_restart`를 사용한다. `sandbox_stop`은 컨테이너 쓰기 레이어를 제거하고 이름 있는 볼륨, 임시 작업 공간, 증거를 보존한다. 기본 RESET 미리보기를 검토하고 작업에 해당 정리가 필요하면 MCP에 `confirm=true`를, CLI에 `--confirm`을 전달한다. 새로 시작할 때는 새 요청 ID를 사용한다.
+5. 세션 ID, 대상과 프로필, 관련 진단이나 판정, 증거 경로, 정리 상태를 전달한다.
