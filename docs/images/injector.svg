@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 318" width="1080" height="318" role="img" aria-labelledby="title">
+  <title id="title">Injector reads the registry, prepares dependencies and passes settings to IntelliJ or a headless JVM</title>
+  <defs>
+    <radialGradient id="night" cx=".44" cy=".45" r=".7">
+      <stop stop-color="#223674"/><stop offset="1" stop-color="#10192f"/>
+    </radialGradient>
+    <linearGradient id="lid" x2="1" y2="1">
+      <stop stop-color="#a6edff"/><stop offset=".55" stop-color="#6ba8ff"/><stop offset="1" stop-color="#6862ee"/>
+    </linearGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#c5ddff" opacity=".15"/>
+    </pattern>
+    <g id="plate" stroke-linejoin="round" stroke-width="1.6">
+      <path d="M-84 0 0 43 84 0V17L0 60-84 17Z" fill="#304fae" stroke="#719fff"/>
+      <path d="M0 43 84 0V17L0 60Z" fill="#203c91"/>
+      <path d="M-84 0 0-43 84 0 0 43Z" fill="url(#lid)" stroke="#a2d7ff"/>
+      <path d="M-68 16l22 11" stroke="#79faea" stroke-width="4" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect width="1080" height="318" rx="22" fill="url(#night)"/>
+  <rect width="1080" height="318" rx="22" fill="url(#dots)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M193 147H460M509 147H640Q665 147 665 122V104Q665 79 690 79H747M640 147Q665 147 665 172V212Q665 237 690 237H747" stroke="#6395ef" stroke-width="3"/>
+    <path d="M253 147h30m52 0h9m220 0h25m111-68h10m-10 158h10" stroke="#76f3dc" stroke-width="5"/>
+    <path d="m365 138 10 9-10 9m367-86 10 9-10 9m0 140 10 9-10 9" stroke="#aacbff" stroke-width="3"/>
+    <path d="M90 194V72h82l25 25v97Z" fill="#1e3261" stroke="#82abfb" stroke-width="2.5"/>
+    <path d="M171 73V98h25M111 118h62m-62 21h62m-62 21h62" stroke="#6694ea" stroke-width="4"/>
+    <path d="M129 113v10m30 11v10m-21 11v10" stroke="#82f5de" stroke-width="7"/>
+    <path d="m368 173 112 57 112-57-112-57Z" stroke="#618bdb" stroke-width="2" stroke-dasharray="4 7"/>
+  </g>
+  <use href="#plate" x="480" y="148"/>
+  <use href="#plate" x="480" y="117"/>
+  <use href="#plate" x="480" y="86"/>
+  <path d="m451 82 29-15 29 15-13 7-16-8-16 8Zm13 12 16-8 16 8-16 8Z" fill="#172d70"/>
+  <g fill="#18294c" stroke="#42629c" stroke-width="2">
+    <rect x="752" y="34" width="288" height="90" rx="16"/>
+    <rect x="752" y="192" width="288" height="90" rx="16"/>
+  </g>
+  <g fill="none" stroke="#81ebdf" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M781 63h39v31h-39Zm0 9h39m-25 22-3 7h18l-3-7"/>
+    <path d="m782 222 14 14-14 14m21 0h17"/>
+  </g>
+  <g fill="#f8fbff" font-family="Arial, sans-serif" font-size="25" font-weight="bold">
+    <text x="144" y="242" text-anchor="middle">registry.json</text>
+    <text x="480" y="266" text-anchor="middle" font-size="34">Injector</text>
+    <text x="842" y="88">IntelliJ Debug</text>
+    <text x="842" y="246">Headless JVM</text>
+  </g>
+  <g fill="#b0cbff" font-family="monospace" font-size="18" text-anchor="middle">
+    <text x="144" y="272">profile + target</text>
+    <text x="480" y="294">dependencies + config</text>
+    <text x="896" y="165">ENV · JVM · Spring YAML</text>
+  </g>
+</svg>

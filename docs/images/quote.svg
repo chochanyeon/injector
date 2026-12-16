@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="424" viewBox="0 0 1080 424" role="img" aria-labelledby="title">
+  <title id="title">For three regional parcels the gateway gets a token, requests the carrier rate and returns the total with handling</title>
+  <defs>
+    <marker id="request" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 7 3.5 0 7Z" fill="#3558b7"/>
+    </marker>
+    <marker id="response" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 7 3.5 0 7Z" fill="#087765"/>
+    </marker>
+  </defs>
+  <rect width="1080" height="424" rx="18" fill="#f1f5fc"/>
+  <g stroke="#b2c4de" stroke-width="2" stroke-dasharray="6 5">
+    <path d="M110 70V400M480 70V400M760 70V237M760 270V289M760 317V400M970 70V400"/>
+  </g>
+  <rect x="472" y="114" width="16" height="272" rx="4" fill="#b3c9ff" stroke="#557bd8"/>
+  <g fill="white" stroke="#bfd0ed" stroke-width="2">
+    <rect x="23" y="18" width="174" height="53" rx="12"/>
+    <rect x="374" y="18" width="212" height="53" rx="12" fill="#223969" stroke="#223969"/>
+    <rect x="673" y="18" width="174" height="53" rx="12"/>
+    <rect x="883" y="18" width="174" height="53" rx="12"/>
+  </g>
+  <g text-anchor="middle" fill="#172e56" font-family="Arial, sans-serif" font-size="23" font-weight="bold">
+    <text x="110" y="53">Scenario</text>
+    <text x="480" y="53" fill="white">Gateway</text>
+    <text x="760" y="53">Tokens</text>
+    <text x="970" y="53">Carrier</text>
+  </g>
+  <g stroke="#3558b7" stroke-width="3" marker-end="url(#request)">
+    <path d="M110 139H470"/>
+    <path d="M488 179H757"/>
+    <path d="M488 275H967"/>
+  </g>
+  <g stroke="#087765" stroke-width="3" stroke-dasharray="8 6" marker-end="url(#response)">
+    <path d="M760 227H491"/>
+    <path d="M970 323H491"/>
+    <path d="M472 385H113"/>
+  </g>
+  <g font-family="monospace" font-size="20" text-anchor="middle">
+    <g fill="#234aab">
+      <text x="290" y="101">GET /quote</text>
+      <text x="290" y="126">?zone=regional&amp;packages=3</text>
+      <text x="624" y="166">POST /token</text>
+      <text x="728" y="262">GET /rates/regional (Bearer)</text>
+    </g>
+    <g fill="#085d51">
+      <text x="624" y="214">access_token</text>
+      <text x="728" y="310">baseCents = 1200</text>
+      <text x="290" y="345">200 · totalCents = 1400</text>
+      <text x="290" y="371">region = test-lab</text>
+    </g>
+    <rect x="511" y="346" width="386" height="46" rx="10" fill="#d3f5ed" stroke="#75bfaf"/>
+    <text x="704" y="376" fill="#085d51">Pricing · 1200 + 200 = 1400</text>
+  </g>
+</svg>

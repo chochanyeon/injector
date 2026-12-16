@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="294" viewBox="0 0 1080 294" role="img" aria-labelledby="title">
+  <title id="title">Three packages. A JUnit assertion expects 1,400 cents. The baseline misses 200 cents twice and the candidate passes twice.</title>
+  <rect width="1080" height="294" rx="18" fill="#101e3b"/>
+  <g font-family="Arial, sans-serif" font-size="23" fill="#f8fbff">
+    <g font-family="monospace" font-size="19" fill="#b5ceff">
+      <text x="30" y="42">JUnit · :pricing:test</text>
+      <text x="320" y="42">packages = 3</text>
+      <text x="800" y="42" text-anchor="end">expected 1,400 ¢</text>
+      <text x="935" y="42" text-anchor="middle">2 runs</text>
+    </g>
+    <path d="M30 64H1050" stroke="#354766" stroke-width="2"/>
+    <path d="M800 72V270" stroke="#c7d8f9" stroke-dasharray="5 6" stroke-width="2"/>
+    <g font-weight="bold">
+      <text x="30" y="109">Baseline</text>
+      <text x="30" y="216">Candidate</text>
+    </g>
+    <g font-family="monospace" font-size="20">
+      <text x="30" y="141" fill="#ffb6ab">packages &gt; 3</text>
+      <text x="30" y="248" fill="#82f5de">packages &gt;= 3</text>
+    </g>
+    <rect x="240" y="89" width="480" height="56" rx="8" fill="#90baff"/>
+    <rect x="240" y="196" width="480" height="56" rx="8" fill="#90baff"/>
+    <rect x="724" y="91" width="73" height="52" rx="7" stroke="#ffb6ab" stroke-width="2" stroke-dasharray="5 4" fill="#392c42"/>
+    <rect x="723" y="196" width="77" height="56" rx="8" fill="#73ecd4"/>
+    <g text-anchor="middle" font-weight="bold" fill="#102142">
+      <text x="480" y="125">1,200</text>
+      <text x="480" y="232">1,200</text>
+      <text x="761" y="125" fill="#ffb6ab">gap</text>
+      <text x="761" y="232">+200</text>
+    </g>
+    <g text-anchor="middle" font-weight="bold">
+      <text x="935" y="125" fill="#ffb6ab">FAIL × 2</text>
+      <text x="935" y="232" fill="#82f5de">PASS × 2</text>
+    </g>
+  </g>
+</svg>

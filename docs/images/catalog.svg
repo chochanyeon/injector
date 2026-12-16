@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="234" viewBox="0 0 1080 234" role="img" aria-labelledby="title">
+  <title id="title">Startup order for platform-service. The real Catalog adds Postgres and changes the injected port.</title>
+  <rect width="1080" height="234" rx="18" fill="#f1f5fc"/>
+  <path d="M26 117H1054" stroke="#d3dfef" stroke-width="2"/>
+  <g stroke="#7285a6" fill="none" stroke-width="3" stroke-linejoin="round">
+    <path d="M302 59H510m-9-8 9 8-9 8M302 175H332m-9-8 9 8-9 8M478 175H510m-9-8 9 8-9 8"/>
+    <path id="tail" d="M653 59H685m-9-8 9 8-9 8M838 59H870m-9-8 9 8-9 8"/>
+    <use href="#tail" y="116"/>
+  </g>
+  <g id="shared" fill="white" stroke="#c9d7ea" stroke-width="2">
+    <rect x="196" y="31" width="106" height="56" rx="12"/>
+    <rect x="693" y="31" width="145" height="56" rx="12"/>
+    <rect x="878" y="31" width="182" height="56" rx="12" fill="#223969" stroke="#223969"/>
+    <g font-family="Arial, sans-serif" font-size="21" text-anchor="middle" fill="#162747" stroke="none">
+      <text x="249" y="66">redis</text>
+      <text x="765" y="66">vault-mock</text>
+      <text x="969" y="66" fill="white">platform-service</text>
+    </g>
+  </g>
+  <use href="#shared" y="116"/>
+  <rect x="518" y="22" width="135" height="74" rx="12" fill="#dee8ff" stroke="#9cb4f5" stroke-width="2"/>
+  <g fill="#cff6eb" stroke="#50b5a1" stroke-width="2">
+    <rect x="340" y="147" width="138" height="56" rx="12"/>
+    <rect x="518" y="138" width="135" height="74" rx="12"/>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="22" text-anchor="middle" font-weight="bold">
+    <g fill="#234aab">
+      <text x="98" y="66">catalog=dummy</text>
+      <text x="585" y="54">catalog</text>
+      <text x="585" y="81" font-family="monospace" font-size="20">:19081</text>
+    </g>
+    <g fill="#095c50">
+      <text x="98" y="182">catalog=real</text>
+      <text x="409" y="182">+ postgres</text>
+      <text x="585" y="170">catalog</text>
+      <text x="585" y="197" font-family="monospace" font-size="20">:19082</text>
+    </g>
+  </g>
+</svg>
