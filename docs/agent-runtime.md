@@ -37,6 +37,14 @@ python <injector>/injector.py sandbox reset --session <id> --confirm
 
 Read the single JSON response from stdout. Use the same profile, `--variant` selections and, if applicable, `--scenario` for `check` and `start`. A successful check returns `plan` and starts no session. An error returns a nonzero exit and `error.code`, with `error.node` and `error.port` when applicable. Common codes include `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, and `port_in_use`. Check tests registered host ports and current configuration. Builds and readiness probes happen at launch. Poll status while it is `queued`, `starting`, or `cancelling`. An overlapping launch shows `waitingForPort` with the protocol and port. Disjoint port sets can start together. A listener that still occupies a claimed port after startup admission produces `port_in_use`. For `failed` or `degraded`, inspect the affected node and its dependency logs. A `debug-ready` result links to a generated IntelliJ configuration for the operator.
 
+## Boot a Gradle application in CI
+
+Record the reviewed `execution.gradleBootJar` in an IntelliJ registration draft and run `draft-convert`. Select the resulting `headless` variant with `--variant orders=headless` on `sandbox check` and `sandbox start`. In MCP, pass `variants=["orders=headless"]` to the equivalent tools. If an app dependency also uses IntelliJ by default, select a process or Compose variant for it as well. [Registration protocol](../skills/injector-register-monorepo/references/registration-protocol.md#convert-a-reviewed-draft)
+
+The check validates the executable, working directory and the wrapper JAR and properties under the selected build's `gradle/wrapper/`. During start the node reports `building`. The selected Gradle task supplies its archive to Injector, which starts the JAR with the same registered environment, JVM options and Spring settings as the IDE variant. Use `JAVA_HOME` for the build and launch JDK, or make `java` available on PATH. The build timeout defaults to 600 seconds and can be set with `gradleBootJar.timeoutSeconds`. Readiness has its own timeout and begins after the Java process starts.
+
+In CI, wait for `ready` before treating boot as successful. Read `sandbox logs` on `gradle_build_failed` or `gradle_build_timeout`. Cancel a build still in progress or stop the session after the check to clean up the staged JAR and process.
+
 ## Read live health and diagnose failures
 
 When a session reaches `debug-ready`, read `nextAction` for the generated IntelliJ run configuration and launch instruction. A configuration stored outside the IntelliJ project needs to be imported there. Headless app startup requires a configured process or Compose variant.

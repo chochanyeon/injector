@@ -26,6 +26,8 @@ v1.0에서 지원하지 않는 Spring 필드를 쓸 때만 검토 후 v1.1로 �
 
 IntelliJ의 projectPath는 .run을 읽는 IDE 프로젝트 루트이며 서비스 소스 폴더와 같다고 단정하지 않는다. 모노레포 전체를 하나의 프로젝트로 열면 보통 projectPath는 루트이고 module이 서비스를 구분한다. 서비스를 별도 프로젝트로 여는 흐름이면 그 프로젝트 경로를 지정한다. 실제 IDE 실행 방식을 확인해 XML이 잘못된 하위 폴더에 생성되지 않게 한다.
 
+기존 Gradle Boot registry에 headless 실행을 추가하려면 검토된 IntelliJ variant를 `headless`로 복사하고, 스키마 1.1에서 실행 설정을 `{"type": "process", "workingDirectory": "apps/orders", "gradleBootJar": {"buildRoot": "apps", "task": ":orders:bootJar"}}`처럼 지정한다. 빌드 루트는 소스 체크아웃 기준 상대 경로다. 실행 시 선택한 태스크가 생성한 아카이브를 사용한다. [CI 기동 검증](../../../docs/agent-runtime.ko.md)
+
 ## 2. 앱의 읽는 방식부터 추적
 
 `rg --files`로 모듈·설정·실행 정의를 찾고 다음 단서를 좁혀 조사한다. 키 이름만 보고 채널을 정하지 않는다.

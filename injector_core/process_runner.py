@@ -110,6 +110,9 @@ def main():
         sys.path.insert(0, os.path.dirname(__file__))
         from sandbox_logs import capture
         masks = []
+    exit_status = None
+    if command[:1] == ["--exit-status"]:
+        _, exit_status, *command = command
     try:
         if os.name == "nt":
             # Leaving the job handle open cleans up the tree on runner exit.
@@ -152,6 +155,9 @@ def main():
             with lock:
                 report = f"Exit code: {result}\n".encode("utf-8") + bytes(tail)
             _save_diagnostics(diagnostics, report)
+        if exit_status is not None:
+            # Report the child result before POSIX group cleanup terminates this runner.
+            _save_diagnostics(exit_status, str(result).encode("ascii"))
         return result
     finally:
         if os.name == "posix":

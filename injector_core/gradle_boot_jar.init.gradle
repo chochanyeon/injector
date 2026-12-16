@@ -1,0 +1,21 @@
+import java.nio.file.Files
+import java.nio.file.Path
+
+gradle.projectsEvaluated {
+    def projectPath = System.getenv('INJECTOR_GRADLE_BOOT_PROJECT')
+    def application = gradle.rootProject.findProject(projectPath)
+    if (application == null) {
+        throw new GradleException("Gradle project ${projectPath} does not exist")
+    }
+    def bootJar = application.tasks.named('bootJar')
+    application.tasks.register('injectorStageBootJar') {
+        dependsOn(bootJar)
+        doLast {
+            def archive = bootJar.get()
+            if (archive.state.skipped && !archive.state.upToDate && archive.state.skipMessage != 'FROM-CACHE') {
+                throw new GradleException("${archive.path} did not produce an archive (${archive.state.skipMessage})")
+            }
+            Files.copy(archive.archiveFile.get().asFile.toPath(), Path.of(System.getenv('INJECTOR_GRADLE_BOOT_OUTPUT')))
+        }
+    }
+}

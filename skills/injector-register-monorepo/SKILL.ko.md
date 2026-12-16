@@ -11,6 +11,7 @@ description: Initialize Injector registration for a monorepo or update an existi
 
 - 모노레포 최초 등록은 [모노레포 탐색 가이드](references/monorepo-initialization.ko.md)를 따른다. 요청받은 앱이나 하위 폴더에서 시작해 선택한 실행 방식을 재구성하고, 관련된 범위 밖 의존성만 추적한다.
 - Spring 앱을 조사할 때는 [Spring 설정 조사 체크리스트](references/spring-configuration-audit.ko.md)로 선택한 실행 방식의 설정 출처와 읽는 코드를 대조한다.
+- IntelliJ로 실행하는 Gradle Boot 앱은 확인한 Wrapper 루트와 정확한 `bootJar` 태스크를 기록해 변환 시 headless variant를 생성한다. [등록 프로토콜](references/registration-protocol.ko.md)
 - 조사 초안이 필요하면 [등록 프로토콜](references/registration-protocol.ko.md)과 [예시 JSON](assets/registration-draft.example.json)을 참고한다. 실행용 registry 작성·갱신을 요청받으면 [실행 등록 관리 가이드](references/runtime-registry-guide.ko.md)로 파일 구조와 무기동 검증 명령을 확인한다.
 
 ## 작업 경계

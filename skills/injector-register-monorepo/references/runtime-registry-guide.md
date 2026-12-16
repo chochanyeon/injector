@@ -18,6 +18,8 @@ Use schema 1.1 when you need Spring YAML fields. Preserve existing IDs, profiles
 
 Set IntelliJ `projectPath` to the directory opened by the IDE. When IntelliJ opens the full monorepo, use its root and distinguish services by module. Confirm per-app project roots from the actual workflow.
 
+For an existing Gradle Boot registry, copy the reviewed IntelliJ variant to `headless` and use an execution object like `{"type": "process", "workingDirectory": "apps/orders", "gradleBootJar": {"buildRoot": "apps", "task": ":orders:bootJar"}}` in schema 1.1. The build root is relative to the source checkout. The runtime reads the archive produced by the selected task. [CI launch](../../../docs/agent-runtime.md#boot-a-gradle-application-in-ci)
+
 ## 2. Trace the app's configuration readers
 
 Locate modules and launch definitions with `rg --files`. Choose injection by the consumer.

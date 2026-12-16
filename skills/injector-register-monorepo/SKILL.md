@@ -11,6 +11,7 @@ Discover existing runtime definitions and produce a reviewable draft or a review
 
 - For first-time registration, follow the [monorepo discovery guide](references/monorepo-initialization.md). Start with the requested app or subtree, reconstruct its chosen launch, and follow only relevant cross-boundary dependencies.
 - For Spring apps, use the [Spring configuration checklist](references/spring-configuration-audit.md) to compare sources and consumers for the selected runner.
+- For a Gradle Boot app with an IntelliJ launch, record the reviewed wrapper root and exact `bootJar` task to generate a headless variant at conversion. [Registration protocol](references/registration-protocol.md#convert-a-reviewed-draft)
 - For drafts, use the [registration protocol](references/registration-protocol.md) and [example JSON](assets/registration-draft.example.json). For reviewed runtime files, use the [runtime registry guide](references/runtime-registry-guide.md) to check the schema and commands.
 
 ## Scope

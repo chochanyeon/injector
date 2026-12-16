@@ -101,6 +101,8 @@ def _validate_references(data, root, profile):
                 working = _project_path(project, execution[path_field], f"{field}/execution/{path_field}")
                 if execution["type"] == "intellij" and "workingDirectory" in execution:
                     _project_path(project, execution["workingDirectory"], f"{field}/execution/workingDirectory")
+                if "gradleBootJar" in execution:
+                    _project_path(project, execution["gradleBootJar"]["buildRoot"], f"{field}/execution/gradleBootJar/buildRoot")
                 if "runConfigPath" in execution:
                     run_file = _project_path(working.resolve(), execution["runConfigPath"], f"{field}/execution/runConfigPath")
                     if run_file.suffix.lower() != ".xml":

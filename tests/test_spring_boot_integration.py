@@ -26,15 +26,111 @@ JAVA = os.environ.get("INJECTOR_TEST_JAVA")
 
 @unittest.skipUnless(JAR and JAVA, "set the Spring probe jar and the real JDK java executable")
 class SpringBootIntegrationTest(unittest.TestCase):
-    def wait_for_sandbox(self, session):
-        deadline = time.monotonic() + 40
+    def wait_for_sandbox(self, session, expected="ready", timeout=40):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             status = dispatch("status", session=session)
-            if status["status"] not in ("starting", "queued"):
-                self.assertEqual(status["status"], "ready", status)
+            if status["status"] not in ("starting", "queued", "cancelling"):
+                self.assertEqual(status["status"], expected, status)
                 return status
             time.sleep(0.1)
-        self.fail(f"sandbox did not become ready: {status}")
+        self.fail(f"sandbox did not reach {expected}: {status}")
+
+    def test_gradle_headless_builds_the_reviewed_module_and_launches_spring(self):
+        with tempfile.TemporaryDirectory(prefix="headless Gradle ") as folder:
+            root = Path(folder).resolve()
+            build = root / "java build"
+            module = build / "services/probe"
+            module.mkdir(parents=True)
+            (build / "settings.gradle").write_text(
+                "rootProject.name = 'probe-root'\ninclude ':probe'\nproject(':probe').projectDir = file('services/probe')\n",
+                encoding="utf-8")
+            script = module / "build.gradle"
+            script.write_text("""
+tasks.register('bootJar') {
+    def input = file(System.getenv('INJECTOR_TEST_SPRING_JAR'))
+    ext.archiveFile = layout.buildDirectory.file('custom dist/boot-app.jar')
+    inputs.file(input)
+    outputs.file(archiveFile)
+    outputs.upToDateWhen { !file('block-build').exists() }
+    doLast {
+        if (file('block-build').exists()) {
+            println('blocking Gradle build')
+            Thread.sleep(120_000)
+        }
+        def archive = archiveFile.get().asFile
+        archive.parentFile.mkdirs()
+        archive.bytes = input.bytes
+    }
+}
+""", encoding="utf-8")
+            data = load_registry(ROOT / "examples/spring-config", "local")
+            variants = data["nodes"][0]["variants"]
+            headless = variants["headless"] = copy.deepcopy(variants["real"])
+            headless["execution"] = {"type": "process", "workingDirectory": "java build/services/probe",
+                                     "gradleBootJar": {"buildRoot": "java build", "task": ":probe:bootJar"}}
+            port = free_port()
+            http = headless["endpoints"]["http"]
+            http["bind"]["port"] = http["addresses"]["host"]["port"] = port
+            headless["springProperties"]["server.port"] = port
+            registry = root / "registry.json"
+            registry.write_text(json.dumps(data), encoding="utf-8")
+            inputs = {"registry": str(registry), "project": str(root), "target": "spring-probe",
+                      "variant": ["spring-probe=headless"]}
+            wrapper = build / "gradle/wrapper"
+            output = module / "build/custom dist/boot-app.jar"
+            with patch.dict(os.environ, {"JAVA_HOME": str(Path(JAVA).resolve().parent.parent),
+                                         "INJECTOR_TEST_SPRING_JAR": str(Path(JAR).resolve()), "PROBE_SECRET": "test-only"}):
+                missing = dispatch("check", **inputs)
+                self.assertEqual(missing["error"]["code"], "gradle_wrapper_missing", missing)
+                wrapper.mkdir(parents=True)
+                for name in ("gradle-wrapper.jar", "gradle-wrapper.properties"):
+                    shutil.copyfile(ROOT / "verifier" / name, wrapper / name)
+                self.assertEqual(dispatch("check", **inputs)["status"], "ready")
+                self.assertFalse(output.exists())
+                session = dispatch("start", **inputs)["sessionId"]
+                try:
+                    self.wait_for_sandbox(session, timeout=120)
+                    staged = Session(session).directory / "boot-spring-probe.jar"
+                    self.assertEqual(staged.stat().st_size, output.stat().st_size)
+                    with urlopen(f"http://127.0.0.1:{port}/probe", timeout=3) as response:
+                        report = json.load(response)
+                    self.assertTrue(report["secretMatchesEnvironment"] and report["yamlIsNotSystemProperty"])
+                    self.assertEqual(report["vmOnly"], "value-from-vm-property")
+                    dispatch("restart-target", session=session)
+                    self.wait_for_sandbox(session, timeout=120)
+                    self.assertEqual(dispatch("stop", session=session)["status"], "stopped")
+                    self.assertFalse(staged.exists())
+                finally:
+                    dispatch("reset", session=session, confirm=True)
+                (module / "block-build").touch()
+                session = dispatch("start", **inputs)["sessionId"]
+                try:
+                    deadline = time.monotonic() + 90
+                    while time.monotonic() < deadline:
+                        logs = dispatch("logs", session=session, node="spring-probe", limit=50)
+                        if "blocking Gradle build" in json.dumps(logs):
+                            break
+                        time.sleep(0.2)
+                    else:
+                        self.fail(f"Gradle build did not start for {session}")
+                    dispatch("cancel", session=session)
+                    self.wait_for_sandbox(session, expected="cancelled")
+                    self.assertFalse((Session(session).directory / "boot-spring-probe.jar").exists())
+                finally:
+                    dispatch("reset", session=session, confirm=True)
+                    (module / "block-build").unlink()
+                with script.open("a", encoding="utf-8") as source:
+                    source.write("\ntasks.named('bootJar') { enabled = false }\n")
+                session = dispatch("start", **inputs)["sessionId"]
+                try:
+                    failed = self.wait_for_sandbox(session, expected="failed", timeout=120)
+                    self.assertEqual(failed["error"]["code"], "gradle_build_failed", failed)
+                    self.assertTrue(output.is_file())
+                    logs = dispatch("logs", session=session, node="spring-probe")
+                    self.assertIn("did not produce an archive", json.dumps(logs))
+                finally:
+                    dispatch("reset", session=session, confirm=True)
 
     def test_external_yaml_profile_and_vm_only_properties(self):
         data = copy.deepcopy(load_registry(ROOT / "examples/spring-config", "local"))

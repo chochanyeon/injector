@@ -1,4 +1,5 @@
 """Review a discovery draft and assemble a single runtime profile without launching it."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -120,6 +121,8 @@ def convert_draft(data, project, destination):
         if not isinstance(mode, str) or mode not in fields:
             raise RegistryError(f"{where}/mode: unsupported execution type")
         execution = {"type": mode, **{key: _required(launch, key, where) for key in fields[mode]}}
+        if mode == "intellij" and launch.get("workingDirectory") is not None:
+            execution["workingDirectory"] = launch["workingDirectory"]
         endpoints = {}
         for endpoint in _items(node, "endpoints"):
             key = _required(endpoint, "id", path + "/endpoints")
@@ -142,6 +145,8 @@ def convert_draft(data, project, destination):
         kind = node.get("kind")
         if kind not in ("application", "infrastructure", "mock", "external"):
             raise RegistryError(f"{path}/kind: unsupported node kind")
+        if "gradleBootJar" in launch and (mode != "intellij" or kind != "application"):
+            raise RegistryError(f"{where}/gradleBootJar: expected an IntelliJ application")
         nodes[node["id"]] = {"id": node["id"], "kind": "application" if kind == "application" else "infrastructure",
                              "variants": {"local": variant}}
     for edge in data["dependencies"]:
@@ -157,6 +162,16 @@ def convert_draft(data, project, destination):
             caller["injections"].append({"channel": rule.get("channel"), "key": rule.get("key"),
                 "source": {"node": source["node"], "endpoint": source.get("endpoint"),
                            "context": source.get("from"), "component": source.get("component")}})
+    for index, node in enumerate(data["nodes"]):
+        launch = node["execution"]
+        if "gradleBootJar" in launch:
+            variants = nodes[node["id"]]["variants"]
+            headless = deepcopy(variants["local"])
+            headless["execution"] = {
+                "type": "process", "workingDirectory": headless["execution"].get("workingDirectory", launch["projectPath"]),
+                "gradleBootJar": _required(launch, "gradleBootJar", f"nodes/{index}/execution"),
+            }
+            variants["headless"] = headless
     mappings = [{"hostname": item.get("hostname"), "address": item.get("address"),
                  "method": _required(item, "mechanism", "nameMappings")} for item in data["nameMappings"]]
     registry = {"schemaVersion": "1.1", "nodes": list(nodes.values()), "profiles": {

@@ -37,6 +37,14 @@ python <injector>/injector.py sandbox reset --session <id> --confirm
 
 stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로필, `--variant` 선택, 필요한 경우 `--scenario`를 전달한다. 사전 검사는 세션을 시작하지 않고 `plan`을 반환한다. 실패 시 종료 코드와 `error.code`, 해당하는 경우 `error.node`와 `error.port`를 반환한다. 대표 코드는 `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, `port_in_use`다. 현재 설정과 등록한 호스트 포트를 검사하며 빌드와 readiness probe는 실행할 때 진행한다. `queued`, `starting`, `cancelling` 동안 상태를 조회한다. 겹치는 시작은 `waitingForPort`에 프로토콜과 포트를 표시하며, 포트가 겹치지 않는 세션은 동시에 시작할 수 있다. 시작 순서가 돌아온 뒤에도 포트에 리스너가 있으면 `port_in_use`를 반환한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
 
+## CI에서 Gradle 앱 기동 검증
+
+IntelliJ 등록 초안에 확인한 `execution.gradleBootJar`를 적고 `draft-convert`를 실행한다. `sandbox check`와 `sandbox start`에서 `--variant orders=headless`로 생성된 variant를 선택한다. MCP에서는 해당 도구에 `variants=["orders=headless"]`를 전달한다. 앱의 의존 서비스도 기본값이 IntelliJ이면 해당 노드의 process 또는 Compose variant를 함께 지정한다. [등록 절차](../skills/injector-register-monorepo/references/registration-protocol.ko.md)
+
+사전 점검에서 실행 파일, 작업 디렉터리, 선택한 빌드의 `gradle/wrapper/` 아래 JAR와 properties 파일을 확인한다. 기동 중에는 노드가 `building`을 표시한다. Injector는 선택한 Gradle 태스크의 산출물을 받아 IDE variant와 같은 환경변수, JVM 옵션, Spring 설정으로 JAR를 실행한다. 빌드와 실행에 사용할 JDK는 `JAVA_HOME`으로 지정하거나 PATH에 `java`를 둔다. 빌드 제한 시간은 기본 600초이며 `gradleBootJar.timeoutSeconds`로 조정한다. readiness 검사 제한 시간은 Java 프로세스가 시작한 뒤부터 계산한다.
+
+CI에서는 `ready`를 확인한 뒤 기동 성공으로 판단한다. `gradle_build_failed`나 `gradle_build_timeout`이면 `sandbox logs`를 읽는다. 빌드 도중에는 취소할 수 있고, 검사가 끝나면 세션을 종료해 준비한 JAR와 프로세스를 정리한다.
+
 ## 실시간 health와 실패 진단
 
 세션이 `debug-ready`에 도달하면 `nextAction`에서 생성된 IntelliJ 실행 설정과 실행 방법을 확인한다. IntelliJ 프로젝트 밖에 저장된 설정은 프로젝트로 가져온다. IDE 없이 앱을 시작하려면 설정된 process 또는 Compose variant를 사용한다.

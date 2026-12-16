@@ -323,8 +323,9 @@ def _session(directory):
     if (not isinstance(record, dict) or not isinstance(record.get("id"), str) or not record["id"]
             or not isinstance(record.get("resources"), list) or not all(map(_valid_resource, record["resources"]))
             or type(record.get("attempt", 1)) is not int or record.get("attempt", 1) < 1
-            or not isinstance(record.get("springConfigs", []), list)
-            or not all(isinstance(node, str) for node in record.get("springConfigs", []))):
+            or any(not isinstance(record.get(field, []), list)
+                   or not all(isinstance(node, str) for node in record.get(field, []))
+                   for field in ("springConfigs", "bootJars"))):
         raise InvalidManifest("invalid session.json; check the saved workload identities")
     return record
 
@@ -427,13 +428,15 @@ def _stop(directory, emit, *, node=None):
         session["resources"].remove(resource)
         _save(directory, session)
         emit({"node": resource["node"], "phase": "stopped"})
-    for configured in session.get("springConfigs", []).copy():
-        if node is not None and configured != node:
-            continue
-        config = directory / f"spring-{configured}.yml"
-        _artifact_path(directory, config)
-        config.unlink(missing_ok=True)
-        session["springConfigs"].remove(configured)
+    for field, names in (("springConfigs", ("spring-{}.yml",)), ("bootJars", ("boot-{}.jar", "boot-{}.exit"))):
+        for configured in session.get(field, []).copy():
+            if node is not None and configured != node:
+                continue
+            for name in names:
+                path = directory / name.format(configured)
+                _artifact_path(directory, path)
+                path.unlink(missing_ok=True)
+            session[field].remove(configured)
     if node is None:
         _state_io((directory / "session.json").unlink)
     else:
@@ -586,7 +589,13 @@ def _owned_listeners(session, transport="tcp", *, process_ids=None):
 
 
 def _process_command(execution, working, environment):
-    command, *arguments = execution["command"]
+    if "gradleBootJar" in execution:
+        java_home = environment.get("JAVA_HOME")
+        executable = "java.exe" if os.name == "nt" else "java"
+        command = str(Path(java_home) / "bin" / executable) if java_home else executable
+        arguments = ["-jar"]
+    else:
+        command, *arguments = execution["command"]
     if command == "{python}":
         command = sys.executable
     if not working.is_dir():
@@ -617,6 +626,15 @@ def _process_working_directory(project, execution):
     if not working.is_dir():
         raise RegistryError(f"process workingDirectory does not exist in the selected checkout: {working}")
     return working
+
+
+def _gradle_wrapper(project, boot):
+    build = _project_path(project, boot["buildRoot"], "Gradle buildRoot")
+    wrapper = build / "gradle/wrapper/gradle-wrapper.jar"
+    for path in (wrapper, wrapper.with_suffix(".properties")):
+        if not path.is_file() or not path.resolve().is_relative_to(project):
+            raise RegistryError(f"Gradle wrapper file is missing from the selected build: {path}")
+    return build, wrapper
 
 
 def _check_process_script(node, command, working):
@@ -660,6 +678,14 @@ def check_plan_process_paths(project, data, plan):
             working = _process_working_directory(root, execution)
         except RegistryError as error:
             raise ExecutionRequirementError(node, str(error), code="project_path") from error
+        if boot := execution.get("gradleBootJar"):
+            try:
+                _, wrapper = _gradle_wrapper(root, boot)
+            except RegistryError as error:
+                raise ExecutionRequirementError(node, str(error), code="gradle_wrapper_missing") from error
+            yield node, wrapper
+            yield node, wrapper.with_suffix(".properties")
+            continue
         command = execution["command"]
         if os.path.dirname(command[0]):
             try:
@@ -684,7 +710,8 @@ def _java_version(tool, *, cwd=None, env=None):
     return int(version[1]) if result.returncode == 0 and version else None
 
 
-def _start_process(directory, session, node, command, working, environment, diagnostics, *, live_log=None, masks=()):
+def _start_process(directory, session, node, command, working, environment, diagnostics, *,
+                   live_log=None, masks=(), exit_status=None):
     runner = f"Injector-{session['id']}-{node}"
     _artifact_path(directory, diagnostics)
     try:
@@ -692,6 +719,8 @@ def _start_process(directory, session, node, command, working, environment, diag
         launcher = [sys.executable, "-I", str(Path(__file__).with_name("process_runner.py")), runner, str(diagnostics)]
         if live_log is not None:
             launcher.extend(["--sandbox-log", str(live_log)])
+        if exit_status is not None:
+            launcher.extend(["--exit-status", str(exit_status)])
         process = subprocess.Popen([*launcher, *command],
             cwd=working, env=environment, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=sys.stderr if live_log is not None else subprocess.DEVNULL,
@@ -715,6 +744,48 @@ def _start_process(directory, session, node, command, working, environment, diag
         except BrokenPipeError:
             pass
     return process
+
+
+def _build_boot_jar(directory, session, node, project, boot, java, environment, sandbox, settings, cancel):
+    build, wrapper = _gradle_wrapper(project, boot)
+    jar = directory / f"boot-{node}.jar"
+    status = directory / f"boot-{node}.exit"
+    for path in (jar, status):
+        _artifact_path(directory, path)
+        path.unlink(missing_ok=True)
+    session.setdefault("bootJars", []).append(node)
+    _save(directory, session)
+    project_path = boot["task"].removesuffix(":bootJar")
+    environment = {**environment, "INJECTOR_GRADLE_BOOT_PROJECT": project_path or ":",
+                   "INJECTOR_GRADLE_BOOT_OUTPUT": str(jar)}
+    init = Path(__file__).with_name("gradle_boot_jar.init.gradle")
+    command = [java, "-classpath", str(wrapper), "org.gradle.wrapper.GradleWrapperMain", "--no-daemon",
+               "--no-configuration-cache", "--console=plain", "--init-script", str(init), f"{project_path}:injectorStageBootJar"]
+    log = directory / f"build-{node}.log"
+    process = _start_process(directory, session, node, command, build, environment, log, exit_status=status,
+                             live_log=sandbox.log_path(node) if sandbox is not None else None,
+                             masks=sandbox.masks(settings, environment) if sandbox is not None else ())
+    resource = session["resources"][-1]
+    try:
+        timeout = boot.get("timeoutSeconds", 600)
+        deadline = time.monotonic() + timeout
+        while process.poll() is None:
+            cancel()
+            if time.monotonic() >= deadline:
+                raise ExecutionRequirementError(node, f"Gradle {boot['task']} exceeded {timeout} seconds",
+                                                code="gradle_build_timeout")
+            time.sleep(0.2)
+        cancel()
+        if not status.is_file() or status.read_text(encoding="ascii") != "0" or not jar.is_file():
+            diagnostics = "Read the sandbox logs." if sandbox is not None else f"Read {log}."
+            raise ExecutionRequirementError(node, f"Gradle {boot['task']} failed to stage an archive. {diagnostics}",
+                                            code="gradle_build_failed")
+        return jar
+    finally:
+        _stop_process(resource)
+        session["resources"].remove(resource)
+        _save(directory, session)
+        status.unlink(missing_ok=True)
 
 
 def _ready(variant, health):
@@ -860,6 +931,13 @@ def _publishes_host_port(service, expected, protocol):
     return False
 
 
+def _node_project(root, data, node, node_projects):
+    if node_projects and node in node_projects:
+        return node_projects[node]
+    context = data.get("_nodeContexts", {}).get(node)
+    return Path(context["project"]) if context else root
+
+
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
                injection_urls=None, run_config_path=None, sandbox=None, java_runtimes=None, node_projects=None):
     profile = plan["profile"]
@@ -893,11 +971,9 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
         try:
             execution = variant["execution"]
             kind = execution["type"]
-            project = Path(contexts[node]["project"]) if node in contexts else root
-            if node_projects and node in node_projects:
-                if kind != "process" or node in contexts:
-                    raise RegistryError("mixed checkouts require a local process runner")
-                project = node_projects[node]
+            if node_projects and node in node_projects and (kind != "process" or node in contexts):
+                raise RegistryError("mixed checkouts require a local process runner")
+            project = _node_project(root, data, node, node_projects)
             settings = (None if kind in ("alias", "group") else
                         resolve_node(data, profile, node, defer_spring_env=kind == "intellij", injection_urls=injection_urls,
                                      log_secrets_from=project if sandbox is not None and kind in ("process", "compose") else None))
@@ -917,6 +993,10 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                 if kind == "process":
                     code = "project_path"
                     working = _process_working_directory(project, execution)
+                    boot = execution.get("gradleBootJar")
+                    if boot:
+                        code = "gradle_wrapper_missing"
+                        _gradle_wrapper(project, boot)
                     code = "executable_unavailable"
                     command = _process_command(execution, working, environment)
                     _check_process_script(node, command, working)
@@ -936,7 +1016,7 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                                 raise RegistryError(f"could not verify that the selected executable uses required Java {required_java}")
                             code = "java_version_mismatch"
                             raise RegistryError(f"Java {required_java} is required, but the selected executable uses Java {version}")
-                    if java and command[1:2] == ["-jar"] and (len(command) < 3 or not (working / command[2]).is_file()):
+                    if java and not boot and command[1:2] == ["-jar"] and (len(command) < 3 or not (working / command[2]).is_file()):
                         code = "launch_artifact_missing"
                         raise RegistryError("Java launch JAR is missing in the selected checkout")
                     code = "jvm_configuration"
@@ -1283,6 +1363,12 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                                                             code="port_in_use", port=port)
                 diagnostics = None
                 if kind == "process":
+                    if boot := execution.get("gradleBootJar"):
+                        emit({"node": node, "phase": "building"})
+                        jar = _build_boot_jar(directory, session, node, _node_project(root, data, node, node_projects),
+                                              boot, command[0], environment, sandbox, settings, cancel)
+                        command = [*command, str(jar)]
+                        emit({"node": node, "phase": "starting"})
                     diagnostics = directory / f"process-{node}.log"
                     arguments = settings.jvm_arguments()
                     if settings.spring_properties:

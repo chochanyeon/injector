@@ -62,6 +62,26 @@ class RegistrationTests(unittest.TestCase):
             self.convert()
         self.assertFalse(self.output.exists())
 
+    def test_scaffolds_a_gradle_headless_variant_with_the_reviewed_settings(self):
+        execution = self.draft["nodes"][0]["execution"] = {
+            "mode": "intellij", "projectPath": ".", "module": "orders.main", "mainClass": "Orders",
+            "workingDirectory": "apps/orders", "environment": {"SPRING_PROFILES_ACTIVE": "test"},
+            "vmProperties": {"probe.enabled": "true"}, "springProperties": {"probe.flag": "active"},
+            "gradleBootJar": {"buildRoot": ".", "task": ":services:orders:bootJar"},
+        }
+        self.evidence("/nodes/0/execution/gradleBootJar", 1)
+        self.assertEqual(self.convert()["order"], ["catalog", "orders"])
+        data, plan = select_plan(self.root, "orders", "local", registry=self.output)
+        self.assertEqual(plan["steps"][-1]["runner"], "intellij")
+        variants = data["nodes"][0]["variants"]
+        self.assertEqual(variants["headless"]["execution"], {
+            "type": "process", "workingDirectory": "apps/orders", "gradleBootJar": execution["gradleBootJar"],
+        })
+        self.assertEqual({key: value for key, value in variants["headless"].items() if key != "execution"},
+                         {key: value for key, value in variants["local"].items() if key != "execution"})
+        _, selected = select_plan(self.root, "orders", "local", registry=self.output, variants={"orders": "headless"})
+        self.assertEqual(selected["steps"][-1]["runner"], "process")
+
     def test_rejects_missing_evidence_cycle_and_host_collision(self):
         edge_evidence = self.draft["evidence"].pop()
         with self.assertRaisesRegex(RegistryError, "missing evidence"):
