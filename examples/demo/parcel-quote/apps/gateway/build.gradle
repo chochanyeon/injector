@@ -1,0 +1,12 @@
+apply plugin: 'org.springframework.boot'
+
+dependencies {
+    implementation platform('org.springframework.boot:spring-boot-dependencies:4.0.10')
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation project(':pricing')
+}
+
+tasks.named('bootJar') {
+    archiveFileName = 'parcel-gateway.jar'
+    destinationDirectory = layout.buildDirectory.dir('distribution')
+}

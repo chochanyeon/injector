@@ -100,6 +100,26 @@ def _project_fields(body, pointers):
     return fields
 
 
+def _response_check(check_id, phase, expected, status, content):
+    evidence = {"id": check_id, "when": phase, "expected": expected, "verdict": "INCONCLUSIVE"}
+    if status is None:
+        return {**evidence, "reason": "response-unavailable"}
+    actual = evidence["actual"] = {"status": status}
+    expected_fields = expected.get("fields", {})
+    if status == expected["status"]:
+        try:
+            fields = actual["fields"] = _project_fields(content, expected_fields)
+        except (ValueError, RecursionError):
+            verdict = "INCONCLUSIVE" if phase == "before" else "FAIL"
+            return {**evidence, "verdict": verdict, "reason": "invalid-response-fields"}
+        if fields.keys() == expected_fields.keys() and all(
+                type(fields[key]) is type(value) and fields[key] == value for key, value in expected_fields.items()):
+            return {**evidence, "verdict": "PASS"}
+    if phase == "before":
+        return {**evidence, "reason": "unexpected-initial-state"}
+    return {**evidence, "verdict": "FAIL"}
+
+
 def _scenario_inputs(scenario):
     digest = sha256(json.dumps(scenario, sort_keys=True, allow_nan=False).encode("utf-8")).hexdigest()
     request = scenario["request"]
@@ -256,16 +276,21 @@ class HTTPObservation:
                 self.active = False
                 if self.pending:
                     self.failed = True
+        expected = self.scenario.get("expect")
+        pointers = dict.fromkeys([*self.scenario.get("targetFields", []), *(expected or {}).get("fields", {})])
         try:
-            fields = _project_fields(content, self.scenario.get("targetFields", []))
+            fields = _project_fields(content, pointers)
         except (ValueError, RecursionError):
             fields = {}
             self.failed = True
         coverage = "incomplete" if self.failed else "observed" if self.calls else "unobserved"
-        return validate_document({"schemaVersion": 1, "scenario": self.scenario["name"], "scenarioDigest": self.digest,
+        recording = {"schemaVersion": 1, "scenario": self.scenario["name"], "scenarioDigest": self.digest,
             "profile": plan["profile"], "edge": self.edge, "coverage": coverage, "calls": self.calls,
             "variants": {step["node"]: step["variant"] for step in plan["steps"]},
-            "target": {"status": status, "fields": fields}}, "observation")
+            "target": {"status": status, "fields": fields}}
+        if expected is not None:
+            recording["checks"] = [_response_check("response", "response", expected, status, content)]
+        return validate_document(recording, "observation")
 
 
 def _write_artifact(destination, result, *, limit=None):

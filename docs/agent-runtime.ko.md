@@ -71,6 +71,8 @@ Registry 1.1 variant에서 `"secretKeys": {"env": ["SDK_CONFIG"], "springPropert
 
 ## Verifier 반복 실행
 
+버전 1 HTTP 연결 시나리오는 `expect`에 대상 응답 상태와 JSON 필드를 선언할 수 있다. `sandbox verify`는 현재 체크아웃의 응답을 검사하고, 지정한 의존성 호출이 관측돼야 통과한다. `expect`가 없는 시나리오의 판정에는 검토한 기준 관측이 필요하다. [배송 견적 예제](../examples/demo/parcel-quote/quote-scenario.json)
+
 ```text
 python <injector>/injector.py sandbox verify --session <id> --scenario <file>
 python <injector>/injector.py sandbox verifications --session <id>

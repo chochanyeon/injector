@@ -7,11 +7,10 @@ from threading import Barrier, BrokenBarrierError
 import time
 from uuid import uuid4
 
-from injector_core.observation import _endpoint_url, _exchange, _MAX_BODY
+from injector_core.observation import _endpoint_url, _exchange, _MAX_BODY, _response_check
 from injector_core.observation_contract import validate_document
 from injector_core.registry import RegistryError
 from injector_core.resolution import selected_variant
-from injector_core.trace_observation import _check
 
 
 def validate_workload(workload):
@@ -57,7 +56,7 @@ class InventoryObservation:
             status, _, body = _exchange(self.endpoint, "GET", self.workload["state"]["path"], timeout=timeout)
         except (OSError, HTTPException, ValueError):
             status, body = None, b""
-        return _check("inventory-" + phase, phase, expected, status, body)
+        return _response_check("inventory-" + phase, phase, expected, status, body)
 
     def capture(self, plan):
         origin = time.monotonic_ns()

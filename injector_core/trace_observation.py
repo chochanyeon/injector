@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from .observation import _endpoint_url, _exchange, _project_fields, _scenario_inputs
+from .observation import _endpoint_url, _exchange, _project_fields, _response_check, _scenario_inputs
 from .observation_contract import validate_document
 from .registry import RegistryError, _parse_json
 from .resolution import selected_variant
@@ -24,26 +24,6 @@ _EVENT_FIELDS = {
 
 def _selector(event):
     return event["service"], event["event"], event.get("dependency")
-
-
-def _check(check_id, phase, expected, status, content):
-    evidence = {"id": check_id, "when": phase, "expected": expected, "verdict": "INCONCLUSIVE"}
-    if status is None:
-        return {**evidence, "reason": "response-unavailable"}
-    actual = evidence["actual"] = {"status": status}
-    expected_fields = expected.get("fields", {})
-    if status == expected["status"]:
-        try:
-            fields = actual["fields"] = _project_fields(content, expected_fields)
-        except (ValueError, RecursionError):
-            verdict = "INCONCLUSIVE" if phase == "before" else "FAIL"
-            return {**evidence, "verdict": verdict, "reason": "invalid-response-fields"}
-        if fields.keys() == expected_fields.keys() and all(
-                type(fields[key]) is type(value) and fields[key] == value for key, value in expected_fields.items()):
-            return {**evidence, "verdict": "PASS"}
-    if phase == "before":
-        return {**evidence, "reason": "unexpected-initial-state"}
-    return {**evidence, "verdict": "FAIL"}
 
 
 def _events(content, request_id, services, sql_services=()):
@@ -180,7 +160,7 @@ class TraceObservation:
                     status, _, content = _exchange(endpoint, "GET", check["path"], timeout=min(3, remaining))
                 except (OSError, HTTPException, ValueError):
                     status, content = None, b""
-                evidence = _check(check["id"], phase, check["expect"], status, content)
+                evidence = _response_check(check["id"], phase, check["expect"], status, content)
                 if not timeout or evidence["verdict"] == "PASS":
                     break
                 time.sleep(min(0.25, max(0, deadline - time.monotonic())))
@@ -220,7 +200,7 @@ class TraceObservation:
         expected = self.scenario.get("expect")
         pointers = set(self.scenario.get("targetFields", []))
         if expected is not None:
-            checks.append(_check("response", "response", expected, status, content))
+            checks.append(_response_check("response", "response", expected, status, content))
             pointers.update(expected.get("fields", {}))
         try:
             fields = _project_fields(content, sorted(pointers))

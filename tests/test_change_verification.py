@@ -331,6 +331,20 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual((blocked["state"], blocked["reasonCode"]), ("blocked", "comparison_base_required"))
         self.assertIn("earlier comparison commit", blocked["reason"])
 
+    def test_regression_matches_gradle_empty_parentheses_without_accepting_ambiguous_cases(self):
+        from verifier.change_reports import _observed_test
+
+        test = "demo.parcel.PricingTest#includesHandlingAtThreshold"
+        reported = test + "()"
+        check = {"kind": "regression", "test": test, "failureContains": "handling fee"}
+        failure = ("failure", "the handling fee is missing", "AssertionFailedError")
+        result = _observed_test(check, {reported: [failure]}, 1)
+        self.assertEqual((result["verdict"], result["reportedTest"]), ("expected_failure", reported))
+        passed = ("passed", "", "")
+        self.assertEqual(_observed_test(check, {reported: [passed]}, 0)["verdict"], "passed")
+        for ambiguous in ({test: [passed], reported: [passed]}, {test + "(int)": [passed]}):
+            self.assertEqual(_observed_test(check, ambiguous, 0)["verdict"], "inconclusive")
+
     def test_inconsistent_regression_is_flaky(self):
         self.configure(self.regression("flaky"))
         status, report = self.run_cli()

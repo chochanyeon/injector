@@ -36,8 +36,8 @@ def validate_document(data, kind):
         if any(check["count"] == 0 and check["match"]["event"] != "sql_count"
                and check["match"] in trace_options["requiredEvents"] for check in event_checks):
             raise RegistryError("a required trace event cannot have a count of zero")
-        if len(set(data.get("targetFields", [])) | data.get("expect", {}).get("fields", {}).keys()) > 16:
-            raise RegistryError("too many target response fields")
+    if kind == "scenario" and len(set(data.get("targetFields", [])) | data.get("expect", {}).get("fields", {}).keys()) > 16:
+        raise RegistryError("too many target response fields")
     if kind == "observation":
         fields = [(data["target"] or {}).get("fields", {})] + [call[key] for call in data.get("calls", [])
                                                for key in ("requestFields", "responseFields")]

@@ -60,8 +60,8 @@ def compare_observations(baseline, candidate, *, prove_fix=None):
             result[name]["events"] = sorted(document["events"], key=lambda event: json.dumps(event, sort_keys=True))
             if "reason" in document:
                 result[name]["reason"] = document["reason"]
-            if "checks" in document:
-                result[name]["checks"] = document["checks"]
+        if "checks" in document:
+            result[name]["checks"] = document["checks"]
     if prove_fix is not None:
         verdict, reason = _prove_fix(baseline, candidate, prove_fix)
         return {**result, "verdict": verdict, "reason": reason, "fixCheck": prove_fix}

@@ -8,6 +8,8 @@ Start with the [work index](docs/index.md) when resuming development. Each work 
 
 The shop monorepo demo exercises six JVM services, shared PostgreSQL and Redis, Kafka delivery, and WireMock for pricing and Vault KV v2. Its checkout scenario compares correlated HTTP and Kafka activity across worktrees. [Shop monorepo demo](examples/demo/monorepo/README.md)
 
+The parcel quote demo combines a Gradle Spring Boot gateway, a pricing library and two loopback HTTP fixtures. Use it to exercise headless registration, Spring configuration and repeatable baseline/candidate evidence. [Parcel quote dogfood](examples/demo/parcel-quote/README.md)
+
 ```text
 injector/
 ├── injector.py          # Injector CLI

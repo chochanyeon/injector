@@ -10,6 +10,8 @@ Injector는 IntelliJ에서 JVM 앱을 디버깅할 때 VM 옵션·환경변수�
 
 쇼핑몰 모노레포 데모는 JVM 서비스 여섯 개, 공유 PostgreSQL·Redis, Kafka 배송 이벤트, WireMock 가격·Vault KV v2 대역을 실행한다. 주문 시나리오로 두 워크트리의 HTTP 호출과 Kafka 이벤트를 함께 비교할 수 있다. [쇼핑몰 모노레포 데모](examples/demo/monorepo/README.ko.md)
 
+배송 견적 예제는 Gradle Spring Boot 게이트웨이, 요금 라이브러리, 루프백 HTTP fixture 두 개를 사용한다. 헤드리스 등록, Spring 설정, 기준본·수정본 검증을 반복할 수 있다. [배송 견적 도그푸딩](examples/demo/parcel-quote/README.ko.md)
+
 ```text
 injector/
 ├── injector.py          # Injector CLI

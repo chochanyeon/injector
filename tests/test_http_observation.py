@@ -75,6 +75,8 @@ class HTTPObservationTests(unittest.TestCase):
         separate = json.loads(scenario.read_bytes())
         separate["name"] = "place-order-alternate"
         separate["requestFields"] = ["/product"]
+        separate.pop("targetFields")
+        separate["expect"] = {"status": 201, "fields": {"/accepted": True}}
         alternate.write_text(json.dumps(separate), encoding="utf-8")
         trace = self.project / "trace.json"
         trace.write_text(json.dumps({"schemaVersion": 2, "name": "trace-probe", "targetEndpoint": "http",
@@ -110,6 +112,11 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertTrue(all(entry["status"] == "complete" for entry in outputs), outputs)
             observations = [json.loads(Path(entry["observation"]).read_bytes()) for entry in outputs]
             self.assertEqual([entry["coverage"] for entry in observations], ["observed", "observed"])
+            self.assertEqual([entry["verdict"] for entry in outputs], ["INCONCLUSIVE", "PASS"])
+            self.assertEqual(observations[1]["checks"][0]["verdict"], "PASS")
+            self.assertEqual(observations[1]["target"]["fields"], {"/accepted": True})
+            unobserved = {**observations[1], "coverage": "unobserved", "calls": []}
+            self.assertEqual(compare_observations(unobserved, unobserved)["verdict"], "INCONCLUSIVE")
             self.assertEqual([entry["calls"][0]["requestFields"] for entry in observations],
                              [{"/warehouse": "seoul"}, {"/product": "sample"}])
             self.assertEqual(dispatch("verify", session=session, scenario=scenario, request_id="first")["runId"], outputs[0]["runId"])
@@ -153,6 +160,13 @@ class HTTPObservationTests(unittest.TestCase):
             baseline.write_text("{}", encoding="utf-8")
             invalid = dispatch("verify", **{**parameters, "request_id": "invalid"})
             self.assertEqual(invalid["error"]["code"], "invalid_baseline", invalid)
+
+            separate["expect"]["fields"]["/accepted"] = False
+            alternate.write_text(json.dumps(separate), encoding="utf-8")
+            queued_mismatch = dispatch("verify", session=session, scenario=alternate)
+            mismatch = dispatch("verifications", session=session, run=queued_mismatch["runId"], wait_ms=15000)
+            self.assertEqual(mismatch["verdict"], "FAIL", mismatch)
+            self.assertEqual(json.loads(Path(mismatch["report"]).read_bytes())["candidate"]["checks"][0]["verdict"], "FAIL")
         finally:
             dispatch("reset", session=session, confirm=True)
 

@@ -71,6 +71,8 @@ Registry 1.1 variants can explicitly mark values using `"secretKeys": {"env": ["
 
 ## Run Verifier repeatedly
 
+A version 1 HTTP edge scenario can declare `expect` with a target status and JSON fields. `sandbox verify` evaluates that contract on the current checkout and still requires observed dependency calls for a passing verdict. A scenario with no `expect` uses a reviewed baseline for a verdict. [Parcel quote example](../examples/demo/parcel-quote/quote-scenario.json)
+
 ```text
 python <injector>/injector.py sandbox verify --session <id> --scenario <file>
 python <injector>/injector.py sandbox verifications --session <id>

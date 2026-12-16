@@ -54,6 +54,8 @@ Each report pattern must match fresh XML containing at least one executed JUnit 
 
 Regression fixtures must record the assertion type and message in the JUnit `failure` element. The expected message is matched against the `message` attribute.
 
+For a policy using `Class#method`, the Gradle JUnit XML spelling `Class#method()` also matches. Verifier requires exactly one matching case and retains the report spelling in `reportedTest` when it differs. Parameterized or display names can be selected by their exact XML spelling.
+
 | Kind | Evidence |
 | --- | --- |
 | `test` | JUnit XML. JUnit retry failure markers and mixed results across repeated runs show instability. |

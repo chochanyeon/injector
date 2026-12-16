@@ -1,0 +1,4 @@
+rootProject.name = 'parcel-quote'
+include 'pricing', 'gateway'
+project(':pricing').projectDir = file('libs/pricing')
+project(':gateway').projectDir = file('apps/gateway')

@@ -54,6 +54,8 @@ registry 기반 검사의 `--project`에는 Git 루트를 사용하고 로컬 �
 
 회귀 테스트는 JUnit의 `failure` 요소에 단언 유형과 메시지를 기록해야 한다. 기대한 메시지는 `message` 속성에서 확인한다.
 
+정책이 `Class#method`이면 Gradle JUnit XML의 `Class#method()`도 매칭한다. 정확히 한 사례가 일치해야 하며, 표기가 다르면 `reportedTest`에 XML 이름을 남긴다. 매개변수 테스트나 표시 이름은 XML에 기록된 정확한 이름으로 지정할 수 있다.
+
 | 종류 | 증거 |
 | --- | --- |
 | `test` | JUnit XML의 재시도 실패 기록과 반복 실행에서 성공·실패가 섞인 결과를 감지한다. |

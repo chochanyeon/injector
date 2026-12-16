@@ -1,0 +1,14 @@
+plugins {
+    id 'org.springframework.boot' version '4.0.10' apply false
+}
+
+subprojects {
+    apply plugin: 'java'
+    repositories { mavenCentral() }
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 17
+    }
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+    }
+}

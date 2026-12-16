@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "claims": [{
+    "id": "handling-threshold",
+    "description": "The carrier price includes handling when the shipment has three packages.",
+    "requiredChecks": ["pricing-regression"]
+  }],
+  "checks": [{
+    "id": "pricing-regression",
+    "kind": "regression",
+    "command": {
+      "posix": ["./gradlew", ":pricing:test", "--tests", "demo.parcel.PricingTest.includesHandlingAtThreshold", "--no-daemon", "--rerun-tasks", "--no-build-cache"],
+      "windows": ["gradlew.bat", ":pricing:test", "--tests", "demo.parcel.PricingTest.includesHandlingAtThreshold", "--no-daemon", "--rerun-tasks", "--no-build-cache"]
+    },
+    "testFiles": ["libs/pricing/src/test/java/demo/parcel/PricingTest.java"],
+    "reports": ["libs/pricing/build/test-results/test/TEST-*.xml"],
+    "test": "demo.parcel.PricingTest#includesHandlingAtThreshold",
+    "failureContains": "add the handling fee at three packages",
+    "environmentInputs": ["JAVA_HOME"],
+    "timeoutSeconds": 180,
+    "repeat": 2
+  }]
+}

@@ -123,17 +123,22 @@ def _observed_test(check, cases, code):
             verdict = "passed"
         observations = {name: entries[0][0] for name, entries in cases.items() if len(entries) == 1}
         return {"verdict": verdict, "executed": executed, "failedTests": sorted(failures)[:50], "_tests": observations}
-    observed = cases.get(check["test"], [])
+    test = check["test"]
+    class_name, _, method = test.rpartition("#")
+    # Gradle's JUnit writer can append an empty parameter list to a method name.
+    names = [test, test + "()"] if class_name and method.replace("$", "_").isidentifier() else [test]
+    observed = [(name, entry) for name in names for entry in cases.get(name, [])]
     if len(observed) != 1:
         return {"verdict": "inconclusive", "reason": "Expected exactly one matching regression test"}
-    result, message, failure_type = observed[0]
+    name, (result, message, failure_type) = observed[0]
     matched = result == "failure" and failure_type in ASSERTION_TYPES and check["failureContains"] in message
     verdict = "inconclusive"
-    if matched and code != 0 and failures == {check["test"]}:
+    if matched and code != 0 and failures == {name}:
         verdict = "expected_failure"
     elif result == "passed" and code == 0 and not failures:
         verdict = "passed"
-    return {"verdict": verdict, "test": check["test"], "observation": result, "assertionMatched": matched}
+    return {"verdict": verdict, "test": test, "observation": result, "assertionMatched": matched,
+            **({"reportedTest": name} if name != test else {})}
 
 
 def _mutation_results(reports, code, paired):

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "name": "regional-three-package-quote",
+  "targetEndpoint": "http",
+  "dependency": "carrier",
+  "dependencyEndpoint": "http",
+  "request": {"method": "GET", "path": "/quote?zone=regional&packages=3"},
+  "expect": {"status": 200, "fields": {"/totalCents": 1400, "/region": "test-lab"}},
+  "responseFields": ["/baseCents"],
+  "targetFields": ["/zone", "/packages", "/totalCents", "/region"]
+}

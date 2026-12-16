@@ -1,0 +1,58 @@
+{
+  "draftVersion": "0.1",
+  "status": "draft",
+  "scope": {"profile": "local", "targets": ["gateway"]},
+  "nodes": [
+    {
+      "id": "gateway", "kind": "application", "repoPath": "apps/gateway",
+      "execution": {
+        "mode": "intellij", "projectPath": ".", "workingDirectory": "apps/gateway",
+        "module": "parcel-quote.gateway.main", "mainClass": "demo.parcel.Gateway",
+        "gradleBootJar": {"buildRoot": ".", "task": ":gateway:bootJar"},
+        "vmProperties": {"parcel.region": "test-lab"},
+        "springProperties": {"server.address": "127.0.0.1", "server.port": 19841}
+      },
+      "endpoints": [{"id": "http", "protocol": "http", "bind": {"host": "127.0.0.1", "port": 19841},
+        "addresses": [{"from": "host", "host": "127.0.0.1", "port": 19841, "scheme": "http"}]}],
+      "readiness": {"type": "http", "endpoint": "http", "path": "/health", "timeoutSeconds": 25}
+    },
+    {
+      "id": "tokens", "kind": "mock", "repoPath": "fixtures",
+      "execution": {
+        "mode": "process", "workingDirectory": "fixtures", "command": ["{python}", "service.py"],
+        "environment": {"FIXTURE_ROLE": "token", "FIXTURE_PORT": "19842"}
+      },
+      "endpoints": [{"id": "http", "protocol": "http", "bind": {"host": "127.0.0.1", "port": 19842},
+        "addresses": [{"from": "host", "host": "127.0.0.1", "port": 19842, "scheme": "http"}]}],
+      "readiness": {"type": "http", "endpoint": "http", "path": "/health", "timeoutSeconds": 10}
+    },
+    {
+      "id": "carrier", "kind": "mock", "repoPath": "fixtures",
+      "execution": {
+        "mode": "process", "workingDirectory": "fixtures", "command": ["{python}", "service.py"],
+        "environment": {"FIXTURE_ROLE": "carrier", "FIXTURE_PORT": "19843"}
+      },
+      "endpoints": [{"id": "http", "protocol": "http", "bind": {"host": "127.0.0.1", "port": 19843},
+        "addresses": [{"from": "host", "host": "127.0.0.1", "port": 19843, "scheme": "http"}]}],
+      "readiness": {"type": "http", "endpoint": "http", "path": "/health", "timeoutSeconds": 10}
+    }
+  ],
+  "dependencies": [
+    {"from": "gateway", "to": "tokens", "endpoint": "http", "injections": [
+      {"channel": "environment", "key": "PARCEL_TOKEN_URL",
+        "source": {"node": "tokens", "endpoint": "http", "from": "host", "component": "url"}}]},
+    {"from": "gateway", "to": "carrier", "endpoint": "http", "injections": [
+      {"channel": "springProperty", "key": "parcel.carrier-url",
+        "source": {"node": "carrier", "endpoint": "http", "from": "host", "component": "url"}}]}
+  ],
+  "nameMappings": [],
+  "findings": [],
+  "evidence": [
+    {"field": "/nodes/0/execution/gradleBootJar", "status": "observed", "locations": [{"path": "settings.gradle", "line": 4}, {"path": "apps/gateway/build.gradle", "line": 9}]},
+    {"field": "/nodes/1/execution", "status": "observed", "locations": [{"path": "fixtures/service.py", "line": 24}]},
+    {"field": "/nodes/2/execution", "status": "observed", "locations": [{"path": "fixtures/service.py", "line": 34}]},
+    {"field": "/dependencies/0", "status": "observed", "locations": [{"path": "apps/gateway/src/main/java/demo/parcel/Gateway.java", "line": 26}]},
+    {"field": "/dependencies/1", "status": "observed", "locations": [{"path": "apps/gateway/src/main/java/demo/parcel/Gateway.java", "line": 27}]}
+  ],
+  "startupOrder": ["tokens", "carrier", "gateway"]
+}
