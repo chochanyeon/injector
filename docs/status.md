@@ -2,7 +2,7 @@
 
 **English** · [한국어](status.ko.md)
 
-Last updated December 17, 2026. See the [work index](index.md) and individual work items for design and verification details.
+Last updated December 18, 2026. See the [work index](index.md) and individual work items for design and verification details.
 
 ## 1. Current stage
 
@@ -86,6 +86,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Sandbox recovery and pre-boot checks | Implemented | Archives sessions with their ownership records, scans Spring placeholder references, and recovers missing saved web selections. | [T-1030](work-items/T-1030.md) |
 | Public parcel quote dogfood | Implemented | Exercises reviewed registration, Spring injection, headless Gradle and regression evidence in a disposable checkout. HTTP edge scenarios accept response expectations, and Gradle no-argument JUnit names match a bare method selector. | [T-1040](work-items/T-1040.md) |
 | Visual walkthrough | Documented | The [README](../README.md) covers planning, the live dashboard and parcel verification. The [reference](local-guide.md) covers setup and commands. | [T-1050](work-items/T-1050.md) |
+| Parcel first run | Implemented | The [parcel demo](../examples/demo/parcel-quote/README.md) runs JDK detection, HTTP observation, session reset and regression verification with `seed.py --verify`. | [T-1060](work-items/T-1060.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |

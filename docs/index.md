@@ -2,7 +2,7 @@
 
 **English** · [한국어](index.ko.md)
 
-Last updated December 17, 2026. Each T-ID groups design, development, verification, and the point at which to resume.
+Last updated December 18, 2026. Each T-ID groups design, development, verification, and the point at which to resume.
 
 ## 1. Work items
 
@@ -119,6 +119,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1030](work-items/T-1030.md) | Sandbox recovery and pre-boot diagnostics | Implemented | Session archive, Spring placeholder scan and stale web selection fallback | [Verification](work-items/T-1030.md#verification) |
 | [T-1040](work-items/T-1040.md) | Public parcel quote dogfood project | Verified | Gradle headless startup, HTTP contract and JUnit evidence | [Verification](work-items/T-1040.md#verification) |
 | [T-1050](work-items/T-1050.md) | Illustrated Injector walkthrough | First run and worked examples | README and separate command reference | [Verification](work-items/T-1050.md#verification) |
+| [T-1060](work-items/T-1060.md) | README-only parcel walkthrough | First run and repeatability | Demo runner and manual instructions | [Verification](work-items/T-1060.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

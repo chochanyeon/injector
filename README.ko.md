@@ -41,6 +41,8 @@ python injector.py plan platform-service --project examples/demo --profile dummy
 
 출력의 `order`는 4단계에서 5단계로 늘어난다. 실제로 준비할 때는 [Catalog의 포트](examples/demo/registry/nodes/catalog.json)에 맞춰 [앱의 CATALOG_URL](examples/demo/registry/nodes/platform-service.json)도 바뀐다. 이번 선택은 레지스트리에 저장되지 않는다.
 
+IDE나 컨테이너 없이 실제 앱을 실행해 보려면 [배송 견적 예제](#상자-세-개의-배송비는-얼마일까)로 바로 이동한다.
+
 ## 대시보드에서 디버깅하기
 
 ### Podman 사용하기
@@ -65,13 +67,17 @@ python injector.py serve --project examples/demo --open
 
 ## 상자 세 개의 배송비는 얼마일까?
 
-[배송 견적 예제](examples/demo/parcel-quote/README.ko.md)는 **상자가 세 개 이상이면 200센트를 더한다**는 규칙을 다룬다. 정확히 세 개일 때 수수료를 빠뜨린 기준본과, 그 버그를 고친 수정본을 임시 Git 저장소에 만든다.
+[배송 견적 예제](examples/demo/parcel-quote/README.ko.md)는 **상자가 세 개 이상이면 200센트를 더한다**는 규칙을 다룬다. 기준본은 정확히 세 개일 때 수수료를 빠뜨린다. 수정본은 얼마를 반환할까?
+
+[첫 실행](#첫-실행)에서 Python 환경만 준비한 뒤 저장소 루트에서 실행한다. Git과 JDK 17 이상이 필요하다. `JAVA_HOME`이 비어 있으면 이번 실행에만 PATH의 Java에서 JDK를 찾는다. TCP 19841~19843 포트를 비워 둔다. 처음에는 Gradle과 의존성을 내려받아 시간이 더 걸릴 수 있다.
 
 ```sh
-python examples/demo/parcel-quote/seed.py --output .local/parcel-demo
+python examples/demo/parcel-quote/seed.py --verify
 ```
 
-새 폴더를 지정한다. 이어서 [기동과 검증 절차](examples/demo/parcel-quote/README.ko.md)를 따라간다. Git과 JDK, `JAVA_HOME`이 필요하다. 이 예제는 IDE나 컨테이너 없이 실행된다.
+매번 새 Git 체크아웃에서 앱을 기동하고 HTTP 요청을 보낸 뒤 세 프로세스를 정리하고 수정 전후를 비교한다. [Windows와 JDK 25에서 측정한 시간](docs/work-items/T-1060.ko.md#검증)은 첫 실행 56초, 재실행 40초였다.
+
+**성공하면** 마지막 JSON에 `httpVerdict: PASS`, `baseCents: 1200`, `totalCents: 1400`, `cleanup: reset`, `verdict: supported`, `currentness: current`가 나온다. [실패 원인과 수동 실행 방법](examples/demo/parcel-quote/README.ko.md)
 
 **수정본에서 실제 호출이 이어지는가?** Injector가 Spring Boot 게이트웨이와 로컬 HTTP 대역 두 개를 띄운다. 토큰 서버 주소는 환경변수, 운송사 주소는 Spring YAML, 지역은 JVM 속성으로 전달한다.
 

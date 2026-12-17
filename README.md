@@ -41,6 +41,8 @@ python injector.py plan platform-service --project examples/demo --profile dummy
 
 The `order` array grows from four steps to five. During preparation, Injector uses the [selected Catalog port](examples/demo/registry/nodes/catalog.json) to set [CATALOG_URL in the app](examples/demo/registry/nodes/platform-service.json). The override applies to this request only.
 
+To run a real app without an IDE or containers, skip to the [parcel demo](#what-should-three-parcels-cost).
+
 ## Debug from the dashboard
 
 ### Use Podman
@@ -65,13 +67,17 @@ python injector.py serve --project examples/demo --open
 
 ## What should three parcels cost?
 
-The [parcel quote demo](examples/demo/parcel-quote/README.md) has one rule. **Add a 200-cent handling fee for three or more packages.** Create a disposable Git checkout with a baseline that misses the fee at exactly three packages and a working tree containing the fix.
+The [parcel quote demo](examples/demo/parcel-quote/README.md) has one rule. **Add a 200-cent handling fee for three or more packages.** The baseline misses the fee at exactly three packages. What will the fix return?
+
+Set up the Python environment from the [quick start](#quick-start), then run the command below from the repository root. You'll need Git, JDK 17+ and free TCP ports 19841–19843. If `JAVA_HOME` is unset, the demo locates the JDK through Java on PATH for this run only. The first run may take longer while Gradle and its dependencies download.
 
 ```sh
-python examples/demo/parcel-quote/seed.py --output .local/parcel-demo
+python examples/demo/parcel-quote/seed.py --verify
 ```
 
-Choose a fresh directory, then follow the [launch and verification steps](examples/demo/parcel-quote/README.md). You'll need Git and a JDK with `JAVA_HOME` set. This demo runs without an IDE or containers.
+Each run creates a fresh Git checkout, boots the app, sends the HTTP request, stops the three processes and compares revisions. [On Windows with JDK 25](docs/work-items/T-1060.md#verification), the first run took 56 seconds and the repeat took 40 seconds.
+
+**On success**, the final JSON includes `httpVerdict: PASS`, `baseCents: 1200`, `totalCents: 1400`, `cleanup: reset`, `verdict: supported` and `currentness: current`. [Troubleshooting and manual steps](examples/demo/parcel-quote/README.md)
 
 **Does the candidate call the right services?** Injector starts a Spring Boot gateway and two local HTTP fixtures. The token URL comes from an environment variable, the carrier URL from generated Spring YAML, and the region from a JVM property.
 
