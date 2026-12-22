@@ -121,6 +121,7 @@
 | [T-1050](work-items/T-1050.ko.md) | 그림으로 보는 Injector | 첫 실행과 실전 예제 | README와 상세 가이드 분리 | [검증](work-items/T-1050.ko.md#검증) |
 | [T-1060](work-items/T-1060.ko.md) | README만 따라 배송 견적 검증하기 | 첫 실행과 재실행 | 예제 실행기와 수동 안내 | [검증](work-items/T-1060.ko.md#검증) |
 | [T-1070](work-items/T-1070.ko.md) | Compose 전 Gradle Boot JAR 빌드 | 완료 | 검사, 빌드 선행, 재기동과 실패 처리 | [검증](work-items/T-1070.ko.md#검증) |
+| [T-1080](work-items/T-1080.ko.md) | 에이전트 탐색과 진단 | 완료 | 대상별 선택지, 간결 상태, 최신 로그와 검사별 증거 | [검증](work-items/T-1080.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

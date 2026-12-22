@@ -309,6 +309,7 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             "import time\n"
             "while not Path('allow-ready').exists():\n"
             "    time.sleep(0.05)\n"
+            "print('probe starting after release', flush=True)\n"
             + command[-1]
         )
         self.write_nodes(main=target)
@@ -362,9 +363,10 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(broker["runtime"]["launchSource"], "cli" if os.name == "nt" else "mcp", broker)
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await asyncio.wait_for(client.initialize(), timeout=15)
-            pending = await call(client, "status", session=session, wait_ms=50)
+            pending = await call(client, "status", session=session, wait_ms=50, compact=True)
             self.assertIn(pending["status"], ACTIVE_START, pending)
-            waiting = asyncio.create_task(call(client, "status", session=session, wait_ms=15000))
+            self.assertEqual(pending["nextAction"]["tool"], "sandbox_status")
+            waiting = asyncio.create_task(call(client, "status", session=session, wait_ms=15000, compact=True))
             try:
                 await asyncio.sleep(0.1)
                 catalog = await asyncio.wait_for(call(client, "capabilities", compact=True), timeout=5)
@@ -375,6 +377,11 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
                 status = await waiting
             self.assertEqual((status["sessionId"], status["attempt"], status["status"]),
                              (session, started["attempt"], "ready"), status)
+            self.assertEqual(status["targetEndpoints"]["http"]["port"], port)
+            self.assertNotIn("nodes", status)
+            page = await call(client, "logs", session=session, node="main", tail=True, limit=10)
+            self.assertIn("probe starting after release", [event["text"] for event in page["events"]])
+            status = await call(client, "status", session=session)
             self.assertEqual(status["health"]["main"]["status"], "ready", status)
             blocked = await call(client, "check", target="main", spring_sources=["Probe.java"])
             self.assertEqual(blocked["error"]["code"], "port_in_use", blocked)

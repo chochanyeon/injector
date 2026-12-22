@@ -151,9 +151,9 @@ python injector.py sandbox mcp --registry <file> --project <checkout> --project-
 
 [Devin 설정 생성기](devin.ko.md)로 가상 환경 Python을 지정한다. MCP 호출의 `project` 인자로 승인 루트에 속한 체크아웃을 선택한다. 세션 명령은 세션 ID에서 체크아웃을 찾아 범위를 다시 검사한다. `--scenario <file>`과 `--baseline <observation.json>`을 반복해 `sandbox_verify`에서 선택할 입력을 승인한다. Injector 업데이트 후 기존 브로커를 새로고침한다. CLI와 MCP 모두 RESET의 기본 동작은 미리보기다. 목록을 확인한 뒤 CLI `--confirm` 또는 MCP `confirm=true`로 적용한다.
 
-실행이 승인되면 `sandbox_capabilities(compact=true)`로 대상을 찾고, 대상과 필요한 경우 프로필, 요청 ID를 `sandbox_start`에 전달한다. 시작 과정에서 워크로드를 변경하기 전에 사전 검사를 수행한다. 사전 검사만 실행하려면 `sandbox_check`를 쓴다. capabilities에 대상을 지정하면 펼친 계획을 볼 수 있다. 전체 registry의 variant 목록이 필요하면 전체 응답을 쓴다.
+실행이 승인되면 `sandbox_capabilities(compact=true)`로 대상을 찾는다. `target`과 필요한 `profile`을 추가하면 펼친 계획, `variantChoices`의 관련 variant와 기본값, runner, 의존성과 Gradle 빌드 선언을 볼 수 있다. `NODE=VARIANT`로 선택을 지정하고 요청 ID와 함께 `sandbox_start`를 호출한다. 시작 전에 요구사항을 검사한다. 사전 검사만 실행하려면 `sandbox_check`를 사용한다.
 
-시작한 뒤 `sandbox_status(session, wait_ms=10000)`을 사용한다. 검증은 `sandbox_verify`를 호출한 뒤 반환된 실행 ID로 `sandbox_verifications(session, run, wait_ms=10000)`을 호출한다. 대기 시간이 지나면 현재 상태를 반환할 수 있다. 두 도구의 최대 대기 시간은 20,000ms다. CLI에서는 capabilities에 `--compact`, status와 verifications에 `--wait-ms`를 사용한다.
+시작한 뒤 `sandbox_status(session, compact=true, wait_ms=10000)`을 사용한다. 진행 단계별 건수, 대상 엔드포인트와 health, 제한된 문제 목록 및 `nextAction`을 확인한다. 오류는 원인 노드와 가능한 해결 방법을 포함한다. 실패 직후에는 `sandbox_logs(session, node, tail=true)`로 최신 마스킹 로그부터 확인하고, 같은 노드 선택과 반환된 커서로 이어서 읽는다. tail은 현재 세션의 보존 로그에서 최신 항목을 읽는다. CLI에서는 `status --compact --wait-ms 10000`, `logs --tail`을 사용한다. 검증은 `sandbox_verify`가 반환한 실행 ID로 `sandbox_verifications(session, run, wait_ms=10000)`을 호출한다. 상태와 검증의 최대 대기 시간은 20,000ms이며 시간이 지나면 현재 상태를 반환할 수 있다.
 
 ## 실행 범위 확인
 

@@ -136,7 +136,7 @@ python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/
 
 완료 검사에서 실행 ID, 순서대로 기록된 결과, 성공 판정의 근거가 된 반복 기록, 시나리오 목록, 동작별 요구 사항과 정책 요약을 대조한다. 기록이 손상되거나 일치하지 않으면 `blocked`를 반환한다. 진단용 기록을 보존하고 다시 실행한다. 신뢰할 수 있는 로컬 저장소를 전제로 하며 증거의 출처를 인증하는 기능은 없다.
 
-실행 중에는 MCP의 `change_status(compact=true)` 또는 CLI의 `status --compact`로 진행률, 검사별 판정인 `checkResults`, 실행 문제를 조회한다. 응답에는 최대 10개의 문제와 전체 문제 수가 표시된다. 저장된 판정을 사용하기 전에 `currentness`를 확인한다. 상세 결과와 보고서 경로는 `change_evidence`나 기본 CLI `status`에서 확인한다.
+실행 중에는 `change_status(compact=true)` 또는 CLI `status --compact`로 `activeCheck`, 완료 건수, `checkResults`의 실패 진단과 실행 문제를 확인한다. 응답에는 최대 10개의 실행 문제와 전체 문제 수가 표시된다. 특정 검사 근거는 MCP `change_evidence(run_id, check_id=...)` 또는 CLI `status RUN_ID --check-id CHECK_ID`로 조회한다. 실행 전체 판정과 `currentness`, 선택한 검사 결과를 함께 반환하며 아직 실행하지 않은 검사는 `result: null`이다. 저장된 판정을 사용하기 전에 `currentness`를 확인한다.
 
 CLI에서 `--save-inputs`를 지정하면 미커밋 파일을 ZIP으로 남긴다. 기록된 `head`를 체크아웃해 파일을 풀고 `candidateInputs.deleted`에 있는 파일을 삭제하면 해당 소스를 로컬에서 복원할 수 있다. 공유 승인을 받은 경우에만 소스 아카이브를 외부에 보낸다.
 

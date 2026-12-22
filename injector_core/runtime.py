@@ -1438,10 +1438,11 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                         _podman([*command, *files, "-f", str(override), "up", "-d", "--build", "--no-deps", service],
                                 env=environment, cwd=working)
                     except RegistryError as error:
-                        raise RegistryError(f"{node}: {error}") from error
+                        raise ExecutionRequirementError(node, str(error), code="compose_start_failed") from error
                     ids = _containers("io.injector.session=" + session["id"], "io.injector.node=" + node)
                     if len(ids) != 1:
-                        raise RegistryError("expected one container for the selected Compose service")
+                        raise ExecutionRequirementError(node, "expected one container for the selected Compose service",
+                                                        code="compose_start_failed")
                     if sandbox is not None:
                         sandbox.collect(node, ids[0], settings)
                     inspect = lambda: _container_readiness(ids[0])
@@ -1452,7 +1453,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     _wait(variant, inspect, cancel)
                 except RegistryError as error:
                     log = f"; local diagnostics: {diagnostics}" if diagnostics and diagnostics.is_file() else ""
-                    raise RegistryError(f"{node}: {error}{log}") from error
+                    raise ExecutionRequirementError(node, f"{error}{log}", code="readiness_failed") from error
                 emit({"node": node, "phase": "ready"})
             cancel()
             if observation is not None:

@@ -136,7 +136,7 @@ python3 /path/to/injector/injector.py verify-change gate RUN_ID --project /path/
 
 The gate checks the run ID, ordered results, attempts supporting successful checks, suite cases, required claims and the policy summary. A damaged or inconsistent record returns `blocked`. Preserve the report for diagnosis and run again. These checks assume trusted local storage and do not authenticate the origin of the evidence.
 
-Poll running jobs with MCP `change_status(compact=true)` or CLI `status --compact` for progress, `checkResults` and run issues. The reply shows up to ten issues and their total count. Check `currentness` before using any recorded verdict. Use `change_evidence` or regular CLI `status` for detailed results and report paths.
+Poll with MCP `change_status(compact=true)` or CLI `status --compact` to see `activeCheck`, completed counts, failure diagnostics in `checkResults`, and up to ten run issues with their total count. Use `change_evidence(run_id, check_id=...)` or CLI `status RUN_ID --check-id CHECK_ID` for one check’s evidence. The reply includes the run verdict, currentness and selected result. A selected check without a completed result has `result: null`. Check currentness before relying on recorded evidence.
 
 The CLI's optional `--save-inputs` keeps a ZIP of the uncommitted candidate files. For a local reproduction, check out the recorded `head`, extract the files and apply `candidateInputs.deleted`. Keep this source archive local unless it is approved for sharing.
 

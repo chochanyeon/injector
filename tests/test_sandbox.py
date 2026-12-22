@@ -266,6 +266,9 @@ class SandboxTests(unittest.TestCase):
             try:
                 status = self.wait_for_start(session)
                 self.assertEqual(status["status"], "failed", status)
+                self.assertEqual((status["error"]["code"], status["error"]["node"]), ("readiness_failed", "main"))
+                concise = dispatch("status", session=session, compact=True)
+                self.assertEqual(concise["nextAction"]["arguments"], {"session": session, "node": "main", "tail": True, "limit": 30})
                 self.assertFalse((Session(session).directory / "session.json").exists())
                 page = dispatch("logs", session=session, node="main")
                 self.assertEqual([event["text"] for event in page["events"]], ["startup blocked by test fixture"])
@@ -580,6 +583,22 @@ class SandboxTests(unittest.TestCase):
                 capture(BytesIO(b"saved without cursor\n"), corrupt, [])
             self.assertIn("Live log cursor unavailable", diagnostics.getvalue())
             self.assertEqual(corrupt.with_suffix(".txt").read_bytes(), b"saved without cursor\n")
+
+    def test_log_tail_returns_newest_bounded_events_and_resumes_from_high_water(self):
+        from injector_core import sandbox
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"nodes": {"first": {}, "second": {}}}
+            session.directory.mkdir(parents=True)
+            capture(BytesIO(b"old\n" * 80), session.log_path("first"), [])
+            capture(BytesIO(b"recent secret-value\n" * 3), session.log_path("second"), ["secret-value"])
+            page = sandbox.logs(session, tail=True, limit=2)
+            self.assertEqual([event["text"] for event in page["events"]], ["recent <redacted>"] * 2)
+            capture(BytesIO(b"new message\n"), session.log_path("first"), [])
+            after = sandbox.logs(session, cursor=page["cursor"])
+            self.assertEqual([event["text"] for event in after["events"]], ["new message"])
+            with self.assertRaisesRegex(sandbox.SandboxError, "cursor"):
+                sandbox.logs(session, tail=True, cursor=page["cursor"])
 
     def test_unexpected_worker_exception_is_recorded_with_traceback(self):
         with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):

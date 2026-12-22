@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Thread
+import time
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -1321,6 +1322,33 @@ class ChangeVerificationTest(unittest.TestCase):
         self.configure({**check, "registry": str(registry), "sparseCheckout": ["server"]})
         self.assertEqual(doctor(self.project, self.policy)["state"], "ready")
 
+    def test_verifier_compact_failure_and_selected_evidence(self):
+        from verifier.change_evidence import compact_status, select_check_evidence
+        self.configure(self.check("orders", "test", "dummy"), self.check("payments", "test", "crash"))
+        # Replace the command for the second check so it cannot emit a report.
+        policy = json.loads(self.policy.read_bytes())
+        command = ["{python}", "-c", "raise SystemExit(42)"]
+        policy["checks"][1]["command"] = {"posix": command, "windows": command}
+        self.policy.write_text(json.dumps(policy), encoding="utf-8")
+        code, report = self.run_cli()
+        self.assertEqual(code, 1, report)
+        compact = compact_status(report)
+        diagnostic = compact["checkResults"][1]["diagnostic"]
+        self.assertEqual(diagnostic["exitCode"], 42)
+        self.assertIn("reports", diagnostic["reason"])
+        self.assertEqual(diagnostic["evidence"], "payments-1")
+        pending = {**report, "state": "running", "activeCheck": {"id": "payments", "kind": "test"}, "results": report["results"][:1]}
+        self.assertEqual(compact_status(pending)["activeCheck"]["id"], "payments")
+        self.assertIsNone(select_check_evidence(pending, "payments")["result"])
+        result = subprocess.run([sys.executable, *self.cli("status", report["runId"], "--check-id", "payments")],
+                                env=self.env, capture_output=True, text=True, timeout=15)
+        selected = json.loads(result.stdout)
+        self.assertEqual(selected["result"]["id"], "payments")
+        self.assertNotIn("results", selected)
+        self.assertEqual(selected["currentness"], "current")
+        with self.assertRaisesRegex(ValueError, "selected check"):
+            select_check_evidence(report, "unknown")
+
     def test_repeats_reuse_git_metadata_and_keep_each_checkout_fresh(self):
         from verifier import change_verification
 
@@ -1489,6 +1517,9 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertIn("results", saved)
             self.assertEqual(saved["claimVerdict"], "supported")
             self.assertEqual(saved["policyVerdict"], "incomplete")
+            selected = await call(client, "change_evidence", {"run_id": run["runId"], "check_id": "order-fix"})
+            self.assertEqual(selected["result"], saved["results"][0])
+            self.assertNotIn("results", selected)
             self.assertEqual((await call(client, "change_gate", {"run_id": run["runId"]}))["verdict"], "incomplete")
             gate = await call(client, "change_gate", {"run_id": run["runId"], "claim_id": "order-once", "base": self.base})
             self.assertEqual(gate["verdict"], "supported", gate)
@@ -1519,6 +1550,13 @@ class ChangeVerificationTest(unittest.TestCase):
             architecture_detail.write_bytes(b"")
             self.assertEqual((await call(client, "change_gate", gate_args))["currentness"], "stale")
             slow = await call(client, "change_run", {"base": self.base, "checks": ["slow"]})
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                running = await call(client, "change_status", {"run_id": slow["runId"], "compact": True})
+                if running.get("activeCheck"):
+                    break
+                await asyncio.sleep(0.2)
+            self.assertEqual(running["activeCheck"]["id"], "slow")
             await call(client, "change_cancel", {"run_id": slow["runId"]})
             stopped = await call(client, "change_status", {"run_id": slow["runId"], "wait_ms": 10000})
             self.assertEqual(stopped["state"], "cancelled", stopped)

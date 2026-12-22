@@ -47,12 +47,15 @@ def capture(stream, path, secrets):
                     db = None
 
 
-def read(path, after, limit):
+def read(path, after, limit, *, tail=False):
     if not path.is_file():
         return [], False
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='log'").fetchone():
             return [], False
+        if tail:
+            rows = db.execute("SELECT seq,time,text FROM log ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
+            return list(reversed(rows)), False
         first, = db.execute("SELECT MIN(seq) FROM log").fetchone()
         rows = db.execute("SELECT seq,time,text FROM log WHERE seq > ? ORDER BY seq LIMIT ?",
                           (after, limit)).fetchall()

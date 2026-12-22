@@ -42,11 +42,14 @@ REMEDIATIONS = {
     "java_version_unavailable": "Check that the selected executable can report its Java version.",
     "java_version_mismatch": "Select a Java executable that matches the declared javaMajor.",
     "launch_artifact_missing": "Build the selected checkout and check the JAR path.",
+    "launch_script_missing": "Check the entry file and workingDirectory relative to the selected checkout.",
     "gradle_wrapper_missing": "Check the Gradle build root and restore its wrapper JAR and properties in this checkout.",
     "gradle_build_failed": "Read this node's logs and check its bootJar task and Gradle dependencies.",
     "gradle_build_timeout": "Read this node's logs and review the declared Gradle build timeout.",
     "fixture_path": "Restore the declared fixture or correct its path in the selected checkout.",
     "compose_configuration": "Check the Podman Compose provider and the declared service configuration.",
+    "compose_start_failed": "Inspect the Compose error and the session's owned resources before retrying.",
+    "readiness_failed": "Read this node's latest logs and verify its readiness endpoint and startup timeout.",
     "compose_ownership": "Use project-owned resources and read-only host bind mounts.",
     "port_in_use": "Inspect any attributed sandbox and reuse it when it matches the task. Otherwise select another port.",
     "duplicate_host_port": "Assign separate ports to the managed nodes.",
@@ -103,6 +106,8 @@ def _diagnostic(error, default):
             result.update(address=error.address, transport=error.transport)
         if ownership := getattr(error, "port_ownership", None):
             result["portOwnership"] = ownership
+    if result["code"] in REMEDIATIONS:
+        result["remediation"] = REMEDIATIONS[result["code"]]
     return result
 
 
@@ -458,6 +463,17 @@ def capabilities(registry=None, project=None, target=None, profile=None, variant
             choice = nodes[step["node"]]["variants"][step["variant"]]
             step["endpoints"] = _variant_info(choice)["endpoints"]
         result["plan"] = plan
+        local = {node["id"]: node for node in data["nodes"]}
+        selections = data["profiles"][plan["profile"]]["selections"]
+        result["variantChoices"] = {
+            step["node"]: {"default": selections[step["node"]], "selected": step["variant"], "options": {
+                name: {"runner": variant["execution"]["type"], "dependencies": variant["dependencies"], **(
+                    {"gradleBootJar": variant["execution"]["gradleBootJar"]}
+                    if "gradleBootJar" in variant["execution"] else {})}
+                for name, variant in local[step["node"]]["variants"].items()
+            }}
+            for step in plan["steps"] if step["node"] in local and step["node"] in selections
+        }
     elif variant:
         raise SandboxError("invalid_plan", "select a target before overriding variants")
     return result
@@ -771,7 +787,95 @@ def verifications(session, run=None, wait_ms=0):
     return {"status": "ok", "runs": records, "latest": records[-1]["runId"] if records else None}
 
 
-def status(session, wait_ms=0):
+def _latest_verification(session):
+    directory = session.attempt_directory
+    candidates = [(pending["createdAt"], run.name) for run in _run_directories(directory)
+                  if (pending := _read(run / "request.json"))]
+    if session.state.get("verification"):
+        candidates.append((session.state.get("createdAt", 0), f"legacy-{session.attempt}"))
+    if candidates:
+        records = _attempt_verifications(session, directory, session.attempt, only=max(candidates)[1])
+        if records:
+            return records[0]
+    return None
+
+
+def _compact_status(result):
+    keys = ("sessionId", "status", "attempt", "runtimeAttempt", "launchMode", "updatedAt", "waitingForPort",
+            "recordedStatus", "archivedAt",
+            "healthProbeDeferred", "diagnostics", "environmentEvidence", "nextAction")
+    summary = {key: result[key] for key in keys if key in result}
+    inputs = result["input"]
+    summary.update({key: inputs[key] for key in ("registry", "project", "target", "profile", "variants", "scenario")
+                    if key in inputs})
+    if result.get("scenario"):
+        summary["scenario"] = result["scenario"]
+    if (target_result := result.get("result")) and "profile" in target_result:
+        summary["profile"] = target_result["profile"]
+    nodes = result["nodes"]
+    phases = {}
+    active = []
+    for node, info in nodes.items():
+        phase = info.get("phase", "unknown")
+        if not isinstance(phase, str):
+            phase = "unknown"
+        phases[phase] = phases.get(phase, 0) + 1
+        if phase in ("starting", "building", "waiting", "stopping"):
+            active.append({"node": node, "phase": phase, "runner": info["runner"]})
+    summary["progress"] = {"totalNodes": len(nodes), "phases": phases,
+                           "activeNodeCount": len(active), "activeNodes": active[:10]}
+    if endpoints := nodes.get(inputs.get("target"), {}).get("endpoints"):
+        summary["targetEndpoints"] = {name: {key: value for key, value in address.items()
+                                              if key != "path" or not any(char in value for char in "?#")}
+                                      for name, address in endpoints.items()}
+    if health := result.get("health"):
+        counts = {}
+        for observation in health.values():
+            state = observation.get("status", "unknown")
+            counts[state] = counts.get(state, 0) + 1
+        summary["healthCounts"] = counts
+        if inputs.get("target") in health:
+            summary["targetHealth"] = health[inputs["target"]]
+    if event := result.get("lastEvent"):
+        summary["lastEvent"] = {key: event[key] for key in ("node", "phase") if key in event}
+    if issues := result.get("issues"):
+        summary.update(issues=issues[:10], issueCount=len(issues))
+    if affected := result.get("affectedNodes"):
+        summary.update(affectedNodes=affected[:10], affectedNodeCount=len(affected))
+    if verification := result.get("verification"):
+        summary["verification"] = {key: verification[key] for key in
+                                   ("runId", "attempt", "status", "verdict", "scenario", "report", "observation", "error")
+                                   if key in verification}
+    if error := result.get("error"):
+        summary["error"] = dict(error)
+        if error.get("code") in REMEDIATIONS:
+            summary["error"]["remediation"] = REMEDIATIONS[error["code"]]
+    arguments = {"session": result["sessionId"]}
+    if result["status"] in (*STARTING, "cancelling"):
+        summary["nextAction"] = {"tool": "sandbox_status", "arguments": {**arguments, "wait_ms": 10000, "compact": True}}
+    elif result["status"] in ("failed", "degraded", "interrupted", "cleanup_failed"):
+        error = result.get("error") or {}
+        node = error.get("node") or next(iter(result.get("affectedNodes", ())), None)
+        if error.get("code") in {"project_path", "launch_script_missing", "launch_artifact_missing", "gradle_wrapper_missing",
+                                 "missing_environment", "executable_unavailable", "java_version_mismatch", "compose_configuration",
+                                 "port_in_use", "invalid_plan"} and inputs.get("target"):
+            preflight = {key: inputs[key] for key in ("project", "target", "profile", "scenario") if inputs.get(key) is not None}
+            if result.get("scenario"):
+                preflight["scenario"] = result["scenario"]
+            preflight["variants"] = [f"{node}={choice}" for node, choice in inputs.get("variants", {}).items()]
+            summary["nextAction"] = {"tool": "sandbox_doctor", "arguments": preflight}
+        elif node in nodes and error.get("code") != "compose_start_failed":
+            summary["nextAction"] = {"tool": "sandbox_logs",
+                                     "arguments": {**arguments, "node": node, "tail": True, "limit": 30}}
+        else:
+            summary["nextAction"] = {"tool": "sandbox_doctor", "arguments": arguments}
+    elif result["status"] == "ready" and (verification := summary.get("verification")) and verification.get("status") in PENDING_RUN:
+        summary["nextAction"] = {"tool": "sandbox_verifications", "arguments": {
+            **arguments, "run": verification["runId"], "wait_ms": 10000}}
+    return summary
+
+
+def status(session, wait_ms=0, compact=False):
     if wait_ms:
         def startup(current):
             if current.state["status"] in STARTING:
@@ -786,12 +890,11 @@ def status(session, wait_ms=0):
             result = {**_status(session), "healthProbeDeferred": True}
         else:
             result = _status(session, probe=True)
-    runs = _attempt_verifications(session, session.attempt_directory, session.attempt)
-    if runs:
-        result["verification"] = runs[-1]
+    if latest := _latest_verification(session):
+        result["verification"] = latest
     result["nodes"] = {node: {key: value for key, value in info.items() if key != "readiness"}
                        for node, info in result["nodes"].items()}
-    return result
+    return _compact_status(result) if compact else result
 
 
 def _capture_run(observation, data, plan, run, pending):
@@ -912,9 +1015,11 @@ def verify(session, baseline=None, scenario=None, request_id=None, allowed_scena
         return _run_record(run, request)
 
 
-def logs(session, node=None, cursor=None, limit=100, wait_ms=0):
+def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False):
     if not 1 <= limit <= 200 or not 0 <= wait_ms <= 5000:
         raise SandboxError("invalid_log_query", "use a log limit of 1–200 and wait of 0–5000 ms")
+    if tail and cursor:
+        raise SandboxError("invalid_log_query", "choose either tail or an existing cursor")
     nodes = list(session.state["nodes"]) if node is None else [node]
     if any(item not in session.state["nodes"] for item in nodes):
         raise SandboxError("unknown_node", "node is outside this sandbox")
@@ -934,7 +1039,7 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0):
         for name in nodes:
             path = session.log_path(name)
             try:
-                rows, truncated = read_logs(path, offsets.get(name, 0), limit)
+                rows, truncated = read_logs(path, offsets.get(name, 0), limit, tail=tail)
             except sqlite3.Error:
                 rows, truncated = [], False
                 missing.append(name)
@@ -942,18 +1047,23 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0):
                 missing.append(name)
             if truncated:
                 expired.append(name)
+            if tail and rows:
+                offsets[name] = rows[-1][0]
             records.extend((when, name, seq, message) for seq, when, message in rows)
         if records or time.monotonic() >= deadline:
             break
         time.sleep(0.15)
     events = []
     size = 0
-    for when, name, seq, message in sorted(records)[:limit]:
+    for when, name, seq, message in sorted(records, reverse=tail)[:limit]:
         size += len(message.encode("utf-8")) + 100
         if size > 65536:
             break
-        offsets[name] = seq
+        if not tail:
+            offsets[name] = seq
         events.append({"time": when, "node": name, "stream": "combined", "text": message})
+    if tail:
+        events.reverse()
     artifacts = {name: str(path) for name in nodes if (path := session.log_path(name).with_suffix(".txt")).is_file()}
     return {"events": events, "cursor": json.dumps({"session": session.id, "offsets": offsets}, separators=(",", ":")),
             "expiredNodes": expired, "unavailableNodes": missing, "artifacts": artifacts}
@@ -1336,9 +1446,12 @@ def argument_parser():
         command.add_argument("--session", required=True)
         if operation in ("status", "verifications"):
             command.add_argument("--wait-ms", type=int, default=0, help="wait up to 20000 ms for startup or a selected run")
+        if operation == "status":
+            command.add_argument("--compact", action="store_true", help="show progress, diagnostics and the next action")
         if operation == "logs":
             command.add_argument("--node")
             command.add_argument("--cursor")
+            command.add_argument("--tail", action="store_true", help="read the latest retained events and return a live cursor")
             command.add_argument("--limit", type=int, default=100)
             command.add_argument("--wait-ms", type=int, default=0)
         elif operation == "verify":

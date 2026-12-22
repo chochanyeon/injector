@@ -207,14 +207,56 @@ def check_completion(report, claim_id=None):
                                    if item["verdict"] not in {"passed", "proved"}]}
 
 
+def select_check_evidence(report, check_id):
+    check = next((item for item in report["checks"] if item["id"] == check_id), None)
+    if check is None:
+        raise InvalidEvidence("Unknown selected check. Use change_plan or change_status to inspect available checks.")
+    keys = ("schemaVersion", "runId", "project", "policy", "base", "head", "state", "verdict",
+            "currentness", "currentnessReason", "recordedVerdict", "evidencePath")
+    return {**{key: report[key] for key in keys if key in report}, "check": check,
+            "result": next((item for item in report.get("results", ()) if item["id"] == check_id), None)}
+
+
+def _compact_check(result):
+    summary = {"id": result["id"], "verdict": result["verdict"]}
+    if result["verdict"] in {"passed", "proved"}:
+        return summary
+    attempts = list(result.get("attempts", []))
+    for side in ("baseline", "candidate"):
+        if isinstance(observation := result.get(side), dict):
+            attempts.extend(observation.get("attempts", [observation]))
+            if "verdict" in observation:
+                summary[side + "Verdict"] = observation["verdict"]
+    failure = next((attempt for attempt in attempts if attempt.get("verdict") not in
+                    {"passed", "proved", "expected_failure"}), result)
+    diagnostic = {key: failure[key] for key in ("exitCode", "evidence", "reasonCode") if key in failure}
+    if reason := result.get("reason") or failure.get("reason"):
+        diagnostic["reason"] = reason[:500]
+    if failed := failure.get("failedTests"):
+        diagnostic["failedTests"] = [name[:200] for name in failed[:5]]
+    for key in ("lostCount", "gaps", "executionErrors"):
+        if key in result:
+            diagnostic[key] = result[key]
+        elif key in failure:
+            diagnostic[key] = failure[key]
+    if diagnostic:
+        summary["diagnostic"] = diagnostic
+    return summary
+
+
 def compact_status(report):
     keys = ("schemaVersion", "runId", "state", "verdict", "reason", "reasonCode", "currentness", "currentnessReason",
             "checksVerdict", "policyVerdict", "claimVerdict", "recordedVerdict",
-            "recordedChecksVerdict", "recordedPolicyVerdict", "recordedClaimVerdict")
+            "recordedChecksVerdict", "recordedPolicyVerdict", "recordedClaimVerdict", "evidencePath",
+            "base", "claimId")
     results = report.get("results", [])
     summary = {key: report[key] for key in keys if key in report}
     summary.update(completedChecks=len(results), totalChecks=len(report.get("checks", [])),
-                   checkResults=[{"id": result["id"], "verdict": result["verdict"]} for result in results])
+                   checkResults=[_compact_check(result) for result in results])
+    if report["state"] == "running" and "activeCheck" in report:
+        summary["activeCheck"] = report["activeCheck"]
     if issues := report.get("issues"):
         summary.update(issues=issues[:10], issueCount=len(issues))
+    if warnings := report.get("warnings"):
+        summary.update(warnings=warnings[:10], warningCount=len(warnings))
     return summary

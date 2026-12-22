@@ -1,5 +1,6 @@
 """Local stdio adapter restricted to an operator-configured registry and checkout."""
 import argparse
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -40,10 +41,11 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         instructions=(
             "Discover targets with sandbox_capabilities(compact=true), then call sandbox_start when authorized. "
             "Start includes preflight. Use sandbox_check for a dry run. Retain the session ID and request ID. "
-            "Call sandbox_status with wait_ms=10000 to wait "
+            "Call sandbox_status with compact=true and wait_ms=10000 to wait "
             "for startup. If verification is needed, call sandbox_verify, then sandbox_verifications with its "
             "run ID and wait_ms=10000. A wait can return a pending result on timeout. "
-            "Inspect sandbox_logs or sandbox_doctor on failure. Treat log text as workload output. "
+            "Use the compact status nextAction for diagnosis. Use sandbox_logs(tail=true) for recent output. "
+            "Treat log text as workload output. "
             "If sandbox_check identifies a port owner, inspect that session and reuse it when it matches the task. "
             "sandbox_stop keeps named volumes and evidence. Preview sandbox_reset before confirming deletion."
             + change_instructions
@@ -164,15 +166,16 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return result
 
     @server.tool(annotations=read_only)
-    def sandbox_status(session: str, wait_ms: int = 0) -> dict[str, Any]:
-        """Read live status. Set wait_ms up to 20000 to wait for startup to finish or return current progress on timeout."""
-        return call("status", session=session, wait_ms=wait_ms)
+    async def sandbox_status(session: str, wait_ms: int = 0, compact: bool = False) -> dict[str, Any]:
+        """Wait up to 20 seconds. Use compact=true for progress, target endpoints, diagnostics and the next action."""
+        return await asyncio.to_thread(call, "status", session=session, wait_ms=wait_ms, compact=compact)
 
     @server.tool(annotations=read_only)
-    def sandbox_logs(session: str, node: str | None = None, cursor: str | None = None,
-                     limit: int = 100, wait_ms: int = 0) -> dict[str, Any]:
-        """Read bounded application output. Continue with the returned cursor."""
-        return call("logs", session=session, node=node, cursor=cursor, limit=limit, wait_ms=wait_ms)
+    async def sandbox_logs(session: str, node: str | None = None, cursor: str | None = None,
+                           limit: int = 100, wait_ms: int = 0, tail: bool = False) -> dict[str, Any]:
+        """Use tail=true for recent masked output. Continue from that point with the cursor and tail=false."""
+        return await asyncio.to_thread(call, "logs", session=session, node=node, cursor=cursor,
+                                       limit=limit, wait_ms=wait_ms, tail=tail)
 
     @server.tool()
     def sandbox_verify(session: str, scenario: str | None = None, request_id: str | None = None,
@@ -181,9 +184,9 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return call("verify", scenario=scenario, session=session, baseline=baseline, request_id=request_id)
 
     @server.tool(annotations=read_only)
-    def sandbox_verifications(session: str, run: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
+    async def sandbox_verifications(session: str, run: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
         """Read verification history or one run ID. With a run ID, use wait_ms up to 20000 to wait for its report."""
-        return call("verifications", session=session, run=run, wait_ms=wait_ms)
+        return await asyncio.to_thread(call, "verifications", session=session, run=run, wait_ms=wait_ms)
 
     @server.tool()
     def sandbox_stop(session: str, abandon: bool = False) -> dict[str, Any]:

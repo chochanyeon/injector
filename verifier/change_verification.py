@@ -1342,6 +1342,8 @@ def run_checks(run):
             _cancelled(run)
             check = by_id[item["id"]]
             started = time.monotonic()
+            plan["activeCheck"] = {"id": check["id"], "kind": check["kind"], "startedAt": time.time()}
+            write_json(report_path, plan)
             checkout_count = 0
             checkout_seconds = 0.0
             retained = []
@@ -1384,6 +1386,7 @@ def run_checks(run):
                     "checkoutCount": checkout_count,
                     "checkoutSeconds": round(checkout_seconds, 3),
                 }})
+                plan.pop("activeCheck", None)
                 write_json(report_path, plan)
                 if preserve:
                     cleanup.pop_all()
@@ -1402,6 +1405,7 @@ def run_checks(run):
         plan.update(state="blocked", verdict="inconclusive", reason=str(error))
     finally:
         RUN_DEADLINE.reset(budget)
+        plan.pop("activeCheck", None)
         shutil.rmtree(run / "inputs", ignore_errors=True)
     write_json(report_path, plan)
     return _current_verdict(plan, run)

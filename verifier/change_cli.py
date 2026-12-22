@@ -6,6 +6,7 @@ import subprocess
 
 from .change_verification import (blocked_result, compact_status, describe, doctor, gate_run, get_run, list_runs,
                                   prepare_run, prune_runs, run_checks, storage_root)
+from .change_evidence import select_check_evidence
 
 
 def main(argv):
@@ -46,7 +47,9 @@ def main(argv):
         if action == "gate":
             command.add_argument("--claim-id", help="Check one behavior claim instead of the full policy")
         if action == "status":
-            command.add_argument("--compact", action="store_true", help="Print progress, check verdicts and run issues")
+            view = command.add_mutually_exclusive_group()
+            view.add_argument("--compact", action="store_true", help="Print progress, check verdicts and run issues")
+            view.add_argument("--check-id", help="Read evidence for one selected check")
         if action == "reduce":
             command.add_argument("--base", required=True)
             command.add_argument("--check", required=True)
@@ -94,6 +97,8 @@ def main(argv):
             report = get_run(storage, args.run_id, project, policy, cancel=args.action == "cancel")
             if args.action == "status" and args.compact:
                 report = compact_status(report)
+            elif args.action == "status" and args.check_id is not None:
+                report = select_check_evidence(report, args.check_id)
         print(json.dumps(report))
         return int(report.get("verdict") not in {None, "supported"})
     except (ImportError, OSError, ValueError, subprocess.SubprocessError) as error:

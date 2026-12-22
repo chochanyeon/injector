@@ -1,5 +1,6 @@
 """Keep documented commands synchronized with the sandbox entry points."""
 import argparse
+import asyncio
 import importlib.util
 import json
 import os
@@ -8,6 +9,8 @@ import re
 import shlex
 import socket
 from tempfile import TemporaryDirectory
+from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.error import URLError
@@ -23,6 +26,34 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(importlib.util.find_spec("mcp"), "Install requirements-mcp.txt for MCP coverage")
 class MCPConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_status_wait_does_not_block_another_session_tool(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            registry = root / "registry.json"
+            registry.touch()
+            server = sandbox_mcp.create_server(str(registry), project=str(root))
+            started, release = Event(), Event()
+
+            def dispatch(operation, **options):
+                if operation == "status":
+                    started.set()
+                    release.wait(3)
+                    return {"status": "starting"}
+                release.set()
+                return {"status": "cancelling"}
+
+            with (patch.object(sandbox_mcp, "_session", return_value=SimpleNamespace(state={"input": {"project": str(root)}})),
+                  patch.object(sandbox_mcp, "dispatch", side_effect=dispatch)):
+                pending = asyncio.create_task(server.call_tool("sandbox_status", {"session": "a" * 32, "wait_ms": 10000}))
+                try:
+                    self.assertTrue(await asyncio.to_thread(started.wait, 1))
+                    self.assertFalse(pending.done())
+                    result = await asyncio.wait_for(server.call_tool("sandbox_cancel", {"session": "a" * 32}), 1)
+                    self.assertEqual(result.structured_content["status"], "cancelling")
+                finally:
+                    release.set()
+                    await pending
+
     async def test_capabilities_and_doctor_explain_change_tool_registration(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -190,10 +221,16 @@ class SandboxContractTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             data = fixture(root)
+            data["schemaVersion"] = "1.1"
             main = data["nodes"][0]
             secret = "private-registry-content"
             main["variants"]["local"]["env"]["PROBE_TOKEN"] = secret
             main["variants"]["alternate"] = process_variant(23456)
+            main["variants"]["container"] = process_variant(23457)
+            main["variants"]["container"]["execution"] = {
+                "type": "compose", "file": "compose.yaml", "service": "main", "projectName": "test",
+                "gradleBootJar": {"buildRoot": "services/main", "task": ":bootJar"},
+            }
             write_registry(root, data)
             result = sandbox.dispatch("capabilities", registry=str(root / "registry.json"), target="main",
                                       variant=["main=alternate"])
@@ -213,6 +250,45 @@ class SandboxContractTests(unittest.TestCase):
             self.assertEqual(short["plan"], result["plan"])
             self.assertEqual(short["profiles"], {"dummy": {"targets": ["main"]}})
             self.assertNotIn("nodes", short)
+            self.assertEqual(short["variantChoices"]["main"]["selected"], "alternate")
+            self.assertEqual(short["variantChoices"]["main"]["default"], "local")
+            self.assertEqual(short["variantChoices"]["main"]["options"],
+                             {"local": {"runner": "process", "dependencies": ["dependency"]},
+                              "alternate": {"runner": "process", "dependencies": []},
+                              "container": {"runner": "compose", "dependencies": [],
+                                            "gradleBootJar": {"buildRoot": "services/main", "task": ":bootJar"}}})
+            self.assertNotIn(secret, repr(short))
+
+    def test_compact_sandbox_status_suggests_latest_logs_without_returning_full_graph(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"sessionId": session.id, "status": "failed", "attempt": 2,
+                             "input": {"target": "main", "profile": "local", "project": folder},
+                             "nodes": {"dependency": {"runner": "compose", "phase": "ready"},
+                                       "main": {"runner": "process", "phase": "building"}},
+                             "error": {"node": "main", "code": "gradle_build_failed", "message": "build failed"}}
+            result = sandbox.status(session, compact=True)
+            self.assertNotIn("nodes", result)
+            self.assertEqual(result["progress"]["phases"], {"ready": 1, "building": 1})
+            self.assertEqual(result["nextAction"]["tool"], "sandbox_logs")
+            self.assertEqual(result["nextAction"]["arguments"]["node"], "main")
+            self.assertTrue(result["nextAction"]["arguments"]["tail"])
+            self.assertIn("bootJar", result["error"]["remediation"])
+
+    def test_status_reads_only_the_latest_verification_result(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"sessionId": session.id, "attempt": 1, "status": "stopped", "nodes": {}, "input": {}}
+            for number in range(12):
+                run = session.attempt_directory / "verifications" / f"{number:032x}"
+                run.mkdir(parents=True)
+                (run / "request.json").write_text(json.dumps({"attempt": 1, "scenario": "test", "baseline": None,
+                                                              "createdAt": number}), encoding="utf-8")
+                (run / "result.json").write_text('{"status":"complete","verdict":"PASS"}', encoding="utf-8")
+            with patch.object(sandbox, "_read", wraps=sandbox._read) as read:
+                result = sandbox.status(session, compact=True)
+            self.assertEqual(result["verification"]["runId"], run.name)
+            self.assertEqual(sum(call.args[0].name == "result.json" for call in read.call_args_list), 1)
 
     def test_selected_verification_skips_unrelated_history_and_rejects_invalid_ids(self):
         with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):

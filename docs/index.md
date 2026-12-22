@@ -121,6 +121,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1050](work-items/T-1050.md) | Illustrated Injector walkthrough | First run and worked examples | README and separate command reference | [Verification](work-items/T-1050.md#verification) |
 | [T-1060](work-items/T-1060.md) | README-only parcel walkthrough | First run and repeatability | Demo runner and manual instructions | [Verification](work-items/T-1060.md#verification) |
 | [T-1070](work-items/T-1070.md) | Gradle Boot build before Compose | Complete | Preflight, build ordering, restart and failure handling | [Verification](work-items/T-1070.md#verification) |
+| [T-1080](work-items/T-1080.md) | Agent discovery and diagnosis | Complete | Target choices, compact status, tail logs and scoped evidence | [Verification](work-items/T-1080.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
