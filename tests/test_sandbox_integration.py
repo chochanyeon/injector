@@ -331,7 +331,7 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(broker["status"], "running", broker)
         params = StdioServerParameters(command=sys.executable, cwd=self.checkout, env=dict(os.environ),
                                        args=[str(self.entry), "sandbox", "mcp", "--registry", str(self.registry),
-                                             "--scenario", str(scenario)])
+                                             "--scenario", str(scenario), "--default-scenario", str(scenario)])
 
         async def call(client, name, **arguments):
             result = await asyncio.wait_for(client.call_tool("sandbox_" + name, arguments), timeout=25)

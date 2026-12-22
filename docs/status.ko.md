@@ -89,6 +89,7 @@
 | 배송 견적 첫 실행 | 구현 | [배송 견적](../examples/demo/parcel-quote/README.ko.md)의 `seed.py --verify`가 JDK 확인, HTTP 관측, 세션 정리, 수정 입증을 한 번에 수행한다. | [T-1060](work-items/T-1060.ko.md) |
 | Compose 전 Gradle Boot JAR 빌드 | 구현 | 호스트 Gradle 빌드를 이미지 빌드 전에 실행하고 산출물과 실패를 검증한다. | [T-1070](work-items/T-1070.ko.md) |
 | 에이전트 탐색과 진단 | 구현 | 대상별 variant, 간결 상태와 후속 호출, 최신 로그 및 선택한 검사 증거를 제공한다. | [T-1080](work-items/T-1080.ko.md) |
+| MCP 입력 및 worker 상태 | 구현 | 기본 입력을 일관되게 해석하고 검증 worker 종료를 감지한다. | [T-1130](work-items/T-1130.ko.md) |
 | 포트 검증 | 구현 | Compose 호스트·컨테이너 포트 쌍과 호스트 주소 충돌을 검사한다. | [T-1120](work-items/T-1120.ko.md) |
 | 재시작 복구 | 구현 | 실패한 기동 시도 이후 실행 중인 그래프를 사용하여 복구한다. | [T-1110](work-items/T-1110.ko.md) |
 | JUnit 실행 증거 | 구현 | 보고된 건수와 미실행·건너뛴 테스트를 검사하고 불완전한 증거를 거부한다. | [T-1100](work-items/T-1100.ko.md) |

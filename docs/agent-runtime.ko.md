@@ -149,7 +149,7 @@ python -m pip install -r requirements-mcp.txt
 python injector.py sandbox mcp --registry <file> --project <checkout> --project-root <worktree-directory>
 ```
 
-[Devin 설정 생성기](devin.ko.md)로 가상 환경 Python을 지정한다. MCP 호출의 `project` 인자로 승인 루트에 속한 체크아웃을 선택한다. 세션 명령은 세션 ID에서 체크아웃을 찾아 범위를 다시 검사한다. `--scenario <file>`과 `--baseline <observation.json>`을 반복해 `sandbox_verify`에서 선택할 입력을 승인한다. Injector 업데이트 후 기존 브로커를 새로고침한다. CLI와 MCP 모두 RESET의 기본 동작은 미리보기다. 목록을 확인한 뒤 CLI `--confirm` 또는 MCP `confirm=true`로 적용한다.
+[Devin 설정 생성기](devin.ko.md)로 가상 환경 Python을 지정한다. MCP 호출의 `project` 인자로 승인 루트에 속한 체크아웃을 선택한다. 세션 명령은 세션 ID에서 체크아웃을 찾아 범위를 다시 검사한다. `--scenario <file>`과 `--baseline <observation.json>`을 반복해 `sandbox_verify`에서 선택할 입력을 승인한다. 대상 호출에서 시나리오를 직접 선택하거나 승인 파일을 `--default-scenario`로 지정한다. 대상 check·doctor·start에는 같은 기본값이 적용된다. 검증 시 승인된 기준 기록을 선택하거나 `--default-baseline`을 지정한다. capabilities에서 기본값을 확인한다. Injector 업데이트 후 기존 브로커를 새로고침한다. CLI와 MCP 모두 RESET의 기본 동작은 미리보기다. 목록을 확인한 뒤 CLI `--confirm` 또는 MCP `confirm=true`로 적용한다.
 
 실행이 승인되면 `sandbox_capabilities(compact=true)`로 대상을 찾는다. `target`과 필요한 `profile`을 추가하면 펼친 계획, `variantChoices`의 관련 variant와 기본값, runner, 의존성과 Gradle 빌드 선언을 볼 수 있다. `NODE=VARIANT`로 선택을 지정하고 요청 ID와 함께 `sandbox_start`를 호출한다. 시작 전에 요구사항을 검사한다. 사전 검사만 실행하려면 `sandbox_check`를 사용한다.
 

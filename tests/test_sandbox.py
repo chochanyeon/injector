@@ -455,6 +455,10 @@ class SandboxTests(unittest.TestCase):
             try:
                 self.assertEqual(self.wait_for_start(session)["status"], "ready")
                 original = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                with patch("injector_core.sandbox._worker_alive", return_value=False):
+                    degraded = dispatch("status", session=session, compact=True)
+                    self.assertEqual(degraded["status"], "degraded", degraded)
+                    self.assertIn({"code": "observation_worker_exited"}, degraded["issues"])
                 broken = json.loads(json.dumps(data))
                 variant = broken["nodes"][0]["variants"]["local"]
                 variant["dependencies"] = []

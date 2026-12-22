@@ -13,7 +13,8 @@ def _paths(entries):
     return [str(Path(path).resolve(strict=True)) for path in ([entries] if isinstance(entries, str) else entries or [])]
 
 
-def create_server(registry, project=None, scenario=None, baseline=None, project_root=None, change_policy=None):
+def create_server(registry, project=None, scenario=None, baseline=None, project_root=None, change_policy=None,
+                  default_scenario=None, default_baseline=None):
     from mcp.server import MCPServer
     from mcp.types import ToolAnnotations
 
@@ -24,6 +25,14 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         raise SandboxError("project_path", "the default project and approved project roots must be directories")
     approved = _paths(scenario)
     baselines = _paths(baseline)
+    if default_scenario is not None:
+        default_scenario = str(Path(default_scenario).resolve(strict=True))
+        if default_scenario not in approved:
+            raise SandboxError("scenario_not_approved", "the default scenario must be in the approved list")
+    if default_baseline is not None:
+        default_baseline = str(Path(default_baseline).resolve(strict=True))
+        if default_baseline not in baselines:
+            raise SandboxError("baseline_not_approved", "the default baseline must be in the approved list")
     change_verification = {"configured": bool(change_policy)}
     change_instructions = ""
     if change_policy:
@@ -80,8 +89,8 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
                     chosen = str(Path(chosen).resolve())
                     if chosen not in approved:
                         raise SandboxError("scenario_not_approved", "select one of the configured MCP scenarios")
-                elif operation in ("check", "start") and approved:
-                    chosen = approved[0]
+                elif operation in ("check", "start", "doctor") and options.get("target"):
+                    chosen = default_scenario
                 options["scenario"] = chosen
             if operation == "verify":
                 selected = options.pop("baseline")
@@ -89,8 +98,10 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
                     selected = str(Path(selected).resolve())
                     if selected not in baselines:
                         raise SandboxError("baseline_not_approved", "select one of the configured MCP baselines")
-                elif baselines:
-                    selected = baselines[0]
+                elif baselines and default_baseline is None:
+                    raise SandboxError("baseline_required", "select a baseline from the configured MCP baselines")
+                else:
+                    selected = default_baseline
                 options.update(baseline=selected, allowed_scenarios=approved)
             if operation == "doctor" and options.get("fixture"):
                 checkout = Path(scope["project"])
@@ -109,7 +120,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         result = call("capabilities", project=project, target=target, profile=profile, variant=variants, compact=compact)
         if result.get("status") == "ready":
             result.update(approvedProjectRoots=[str(path) for path in project_roots], approvedScenarios=approved,
-                          approvedBaselines=baselines)
+                          approvedBaselines=baselines, defaultScenario=default_scenario, defaultBaseline=default_baseline)
         result["changeVerification"] = change_verification
         return result
 
@@ -210,6 +221,8 @@ def argument_parser():
     parser.add_argument("--project-root", action="append")
     parser.add_argument("--scenario", action="append")
     parser.add_argument("--baseline", action="append")
+    parser.add_argument("--default-scenario", default=argparse.SUPPRESS, help="Select an approved scenario for launches")
+    parser.add_argument("--default-baseline", default=argparse.SUPPRESS, help="Select an approved baseline for verification")
     parser.add_argument("--change-policy", default=argparse.SUPPRESS,
                         help="Reviewed policy for change verification in approved checkouts")
     return parser

@@ -26,6 +26,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(importlib.util.find_spec("mcp"), "Install requirements-mcp.txt for MCP coverage")
 class MCPConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scenario_defaults_match_across_mcp_launch_preflight_and_doctor(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            registry = root / "registry.json"
+            files = [root / name for name in ("first.json", "second.json")]
+            for path in (registry, *files):
+                path.touch()
+            for approved, default in ((files[:1], None), (files, None), (files, str(files[0]))):
+                server = sandbox_mcp.create_server(str(registry), project=str(root),
+                                                   scenario=list(map(str, approved)), baseline=list(map(str, files)),
+                                                   default_scenario=default)
+                expected = default
+                with (patch.object(sandbox_mcp, "mcp_launch", return_value={"status": "ready"}) as launch,
+                      patch.object(sandbox_mcp, "dispatch", return_value={"status": "ready"})):
+                    for tool in ("sandbox_check", "sandbox_start", "sandbox_doctor"):
+                        await server.call_tool(tool, {"target": "main"})
+                        self.assertEqual(launch.call_args.kwargs["scenario"], expected)
+                    discovery = (await server.call_tool("sandbox_capabilities", {})).structured_content
+                    self.assertEqual(discovery["defaultScenario"], expected)
+                    self.assertIsNone(discovery["defaultBaseline"])
+                    with patch.object(sandbox_mcp, "_session", return_value=SimpleNamespace(state={"input": {"project": str(root)}})):
+                        result = (await server.call_tool("sandbox_verify", {"session": "a" * 32})).structured_content
+                    self.assertEqual(result["error"]["code"], "baseline_required")
+
     async def test_status_wait_does_not_block_another_session_tool(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -123,7 +147,8 @@ class SandboxContractTests(unittest.TestCase):
             for file in files:
                 file.touch()
             args = argparse.Namespace(registry=str(files[0]), project=str(root), project_root=[str(root)],
-                                      scenario=[str(files[1])], baseline=[str(files[2])])
+                                      scenario=[str(files[1])], baseline=[str(files[2])],
+                                      default_scenario=str(files[1]), default_baseline=str(files[2]))
             with patch.object(os, "environ", {**os.environ, "PATH": str(root)}), patch.object(devin_setup, "PYTHON", python):
                 config = devin_setup.mcp_config(args)["mcpServers"]["injector-sandbox"]
             self.assertEqual(config["command"], str(python))

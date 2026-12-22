@@ -358,9 +358,10 @@ def _status(session, inspection=None, *, probe=False, manifest=None):
                         issues.append({"node": resource["node"], "code": "compose_health", "composeHealth": "unhealthy"})
             if affected or issues:
                 state.update(status="degraded", affectedNodes=sorted(affected), issues=issues)
-        if (state["status"] == "ready" and (state.get("observationEdge") or
-                not state.get("verificationRuns") and state["input"]["scenario"]) and not _worker_alive(session.state)):
-            state.update(status="degraded", issues=[{"code": "observation_worker_exited"}])
+        if (state["status"] in ("ready", "degraded") and (state.get("verificationRuns") or state.get("observationEdge")
+                or state["input"].get("scenario")) and not _worker_alive(session.state)):
+            state["status"] = "degraded"
+            state.setdefault("issues", []).append({"code": "observation_worker_exited"})
     result = state.get("result") or {}
     if state["status"] == "debug-ready" and result.get("runConfiguration"):
         message = ("Import the generated run configuration into the IntelliJ project, then Run or Debug it."

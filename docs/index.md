@@ -126,7 +126,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1100](work-items/T-1100.md) | JUnit execution evidence | Verified | Validate reported totals and disabled or skipped test cases. Reject incomplete evidence. | [Verification](work-items/T-1100.md#verification) |
 | [T-1110](work-items/T-1110.md) | Restart recovery | Verified | Use the active graph for recovery after a failed launch attempt. | [Verification](work-items/T-1110.md#verification) |
 | [T-1120](work-items/T-1120.md) | Port validation | Verified | Validate Compose host and target port pairs and detect overlapping host claims. | [Verification](work-items/T-1120.md#verification) |
-| [T-1130](work-items/T-1130.md) | MCP input and worker health | Planned | Resolve default inputs consistently and detect loss of the verification worker. | [Verification](work-items/T-1130.md#verification) |
+| [T-1130](work-items/T-1130.md) | MCP input and worker health | Verified | Resolve default inputs consistently and detect loss of the verification worker. | [Verification](work-items/T-1130.md#verification) |
 | [T-1140](work-items/T-1140.md) | Verification scope evidence | Planned | Expose excluded changes in compact and gate responses. | [Verification](work-items/T-1140.md#verification) |
 | [T-1150](work-items/T-1150.md) | Registration and skill synchronization | Planned | Keep the source root in generated registries and refresh the installed registration guide. | [Verification](work-items/T-1150.md#verification) |
 | [T-1160](work-items/T-1160.md) | Runtime module responsibilities | Planned | Separate tested cohesive responsibilities while keeping existing entry points usable. | [Verification](work-items/T-1160.md#verification) |

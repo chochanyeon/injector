@@ -73,6 +73,9 @@ def mcp_config(args):
                           ("--scenario", args.scenario), ("--baseline", args.baseline)):
         for path in paths:
             command.extend([option, str(Path(path).resolve(strict=True))])
+    for field in ("default_scenario", "default_baseline"):
+        if value := getattr(args, field, None):
+            command.extend(["--" + field.replace("_", "-"), str(Path(value).resolve(strict=True))])
     if change_policy:
         command.extend(["--change-policy", str(Path(change_policy).resolve(strict=True))])
     return {"mcpServers": {"injector-sandbox": {"command": str(PYTHON), "args": command}}}
@@ -94,6 +97,8 @@ def argument_parser():
         parser.add_argument(option, action="append", default=[])
     for option in ("--project-root", "--scenario", "--baseline"):
         parser.add_argument(option, action="append", default=[])
+    parser.add_argument("--default-scenario")
+    parser.add_argument("--default-baseline")
     return parser
 
 
@@ -105,8 +110,8 @@ def diagnose(args):
     for field in ("port", "fixture", "variant"):
         for value in getattr(args, field):
             command.extend(["--" + field, value])
-    if args.target and args.scenario:
-        command.extend(["--scenario", args.scenario[0]])
+    if args.target and getattr(args, "default_scenario", None):
+        command.extend(["--scenario", args.default_scenario])
     result = subprocess.run(command, capture_output=True, timeout=180)
     return json.loads(result.stdout)
 
