@@ -36,7 +36,7 @@ CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-
                "resilience", "scenario", "service-compatibility", "counterexample", "migration", "concurrency"}
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
 REGISTRY_CHECKS = {"scenario", "service-compatibility", "concurrency"}
-EVIDENCE_VERSION = 7
+EVIDENCE_VERSION = 8
 MIN_SPARSE_GIT = (2, 35, 0)
 DEFAULT_RUN_TIMEOUT = 3600
 RUN_DEADLINE = ContextVar("verification deadline", default=None)

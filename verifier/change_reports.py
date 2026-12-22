@@ -7,6 +7,12 @@ import xml.etree.ElementTree as ET
 
 MAX_REPORT_BYTES = 16 * 1024 * 1024
 ASSERTION_TYPES = {"AssertionError", "AssertionFailedError", "ComparisonFailure", "MultipleFailuresError"}
+SKIPPED_STATES = {"skipped", "disabled", "notrun", "not_run", "not-run", "ignored", "suppressed"}
+
+
+def _skipped(case):
+    return case.find("skipped") is not None or any(
+        case.get(attribute, "").strip().lower() in SKIPPED_STATES for attribute in ("status", "result"))
 
 
 def evaluate_reports(check, checkout, evidence, code):
@@ -55,7 +61,7 @@ def _xml_reports(checkout, patterns, evidence, mutation):
         if mutation:
             executed = root.find("mutation") is not None
         else:
-            executed = any(case.find("skipped") is None for case in root.iter("testcase"))
+            executed = any(not _skipped(case) for case in root.iter("testcase"))
         if executed:
             missing.difference_update(files[path])
         yield path.parent.relative_to(checkout).as_posix(), root
@@ -72,7 +78,7 @@ def _test_results(reports, inventory):
         _validate_junit_totals(root)
         for case in root.iter("testcase"):
             name = f"{case.get('classname', '')}#{case.get('name', '')}"
-            result = "passed"
+            result = "skipped" if _skipped(case) else "passed"
             message, failure_type = "", ""
             for tag in ("error", "failure", "skipped"):
                 if (detail := case.find(tag)) is not None:
@@ -94,8 +100,13 @@ def _validate_junit_totals(root):
     for suite in root.iter():
         if suite.tag not in {"testsuite", "testsuites"}:
             continue
+        cases = list(suite.iter("testcase"))
+        observed = {"tests": len(cases), "skipped": sum(_skipped(case) for case in cases),
+                    "disabled": sum(_skipped(case) for case in cases)}
         for attribute, tags in (("failures", ("failure", "flakyFailure", "rerunFailure")),
                                 ("errors", ("error", "flakyError", "rerunError"))):
+            observed[attribute] = sum(any(case.find(tag) is not None for tag in tags) for case in cases)
+        for attribute, actual in observed.items():
             declared = suite.get(attribute)
             if declared is None:
                 continue
@@ -105,8 +116,10 @@ def _validate_junit_totals(root):
                 raise ValueError(f"Invalid JUnit {attribute} total") from None
             if count < 0:
                 raise ValueError(f"Invalid JUnit {attribute} total")
-            if count and count > sum(any(case.find(tag) is not None for tag in tags) for case in suite.iter("testcase")):
+            if count > actual:
                 raise ValueError(f"JUnit {attribute} total exceeds the recorded test cases")
+            if attribute == "tests" and count != actual:
+                raise ValueError("JUnit tests total differs from the recorded test cases")
 
 
 def _observed_test(check, cases, code):

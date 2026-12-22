@@ -673,6 +673,23 @@ class ChangeVerificationTest(unittest.TestCase):
                 self.assertEqual(attempt["verdict"], "inconclusive")
                 self.assertIn(f"JUnit {attribute} total", attempt["reason"])
 
+    def test_junit_partial_and_disabled_results_cannot_support_verification(self):
+        self.configure(self.check("orders", "test", "dummy"))
+        for xml in (
+            '<testsuite tests="42"><testcase name="one"/></testsuite>',
+            '<testsuite tests="1" skipped="1"><testcase name="one" status="notrun" result="skipped"/></testsuite>',
+            '<testsuite tests="2" disabled="2"><testcase name="one" status="disabled"/><testcase name="two"/></testsuite>',
+            '<testsuite tests="0"><testcase name="one"/></testsuite>',
+        ):
+            with self.subTest(xml=xml):
+                self.replace_runner(xml, 0)
+                code, report = self.run_cli()
+                self.assertEqual((code, report["results"][0]["verdict"]), (1, "inconclusive"), report)
+        self.replace_runner('<testsuite tests="2" skipped="1"><testcase name="one" result="skipped"/>'
+                            '<testcase name="two"/></testsuite>', 0)
+        code, report = self.run_cli()
+        self.assertEqual((code, report["results"][0]["attempts"][0]["executed"]), (0, 1), report)
+
     def test_pit_separates_timeout_from_uncovered_mutation(self):
         self.replace_runner('<mutations>' + '<mutation status="TIMED_OUT"/><mutation status="NO_COVERAGE"/>' * 51
                             + '</mutations>', 0)
