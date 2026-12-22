@@ -1,5 +1,7 @@
 """Check a saved decision against its ordered results and the reviewed policy."""
 
+from .change_scope import checkout_coverage
+
 
 class InvalidEvidence(ValueError):
     pass
@@ -196,6 +198,16 @@ def check_completion(report, claim_id=None):
     decision["currentness"] = report["currentness"]
     if report["currentness"] != "current":
         return {**decision, "reason": report["currentnessReason"]}
+    if "scopeChangedPaths" in report:
+        checks = report["checks"]
+        if claim_id is not None:
+            required = next((claim["requiredChecks"] for claim in report["claims"] if claim["id"] == claim_id), ())
+            checks = [check for check in checks if check["id"] in required]
+        coverage = checkout_coverage(report["scopeChangedPaths"], checks)
+        decision["checkoutCoverage"] = coverage
+        if coverage["excludedFiles"]:
+            decision["scopeWarning"] = {"code": "changed_files_outside_verification_scope",
+                                        "message": "Review excluded paths and select additional checks when relevant."}
     if claim_id is not None:
         for claim in report["claims"]:
             if claim["id"] == claim_id:
@@ -219,6 +231,9 @@ def select_check_evidence(report, check_id):
 
 def _compact_check(result):
     summary = {"id": result["id"], "verdict": result["verdict"]}
+    if "outsideSparseCheckout" in result:
+        scope = result["outsideSparseCheckout"]
+        summary["outsideSparseCheckout"] = {"count": scope["count"], "paths": scope["paths"][:10]}
     if result["verdict"] in {"passed", "proved"}:
         return summary
     attempts = list(result.get("attempts", []))
@@ -248,7 +263,7 @@ def compact_status(report):
     keys = ("schemaVersion", "runId", "state", "verdict", "reason", "reasonCode", "currentness", "currentnessReason",
             "checksVerdict", "policyVerdict", "claimVerdict", "recordedVerdict",
             "recordedChecksVerdict", "recordedPolicyVerdict", "recordedClaimVerdict", "evidencePath",
-            "base", "claimId")
+            "base", "claimId", "checkoutCoverage")
     results = report.get("results", [])
     summary = {key: report[key] for key in keys if key in report}
     summary.update(completedChecks=len(results), totalChecks=len(report.get("checks", [])),
@@ -259,4 +274,7 @@ def compact_status(report):
         summary.update(issues=issues[:10], issueCount=len(issues))
     if warnings := report.get("warnings"):
         summary.update(warnings=warnings[:10], warningCount=len(warnings))
+    if (coverage := summary.get("checkoutCoverage")) and coverage["excludedFiles"]:
+        summary["scopeWarning"] = {"code": "changed_files_outside_verification_scope",
+                                   "message": "Review excluded paths and select additional checks when relevant."}
     return summary

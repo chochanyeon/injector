@@ -127,7 +127,7 @@
 | [T-1110](work-items/T-1110.ko.md) | 재시작 복구 | 검증 | 실패한 기동 시도 이후 실행 중인 그래프를 사용하여 복구한다. | [검증](work-items/T-1110.ko.md#검증) |
 | [T-1120](work-items/T-1120.ko.md) | 포트 검증 | 검증 | Compose 호스트·컨테이너 포트 쌍과 호스트 주소 충돌을 검사한다. | [검증](work-items/T-1120.ko.md#검증) |
 | [T-1130](work-items/T-1130.ko.md) | MCP 입력 및 worker 상태 | 검증 | 기본 입력을 일관되게 해석하고 검증 worker 종료를 감지한다. | [검증](work-items/T-1130.ko.md#검증) |
-| [T-1140](work-items/T-1140.ko.md) | 검증 범위 증거 | 예정 | 간결 상태와 gate 응답에서 제외된 변경을 확인한다. | [검증](work-items/T-1140.ko.md#검증) |
+| [T-1140](work-items/T-1140.ko.md) | 검증 범위 증거 | 검증 | 간결 상태와 gate 응답에서 제외된 변경을 확인한다. | [검증](work-items/T-1140.ko.md#검증) |
 | [T-1150](work-items/T-1150.ko.md) | 등록과 스킬 동기화 | 예정 | 생성된 registry에 소스 루트를 기록하고 설치된 등록 가이드를 갱신한다. | [검증](work-items/T-1150.ko.md#검증) |
 | [T-1160](work-items/T-1160.ko.md) | 런타임 모듈 책임 | 예정 | 기존 진입점을 유지하면서 검증된 단위로 책임을 분리한다. | [검증](work-items/T-1160.ko.md#검증) |
 

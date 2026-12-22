@@ -29,6 +29,7 @@ from .change_evidence import (InvalidEvidence, check_completion, check_descripto
 from .change_history import index_run, scoped_runs
 from .change_impact import recommend, validate_impact
 from .change_reports import MAX_REPORT_BYTES, compare_mutations, evaluate_reports
+from .change_scope import checkout_coverage, in_checkout_scope
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +37,7 @@ CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-
                "resilience", "scenario", "service-compatibility", "counterexample", "migration", "concurrency"}
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
 REGISTRY_CHECKS = {"scenario", "service-compatibility", "concurrency"}
-EVIDENCE_VERSION = 8
+EVIDENCE_VERSION = 9
 MIN_SPARSE_GIT = (2, 35, 0)
 DEFAULT_RUN_TIMEOUT = 3600
 RUN_DEADLINE = ContextVar("verification deadline", default=None)
@@ -295,15 +296,6 @@ def _executable(checkout, name):
     return sys.executable if name == "{python}" else name
 
 
-def in_checkout_scope(name, directories, *, directory=False):
-    if not directories:
-        return True
-    # Cone mode includes files immediately inside each selected directory's ancestors.
-    parent = name if directory else name.rpartition("/")[0]
-    return (not parent or any(parent == root or parent.startswith(root + "/") or root.startswith(parent + "/")
-                              for root in directories))
-
-
 def _require_sparse_inputs(check, names):
     directories = check.get("sparseCheckout")
     if not directories:
@@ -510,6 +502,9 @@ def describe(project, policy, base=None, selected=None, claim=None, claim_id=Non
             }]
     if omitted:
         report["omittedGitlinks"] = omitted
+    if any(check.get("sparseCheckout") for check in chosen):
+        paths = _impact_paths(project, base, head, _changed_paths(project, head))
+        report["checkoutCoverage"] = checkout_coverage(paths, chosen)
     for check in chosen:
         if check["kind"] in REGISTRY_CHECKS:
             _registry_launch_paths(project, check)
@@ -716,8 +711,13 @@ def _current_verdict(report, run):
                 expected = [{"scenario": name, "verdict": "PASS"} for name in case_names[item["id"]]]
                 if item.get("cases") != expected:
                     raise InvalidEvidence("Recorded scenario results do not match the reviewed suite")
-        if snapshot(report)[1] != report["candidateSha256"]:
+        changed, digest = snapshot(report)
+        if digest != report["candidateSha256"]:
             return stale("Working tree changed")
+        if any(check.get("sparseCheckout") for check in selected):
+            paths = sorted(_impact_paths(project, report["base"], report["head"], changed))
+            if paths != report.get("scopeChangedPaths") or checkout_coverage(paths, selected) != report.get("checkoutCoverage"):
+                raise InvalidEvidence("Checkout scope evidence does not match the reviewed changes")
     except InvalidEvidence:
         raise
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -1336,8 +1336,7 @@ def run_checks(run):
             raise VerificationError("Verification inputs changed after planning. Start a new run.")
         _cancelled(run)
         checkout = _checkout_runner(project)
-        changed = (_impact_paths(project, plan["base"], plan["head"], plan["changedFiles"])
-                   if any("sparseCheckout" in check for check in selected) else ())
+        changed = plan.get("scopeChangedPaths", ())
         for item in plan["checks"]:
             _cancelled(run)
             check = by_id[item["id"]]
@@ -1431,6 +1430,9 @@ def prepare_run(storage, plan, *, save_inputs=False, keep_failed_checkouts=False
             if sorted(_impact_paths(project, plan["base"], plan["head"], changed)) != plan["impact"]["changedPaths"]:
                 raise VerificationError("Changed paths moved during planning. Start a new affected run.")
         report.update(changedFiles=changed, candidateSha256=candidate, candidateSnapshotSeconds=snapshot_seconds)
+        if any(check.get("sparseCheckout") for check in plan["checks"]):
+            paths = sorted(_impact_paths(Path(plan["project"]), plan["base"], plan["head"], changed))
+            report.update(scopeChangedPaths=paths, checkoutCoverage=checkout_coverage(paths, plan["checks"]))
         if save_inputs:
             report["candidateInputs"] = {"archive": "candidate-inputs.zip", "deleted": [
                 name for name in changed if not (run / "inputs" / name).is_file()

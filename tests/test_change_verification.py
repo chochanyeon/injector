@@ -1221,6 +1221,16 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual(report["results"][0]["sparseCheckout"], ["services/orders"])
         self.assertEqual(report["results"][0]["outsideSparseCheckout"]["paths"],
                          ["services/mobile/committed.txt", "services/mobile/local.txt"])
+        from verifier.change_evidence import check_completion, compact_status
+
+        summary = compact_status(report)
+        decision = check_completion(report)
+        for view in (summary, decision):
+            self.assertEqual(view["checkoutCoverage"]["excludedFiles"], 2)
+            self.assertEqual(view["checkoutCoverage"]["excludedPaths"],
+                             ["services/mobile/committed.txt", "services/mobile/local.txt"])
+        self.assertEqual(summary["checkResults"][0]["outsideSparseCheckout"]["count"], 2)
+        self.assertEqual(decision["scopeWarning"]["code"], "changed_files_outside_verification_scope")
         with ZipFile(Path(report["evidencePath"]) / report["candidateInputs"]["archive"]) as archive:
             self.assertIn("services/mobile/local.txt", archive.namelist())
         self.assertTrue((mobile / "local.txt").is_file())
@@ -1238,6 +1248,7 @@ class ChangeVerificationTest(unittest.TestCase):
         code, report = self.run_cli()
         self.assertEqual((code, report["checkoutMode"]), (0, "mixed"), report)
         self.assertNotIn("sparseCheckout", report["results"][1])
+        self.assertEqual(check_completion(report)["checkoutCoverage"]["excludedFiles"], 0)
 
         self.configure({**check, "sparseCheckout": ["services/typo"]})
         code, report = self.run_cli()

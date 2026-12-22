@@ -40,7 +40,7 @@ Gradle 모노레포에서는 `python injector.py verify-change init --project SE
 
 sparse 검증에는 Git 2.35 이상이 필요하다. `doctor`, 계획, 실행은 PATH에서 선택된 Git을 확인한다. `sparse_git_unsupported`가 반환되면 실행 셸의 PATH 앞에 지원하는 Git을 배치하거나 그 환경에서 Windows 브로커를 갱신한다. 스냅샷은 수정본을 적용하기 전에 cone 모드와 추적 중인 루트 파일을 확인한다. 이 확인 절차가 추가되기 전에 남긴 sparse 증거로 승인하려면 다시 실행한다. [Git 2.35 릴리스 노트](https://github.com/git/git/blob/v2.35.0/Documentation/RelNotes/2.35.0.txt#L70-L71)
 
-기준본과 수정본에 같은 범위를 적용한다. 범위 밖 gitlink는 별도 제외 설정 없이 생략된다. 범위 안 gitlink에는 `excludeGitlinks` 검토 규칙이 적용된다. 선언한 테스트 파일, OpenAPI 문서 또는 확인 가능한 실행 파일이 범위 밖이면 계획을 차단한다. 상세 결과의 `checkoutMode`는 `full`, `sparse`, `mixed` 중 하나다. 각 sparse 결과에는 범위와 `outsideSparseCheckout`이 있어 비교에서 제외된 변경 건수와 최대 50개 경로를 확인할 수 있다. 전체 수정본의 지문은 계속 기록한다.
+기준본과 수정본에 같은 범위를 적용한다. 범위 밖 gitlink는 별도 제외 설정 없이 생략된다. 범위 안 gitlink에는 `excludeGitlinks` 검토 규칙이 적용된다. 선언한 테스트 파일, OpenAPI 문서 또는 확인 가능한 실행 파일이 범위 밖이면 계획을 차단한다. 상세 결과의 `checkoutMode`는 `full`, `sparse`, `mixed` 중 하나다. 각 sparse 결과에는 범위와 `outsideSparseCheckout`이 있어 비교에서 제외된 변경 건수와 최대 50개 경로를 확인할 수 있다. 전체 수정본의 지문은 계속 기록한다. `checkoutCoverage`에는 선택한 체크아웃 중 하나 이상에 포함된 변경 파일과 모든 체크아웃에서 제외된 파일이 기록된다. 간결 상태에는 검사별 제외 정보와 범위 경고가 표시된다. 정책 또는 동작 gate에서는 해당 선택 범위를 보고한다. 제외 경로를 검토하고 관련 검사를 추가로 실행한다. 이 수치는 체크아웃에 포함된 경로를 나타낸다.
 
 sparse checkout은 격리 작업 트리에 쓰는 파일을 줄인다. 원본 저장소의 Git 객체를 재사용하므로 원격 저장소의 clone 범위에는 영향이 없다. 승인 범위는 검토한 정책에 따르며 빌드 의존성을 자동 추론하지 않는다. Windows MCP를 업데이트했다면 브로커를 갱신한다. [T-970](work-items/T-970.ko.md)
 
@@ -116,7 +116,7 @@ python3 /path/to/injector/injector.py verify-change run --project /path/to/proje
 
 `BASE_COMMIT`에는 작업 기준 커밋이나 PR의 병합 기준을 넣는다. 생략하면 비교 검사는 upstream과의 병합 기준을 사용한다. `plan`으로 검사 구성을 확인하고, 검사를 좁힐 때 `--check CHECK_ID`를 반복 지정한다. CI도 같은 명령을 실행하고 `evidencePath`의 실행 기록을 보존할 수 있다. 병합 검사에는 검토된 정책 버전을 사용한다.
 
-계획이 `comparison_base_required`를 반환하면 작업의 기준 커밋을 직접 전달한다. 변경이 없는 체크아웃이 추적 브랜치와 같으면 이전 커밋을 기준으로 지정한다. 완료 보고에서 `change_evidence`나 CLI `status`로 증거가 적용되는지 확인한다. HEAD, 작업 트리, 정책, 기록한 시나리오 구성 또는 실행 입력 지문이 바뀌면 현재 판정을 보류한다. 상세·간결 응답은 기존 판정을 `recordedVerdict`에 남긴다. 검사·정책·동작별 판정이 있으면 각각 `recordedChecksVerdict`, `recordedPolicyVerdict`, `recordedClaimVerdict`에 남긴다. 버전 8 이전 증거로 승인하려면 검증을 다시 실행한다. 시나리오 구성에는 스위트와 케이스, registry와 등록된 노드 파일이 포함된다. 선택한 소스 체크아웃 내부의 import 프로젝트는 각 검증 스냅샷의 대응 디렉터리에서 실행한다. 스위트 증거에는 실제 소스 프로젝트가 기록된다. 소스 트리 외부의 import 프로젝트는 별도의 저장소 검증 범위를 구성할 때까지 검증을 차단한다. 선언한 입력으로 추적하지 않는 외부 인프라가 달라지면 다시 검사한다.
+계획이 `comparison_base_required`를 반환하면 작업의 기준 커밋을 직접 전달한다. 변경이 없는 체크아웃이 추적 브랜치와 같으면 이전 커밋을 기준으로 지정한다. 완료 보고에서 `change_evidence`나 CLI `status`로 증거가 적용되는지 확인한다. HEAD, 작업 트리, 정책, 기록한 시나리오 구성 또는 실행 입력 지문이 바뀌면 현재 판정을 보류한다. 상세·간결 응답은 기존 판정을 `recordedVerdict`에 남긴다. 검사·정책·동작별 판정이 있으면 각각 `recordedChecksVerdict`, `recordedPolicyVerdict`, `recordedClaimVerdict`에 남긴다. 버전 9 이전 증거로 승인하려면 검증을 다시 실행한다. 시나리오 구성에는 스위트와 케이스, registry와 등록된 노드 파일이 포함된다. 선택한 소스 체크아웃 내부의 import 프로젝트는 각 검증 스냅샷의 대응 디렉터리에서 실행한다. 스위트 증거에는 실제 소스 프로젝트가 기록된다. 소스 트리 외부의 import 프로젝트는 별도의 저장소 검증 범위를 구성할 때까지 검증을 차단한다. 선언한 입력으로 추적하지 않는 외부 인프라가 달라지면 다시 검사한다.
 
 재연결 후 실행 ID를 모르면 `change_list(project=...)` 또는 아래 명령으로 찾는다. 체크아웃과 정책 경로가 모두 일치하는 보고서를 최근 수정 순으로 보여주며 읽을 수 없는 기록은 건너뛴다. 기본 10건이며 `hasMore`가 참이면 최대 50건까지 조회할 수 있다. 기준 커밋, 검사 목록과 동작 ID가 작업과 일치하는지 확인한다. `recordedState`는 마지막으로 저장된 상태이므로 현재 상태는 `change_status`로 조회한다.
 
