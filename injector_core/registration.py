@@ -177,7 +177,7 @@ def convert_draft(data, project, destination):
             variants["headless"] = headless
     mappings = [{"hostname": item.get("hostname"), "address": item.get("address"),
                  "method": _required(item, "mechanism", "nameMappings")} for item in data["nameMappings"]]
-    registry = {"schemaVersion": "1.1", "nodes": list(nodes.values()), "profiles": {
+    registry = {"schemaVersion": "1.1", "projectRoot": str(project), "nodes": list(nodes.values()), "profiles": {
         profile: {"targets": targets, "selections": {key: "local" for key in nodes}}}}
     if mappings:
         registry["nameMappings"] = mappings

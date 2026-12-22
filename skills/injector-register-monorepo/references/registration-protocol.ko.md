@@ -114,7 +114,7 @@ python injector.py draft-convert <registration-draft.json> --project <소스-워
 
 선택한 프로필 하나와 그 프로필에서 도달하는 노드를 변환한다. 실행 스키마의 readiness 필드를 채운다. IntelliJ는 `projectPath`, `module`, `mainClass`, 프로세스는 `workingDirectory`와 `command`, Compose는 `file`, `service`, `projectName`을 사용한다. 모든 주입 소스에 `component`(`url`, `host`, `port`)를 지정한다. 실행 설정에는 `environment`, `vmOptions`, `vmProperties`, `springProperties`를 넣을 수 있다. 쓰지 않는 채널은 생략한다.
 
-범위의 각 노드와 연결에 근거를 붙이고, 소스 상대 파일·줄과 기대 `startupOrder`를 확인한다. 검토가 끝나지 않은 값과 발견 사항은 초안에 유지한다. 변환 결과는 노드별 `local` variant가 있는 새 Registry다. 기존 파일과 후보를 비교한 뒤 변경을 반영한다.
+범위의 각 노드와 연결에 근거를 붙이고, 소스 상대 파일·줄과 기대 `startupOrder`를 확인한다. 검토가 끝나지 않은 값과 발견 사항은 초안에 유지한다. 변환 결과는 노드별 `local` variant가 있는 새 Registry이며 `projectRoot`에 소스 절대경로를 기록한다. Injector 설정 저장소에 Registry를 보관하고 파일을 직접 선택한다. 다른 워크트리를 사용할 때는 `--project`로 경로를 덮어쓴다. 기존 파일과 후보를 비교한 뒤 변경을 반영한다.
 
 IntelliJ로 실행하는 Gradle Boot 앱의 초안 `execution`에 `"gradleBootJar": {"buildRoot": "apps", "task": ":orders:bootJar"}`를 추가한다. Wrapper 루트와 Gradle 프로젝트를 확인한 빌드 설정을 근거로 남긴다. 루트 프로젝트의 태스크는 `:bootJar`로 지정한다. 앱의 작업 디렉터리가 IntelliJ `projectPath`와 다르면 `execution.workingDirectory`를 지정한다. 변환기가 같은 의존성 그래프, readiness, 실행 설정을 가진 `headless` process variant를 함께 생성한다. [CI 기동 검증](../../../docs/agent-runtime.ko.md)
 

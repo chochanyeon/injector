@@ -51,6 +51,21 @@ class RegistrationTests(unittest.TestCase):
             self.convert()
         self.assertEqual(self.output.read_bytes(), original)
 
+    def test_central_registry_retains_source_and_supports_worktree_override(self):
+        from injector_core.registry import source_project
+
+        with TemporaryDirectory() as directory:
+            settings = Path(directory).resolve()
+            self.output = settings / "candidate.json"
+            self.convert()
+            self.assertEqual(source_project(registry=self.output), self.root)
+            data, plan = select_plan(source_project(registry=self.output), "orders", "local", registry=self.output)
+            self.assertEqual(plan["order"], ["catalog", "orders"])
+            self.assertEqual(data["projectRoot"], str(self.root))
+            alternate = settings / "worktree"
+            alternate.mkdir()
+            self.assertEqual(source_project(alternate, registry=self.output), alternate)
+
     def test_incomplete_draft_remains_reviewable_without_creating_registry(self):
         self.draft["nodes"][0]["execution"] = None
         self.draft["findings"] = [{"id": "Q-01", "severity": "blocking", "field": "/nodes/0/execution"}]
