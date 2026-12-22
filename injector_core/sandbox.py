@@ -31,6 +31,7 @@ from .strict_json import decode_json
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "restart", "restart-target", "cancel", "list", "doctor",
               "status", "logs", "verify", "verifications", "stop", "reset", "spring-values")
+WAITABLE_ACTIONS = ("start", "restart", "restart-target", "verify")
 
 
 def _now():
@@ -414,7 +415,8 @@ def _variant_info(variant):
 def capabilities(registry=None, project=None, target=None, profile=None, variant=None, compact=False):
     result = {"variantSyntax": "NODE=VARIANT"}
     if not compact or registry is None and project is None and target is None:
-        result.update(operations=OPERATIONS, remediations=REMEDIATIONS)
+        result.update(operations=OPERATIONS, remediations=REMEDIATIONS,
+                      actionWait={"operations": WAITABLE_ACTIONS, "maxMs": 20000, "defaultMs": 0})
     if registry is None and project is None and target is None and profile is None and not variant:
         return result
     root = source_project(project, registry=registry)
@@ -734,9 +736,13 @@ def _attempt_verifications(session, directory, attempt, only=None):
     return sorted(results, key=lambda item: (item["createdAt"], item["runId"]))
 
 
-def _wait_for(session, wait_ms, read, pending):
-    if not 0 <= wait_ms <= 20000:
+def _validate_wait(wait_ms):
+    if type(wait_ms) is not int or not 0 <= wait_ms <= 20000:
         raise SandboxError("invalid_wait", "use a wait of 0–20000 ms")
+
+
+def _wait_for(session, wait_ms, read, pending):
+    _validate_wait(wait_ms)
     deadline = time.monotonic() + wait_ms / 1000
     while True:
         result = read(session)
@@ -1255,6 +1261,8 @@ def dispatch(operation, *, scope=None, **options):
     if session_id is not None:
         reply["sessionId"] = session_id
     try:
+        wait_ms = options.pop("wait_ms", 0) if operation in WAITABLE_ACTIONS else 0
+        _validate_wait(wait_ms)
         if operation in ("check", "spring-values") and (sources := options.pop("spring_source", None)):
             from .spring_values import scan
 
@@ -1300,6 +1308,20 @@ def dispatch(operation, *, scope=None, **options):
                 result = cancel(session)
             else:
                 raise SandboxError("unknown_operation", "unknown sandbox operation")
+        if wait_ms:
+            if operation == "verify":
+                reply["runId"] = result["runId"]
+                if result["status"] in PENDING_RUN:
+                    result = verifications(session, result["runId"], wait_ms)
+                if result["status"] in PENDING_RUN:
+                    result["nextAction"] = {"tool": "sandbox_verifications", "arguments": {
+                        "session": session_id, "run": result["runId"], "wait_ms": wait_ms}}
+            else:
+                reply["sessionId"] = result["sessionId"]
+                current = status(_session(result["sessionId"], scope), wait_ms, compact=True)
+                if current["attempt"] != result["attempt"]:
+                    raise SandboxError("attempt_changed", "another attempt started while waiting; read sandbox status")
+                result = current
         return {**reply, **result}
     except (OSError, RegistryError, ValueError, sqlite3.Error, psutil.Error) as error:
         diagnostic = _diagnostic(error, "invalid_plan" if operation in ("check", "capabilities") else "runtime_error")
@@ -1328,6 +1350,7 @@ def argument_parser():
             begin.add_argument(argument)
         begin.add_argument("--variant", action="append")
         if operation == "start":
+            begin.add_argument("--wait-ms", type=int, default=0, help="wait up to 20000 ms and return compact status")
             begin.add_argument("--request-id")
             begin.add_argument("--retry", action="store_true")
         else:
@@ -1349,7 +1372,7 @@ def argument_parser():
     for operation in ("status", "logs", "verify", "verifications", "stop", "reset", "cancel", "restart", "restart-target"):
         command = sub.add_parser(operation)
         command.add_argument("--session", required=True)
-        if operation in ("status", "verifications"):
+        if operation in ("status", "verifications", *WAITABLE_ACTIONS):
             command.add_argument("--wait-ms", type=int, default=0, help="wait up to 20000 ms for startup or a selected run")
         if operation == "status":
             command.add_argument("--compact", action="store_true", help="show progress, diagnostics and the next action")

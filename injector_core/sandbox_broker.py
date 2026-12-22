@@ -126,6 +126,8 @@ def _request(operation, body=None, *, record=None):
     try:
         timeout = 300 if operation in ("check", "list", "doctor") or operation.startswith("change-") else (
             2 if operation == "health" else 6)
+        if (body or {}).get("wait_ms"):
+            timeout = 40  # Allow for launch, a bounded wait and a final health probe.
         with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             return json.load(response)
     except (OSError, ValueError, HTTPException) as error:
@@ -188,6 +190,8 @@ def broker_health():
 
 
 def mcp_launch(operation, scope, **options):
+    if options.get("wait_ms") == 0:
+        options.pop("wait_ms")  # Keep immediate launches compatible with older brokers.
     record = None
     try:
         if operation in ("list", "doctor"):

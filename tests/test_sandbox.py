@@ -23,15 +23,37 @@ from test_runtime import fixture, free_port, process_variant, write_registry
 
 
 class SandboxTests(unittest.TestCase):
+    def test_action_wait_rejects_invalid_deadline_before_side_effects(self):
+        from injector_core import sandbox
+        for operation in sandbox.WAITABLE_ACTIONS:
+            with self.subTest(operation=operation), patch.object(sandbox, "start") as start, patch.object(sandbox, "_session") as lookup:
+                args = ["--registry", "unused", "--target", "main"] if operation == "start" else ["--session", "a" * 32]
+                options = vars(sandbox.argument_parser().parse_args([operation, *args, "--wait-ms", "20001"]))
+                self.assertEqual(dispatch(**options)["error"]["code"], "invalid_wait")
+                start.assert_not_called()
+                lookup.assert_not_called()
+
+    def test_pending_verify_wait_resumes_the_same_run(self):
+        from injector_core import sandbox
+        run = {"status": "queued", "runId": "b" * 32}
+        with (patch.object(sandbox, "_session"), patch.object(sandbox, "verify", return_value=run),
+              patch.object(sandbox, "verifications", return_value=dict(run))):
+            reply = dispatch("verify", session="a" * 32, wait_ms=10)
+        self.assertEqual(reply["nextAction"], {"tool": "sandbox_verifications", "arguments": {
+            "session": "a" * 32, "run": run["runId"], "wait_ms": 10}})
+
     def test_abandon_archives_the_session_and_retains_ownership_for_cleanup(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             fixture(root)
             scope = {"project": str(root), "registry": str(root / "registry.json")}
-            session = dispatch("start", scope=scope, target="main")["sessionId"]
+            started = dispatch("start", scope=scope, target="main", wait_ms=15000)
+            session = started["sessionId"]
             directory = Session(session).directory
             try:
-                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                self.assertEqual(started["status"], "ready", started)
+                self.assertIn("targetEndpoints", started)
+                self.assertNotIn("nodes", started)
                 manifest = runtime._session(directory)
                 archived = dispatch("stop", scope=scope, session=session, abandon=True)
                 self.assertEqual(archived["status"], "archived", archived)
@@ -435,10 +457,9 @@ class SandboxTests(unittest.TestCase):
                 self.assertIn({"code": "process_missing", "node": "main"}, doctor["sessions"][0]["issues"])
                 listing = dispatch("list", registry=path)
                 self.assertEqual([item["sessionId"] for item in listing["sessions"]], [session])
-                restarted = dispatch("restart-target", session=session)
+                restarted = dispatch("restart-target", session=session, wait_ms=15000)
                 self.assertEqual((restarted["sessionId"], restarted["attempt"]), (session, 2), restarted)
-                status = self.wait_for_start(session)
-                self.assertEqual(status["status"], "ready", status)
+                self.assertEqual(restarted["status"], "ready", restarted)
                 current = {item["node"]: item for item in runtime._session(directory)["resources"]}
                 self.assertEqual(original["dependency"], current["dependency"])
                 self.assertNotEqual(original["main"]["created"], current["main"]["created"])

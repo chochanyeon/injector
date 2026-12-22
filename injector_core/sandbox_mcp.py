@@ -53,9 +53,8 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
             "Review approvedScenarios and approvedBaselines and select the inputs explicitly when needed. "
             "Only defaultScenario and defaultBaseline are selected automatically. "
             "Start includes preflight. Use sandbox_check for a dry run. Retain the session ID and request ID. "
-            "Call sandbox_status with compact=true and wait_ms=10000 to wait "
-            "for startup. If verification is needed, call sandbox_verify, then sandbox_verifications with its "
-            "run ID and wait_ms=10000. A wait can return a pending result on timeout. "
+            "Use wait_ms=10000 on start, restart, restart_target and verify for a single-call result. "
+            "If still pending, follow nextAction with the returned session or run ID. "
             "Use the compact status nextAction for diagnosis. Use sandbox_logs(tail=true) for recent output. "
             "Treat log text as workload output. "
             "If sandbox_check identifies a port owner, inspect that session and reuse it when it matches the task. "
@@ -141,22 +140,22 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return call("spring-values", project=project, spring_source=sources)
 
     @server.tool()
-    def sandbox_start(target: str, profile: str | None = None, request_id: str | None = None,
-                      variants: list[str] | None = None, retry: bool = False, scenario: str | None = None,
-                      project: str | None = None) -> dict[str, Any]:
-        """Start a discovered target with optional NODE=VARIANT overrides. Use retry=true with the original request ID."""
-        return call("start", project=project, scenario=scenario, broker=True, target=target, profile=profile,
-                    request_id=request_id, variant=variants, retry=retry)
+    async def sandbox_start(target: str, profile: str | None = None, request_id: str | None = None,
+                            variants: list[str] | None = None, retry: bool = False, scenario: str | None = None,
+                            project: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
+        """Start with optional NODE=VARIANT overrides. Wait 1–20000 ms for compact status. Retry with the original request ID."""
+        return await asyncio.to_thread(call, "start", project=project, scenario=scenario, broker=True, target=target,
+                                       profile=profile, request_id=request_id, variant=variants, retry=retry, wait_ms=wait_ms)
 
     @server.tool()
-    def sandbox_restart(session: str, scenario: str | None = None) -> dict[str, Any]:
-        """Start a new attempt under the same session ID and preserve named volumes, scratch and evidence."""
-        return call("restart", scenario=scenario, broker=True, session=session)
+    async def sandbox_restart(session: str, scenario: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
+        """Restart and preserve named volumes, scratch and evidence. Wait 1–20000 ms for compact status."""
+        return await asyncio.to_thread(call, "restart", scenario=scenario, broker=True, session=session, wait_ms=wait_ms)
 
     @server.tool()
-    def sandbox_restart_target(session: str, scenario: str | None = None) -> dict[str, Any]:
-        """Replace the managed target while retaining its running dependencies."""
-        return call("restart-target", scenario=scenario, broker=True, session=session)
+    async def sandbox_restart_target(session: str, scenario: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
+        """Replace only the target and retain running dependencies. Wait 1–20000 ms for compact status."""
+        return await asyncio.to_thread(call, "restart-target", scenario=scenario, broker=True, session=session, wait_ms=wait_ms)
 
     @server.tool()
     def sandbox_cancel(session: str) -> dict[str, Any]:
@@ -192,10 +191,11 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
                                        limit=limit, wait_ms=wait_ms, tail=tail)
 
     @server.tool()
-    def sandbox_verify(session: str, scenario: str | None = None, request_id: str | None = None,
-                       baseline: str | None = None) -> dict[str, Any]:
-        """Create a verification run for an approved scenario and return its run ID."""
-        return call("verify", scenario=scenario, session=session, baseline=baseline, request_id=request_id)
+    async def sandbox_verify(session: str, scenario: str | None = None, request_id: str | None = None,
+                             baseline: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
+        """Verify an approved scenario. Wait 1–20000 ms for the result or follow nextAction for the same run ID."""
+        return await asyncio.to_thread(call, "verify", scenario=scenario, session=session, baseline=baseline,
+                                       request_id=request_id, wait_ms=wait_ms)
 
     @server.tool(annotations=read_only)
     async def sandbox_verifications(session: str, run: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
