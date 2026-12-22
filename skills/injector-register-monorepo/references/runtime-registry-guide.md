@@ -20,6 +20,8 @@ Set IntelliJ `projectPath` to the directory opened by the IDE. When IntelliJ ope
 
 For an existing Gradle Boot registry, copy the reviewed IntelliJ variant to `headless` and use an execution object like `{"type": "process", "workingDirectory": "apps/orders", "gradleBootJar": {"buildRoot": "apps", "task": ":orders:bootJar"}}` in schema 1.1. The build root is relative to the source checkout. The runtime reads the archive produced by the selected task. [CI launch](../../../docs/agent-runtime.md#boot-a-gradle-application-in-ci)
 
+A Compose variant can declare the same `gradleBootJar` in `execution`. Check the service build context and Dockerfile archive input. Injector prepares the original task output with host Gradle before starting the service.
+
 ## 2. Trace the app's configuration readers
 
 Locate modules and launch definitions with `rg --files`. Choose injection by the consumer.

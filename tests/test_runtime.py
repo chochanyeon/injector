@@ -167,6 +167,83 @@ class RuntimeTests(unittest.TestCase):
             finally:
                 manifest.unlink(missing_ok=True)
 
+    def test_gradle_compose_builds_before_up_and_never_starts_on_build_failure(self):
+        self.data["schemaVersion"] = "1.1"
+        main = self.data["nodes"][0]["variants"]["local"]
+        boot = {"buildRoot": "java build", "task": ":bootJar"}
+        main.update(execution={"type": "compose", "file": "compose.yaml", "projectName": "test",
+                               "service": "main", "gradleBootJar": boot},
+                    readiness={"type": "compose", "timeoutSeconds": 3}, dependencies=[], endpoints={})
+        (self.root / "compose.yaml").touch()
+        wrapper = self.root / "java build/gradle/wrapper"
+        wrapper.mkdir(parents=True)
+        write_registry(self.root, self.data)
+        running, calls = [], []
+        service = {"build": {"context": "."}, "healthcheck": {"test": ["CMD", "true"]}}
+        failing = foreign = False
+
+        def podman(args, **kwargs):
+            if "config" in args:
+                return json.dumps({"services": {"main": service}})
+            if "up" in args:
+                self.assertEqual(calls[-1], "bootJar")
+                self.assertIn("--build", args)
+                calls.append("up")
+                running.append("container")
+            elif args[0] == "rm":
+                running.clear()
+            else:
+                self.fail(f"unexpected Podman request: {args}")
+
+        def build(directory, session, node, project, declared, java, environment, sandbox, settings, cancel):
+            self.assertEqual((project, declared, environment["PROBE_VALUE"]), (self.root, boot, "injected value"))
+            calls.append("bootJar")
+            if failing:
+                raise runtime.ExecutionRequirementError(node, "failed build", code="gradle_build_failed")
+            if foreign:
+                running.append("foreign")
+            return directory / "boot-main.jar"
+
+        with (patch.object(runtime, "_podman", side_effect=podman),
+              patch.object(runtime, "_compose_conflicts", return_value="test-engine"),
+              patch.object(runtime, "_podman_identity", return_value="test-engine"),
+              patch.object(runtime, "_containers", side_effect=lambda *labels: list(running)),
+              patch.object(runtime, "_container_readiness", return_value=(True, "healthy")),
+              patch.object(runtime, "_process_command", return_value=[sys.executable, "-jar"]),
+              patch.object(runtime, "_build_boot_jar", side_effect=build)):
+            with self.assertRaisesRegex(RegistryError, "Gradle wrapper"):
+                check_requirements(self.root, "main", "dummy")
+            for name in ("gradle-wrapper.jar", "gradle-wrapper.properties"):
+                (wrapper / name).touch()
+            check_requirements(self.root, "main", "dummy")
+            self.assertEqual(calls, [])
+            config = service.pop("build")
+            with self.assertRaisesRegex(RegistryError, "build configuration"):
+                check_requirements(self.root, "main", "dummy")
+            service["build"] = config
+            events = []
+            try:
+                for _ in range(2):
+                    self.assertEqual(prepare(self.root, "main", "dummy", emit=events.append)["status"], "ready")
+                self.assertEqual(calls, ["bootJar", "up", "bootJar", "up"])
+                self.assertEqual(sum(event["phase"] == "building" for event in events), 2)
+                failing = True
+                with self.assertRaises(runtime.ExecutionRequirementError) as failed:
+                    prepare(self.root, "main", "dummy")
+                self.assertEqual(failed.exception.code, "gradle_build_failed")
+                self.assertEqual(calls[-1], "bootJar")
+                self.assertEqual(running, [])
+                failing, foreign = False, True
+                with self.assertRaisesRegex(RegistryError, "outside this session"):
+                    prepare(self.root, "main", "dummy")
+                self.assertEqual(running, ["foreign"])
+                self.assertEqual(calls[-1], "bootJar")
+            finally:
+                stop(self.root)
+        prepared = [("main", main, None, None, None, None)]
+        with patch.object(runtime, "_runtime_ready", return_value=True):
+            self.assertFalse(runtime._ide_session_ready({"idePlan": "key"}, prepared, "key"))
+
     def test_compose_dependencies_and_environment_are_checked_before_start(self):
         for node in self.data['nodes']:
             variant = node['variants']['local']

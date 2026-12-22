@@ -1,6 +1,7 @@
 """Opt-in checks with real Podman and MCP subprocesses."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -193,6 +194,69 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         self.reset(session)
         self.assertEqual(self.objects("volume", project), [])
         self.assertEqual(self.objects("network", project), [])
+
+    @unittest.skipUnless(os.getenv("INJECTOR_TEST_JAVA"), "set INJECTOR_TEST_JAVA for the Gradle build")
+    def test_compose_boot_jar_rebuilds_image_after_source_change(self):
+        build = self.project / "java build"
+        wrapper = build / "gradle/wrapper"
+        wrapper.mkdir(parents=True)
+        for name in ("gradle-wrapper.jar", "gradle-wrapper.properties"):
+            shutil.copyfile(ROOT / "verifier" / name, wrapper / name)
+        (build / "settings.gradle").write_text("rootProject.name = 'probe'\n", encoding="utf-8")
+        script = build / "build.gradle"
+        script.write_text("""
+tasks.register('bootJar', Jar) {
+    archiveFileName = 'probe-1.0.jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    from('revision.txt')
+}
+""", encoding="utf-8")
+        revision = build / "revision.txt"
+        revision.write_text("before", encoding="utf-8")
+        jar = build / "build/libs/probe-1.0.jar"
+        (build / "Dockerfile").write_text(
+            "FROM docker.io/library/busybox:1.37.0\nADD build/libs/probe-*.jar /app.jar\n"
+            'CMD ["sleep", "600"]\n', encoding="utf-8")
+        image = f"localhost/injector-boot-{uuid4().hex}:test"
+        self.addCleanup(self.podman, "rmi", "--ignore", image)
+        (self.project / "compose.json").write_text(json.dumps({"services": {"app": {
+            "build": {"context": build.name}, "image": image,
+            "healthcheck": {"test": ["CMD-SHELL", "test -s /app.jar"], "interval": "1s", "timeout": "1s", "retries": 1},
+        }}}), encoding="utf-8")
+        java_home = str(Path(os.environ["INJECTOR_TEST_JAVA"]).resolve().parent.parent)
+        self.write_nodes(main={
+            "execution": {"type": "compose", "file": "compose.json", "service": "app", "projectName": "acceptance",
+                          "gradleBootJar": {"buildRoot": build.name, "task": ":bootJar"}},
+            "env": {"JAVA_HOME": java_home}, "dependencies": [], "endpoints": {},
+            "readiness": {"type": "compose", "timeoutSeconds": 75},
+        })
+        args = ("--registry", str(self.registry), "--target", "main")
+        self.assertEqual(self.cli("check", *args)["status"], "ready")
+        self.assertFalse(jar.exists())
+        session = self.start()
+
+        def ready():
+            status = self.wait(session, lambda item: item["status"] not in ACTIVE_START,
+                               "Gradle Compose build did not finish", timeout=150)
+            self.assertEqual(status["status"], "ready", status)
+            container, = self.containers(session)
+            digest = sha256(jar.read_bytes()).hexdigest()
+            self.assertEqual(self.podman("exec", container, "sha256sum", "/app.jar")[0].split()[0], digest)
+            return digest
+
+        before = ready()
+        revision.write_text("after", encoding="utf-8")
+        self.cli("restart-target", "--session", session)
+        self.assertNotEqual(ready(), before)
+        with script.open("a", encoding="utf-8") as output:
+            output.write("\ntasks.named('bootJar') { enabled = false }\n")
+        self.cli("restart-target", "--session", session)
+        status = self.wait(session, lambda item: item["status"] not in ACTIVE_START,
+                           "failed Gradle Compose build did not finish", timeout=150)
+        self.assertEqual(status["status"], "failed", status)
+        self.assertEqual(status["error"]["code"], "gradle_build_failed", status)
+        self.assertTrue(jar.is_file())
+        self.assertEqual(self.containers(session), [])
 
     def test_port_conflict_then_cancel_live_compose_startup(self):
         with socket.socket() as listener:

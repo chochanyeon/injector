@@ -82,6 +82,19 @@ class RegistrationTests(unittest.TestCase):
         _, selected = select_plan(self.root, "orders", "local", registry=self.output, variants={"orders": "headless"})
         self.assertEqual(selected["steps"][-1]["runner"], "process")
 
+    def test_converts_reviewed_gradle_compose_execution(self):
+        boot = {"buildRoot": "apps", "task": ":orders:bootJar"}
+        self.draft["nodes"][0]["execution"] = {
+            "mode": "compose", "file": "compose.yaml", "service": "orders", "projectName": "orders",
+            "gradleBootJar": boot,
+        }
+        self.evidence("/nodes/0/execution/gradleBootJar", 1)
+        self.convert()
+        data, _ = select_plan(self.root, "orders", "local", registry=self.output)
+        variants = data["nodes"][0]["variants"]
+        self.assertEqual(variants["local"]["execution"]["gradleBootJar"], boot)
+        self.assertEqual(set(variants), {"local"})
+
     def test_rejects_missing_evidence_cycle_and_host_collision(self):
         edge_evidence = self.draft["evidence"].pop()
         with self.assertRaisesRegex(RegistryError, "missing evidence"):

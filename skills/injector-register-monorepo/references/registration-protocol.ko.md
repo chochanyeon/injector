@@ -117,3 +117,5 @@ python injector.py draft-convert <registration-draft.json> --project <소스-워
 범위의 각 노드와 연결에 근거를 붙이고, 소스 상대 파일·줄과 기대 `startupOrder`를 확인한다. 검토가 끝나지 않은 값과 발견 사항은 초안에 유지한다. 변환 결과는 노드별 `local` variant가 있는 새 Registry다. 기존 파일과 후보를 비교한 뒤 변경을 반영한다.
 
 IntelliJ로 실행하는 Gradle Boot 앱의 초안 `execution`에 `"gradleBootJar": {"buildRoot": "apps", "task": ":orders:bootJar"}`를 추가한다. Wrapper 루트와 Gradle 프로젝트를 확인한 빌드 설정을 근거로 남긴다. 루트 프로젝트의 태스크는 `:bootJar`로 지정한다. 앱의 작업 디렉터리가 IntelliJ `projectPath`와 다르면 `execution.workingDirectory`를 지정한다. 변환기가 같은 의존성 그래프, readiness, 실행 설정을 가진 `headless` process variant를 함께 생성한다. [CI 기동 검증](../../../docs/agent-runtime.ko.md)
+
+Compose 앱의 초안에는 `execution.mode: compose`와 기존 Compose 필드, `gradleBootJar`를 함께 기록한다. Wrapper, 태스크와 Dockerfile의 아카이브 입력을 근거로 남긴다. 변환기는 Compose 실행에 빌드 선언을 보존한다.

@@ -28,6 +28,8 @@ IntelliJ의 projectPath는 .run을 읽는 IDE 프로젝트 루트이며 서비�
 
 기존 Gradle Boot registry에 headless 실행을 추가하려면 검토된 IntelliJ variant를 `headless`로 복사하고, 스키마 1.1에서 실행 설정을 `{"type": "process", "workingDirectory": "apps/orders", "gradleBootJar": {"buildRoot": "apps", "task": ":orders:bootJar"}}`처럼 지정한다. 빌드 루트는 소스 체크아웃 기준 상대 경로다. 실행 시 선택한 태스크가 생성한 아카이브를 사용한다. [CI 기동 검증](../../../docs/agent-runtime.ko.md)
 
+Compose variant의 `execution`에도 같은 `gradleBootJar`를 선언할 수 있다. 서비스의 Compose `build`와 Dockerfile이 해당 태스크의 원본 아카이브를 읽는 경로를 확인한다. 실행 전 호스트 Gradle이 산출물을 준비한다.
+
 ## 2. 앱의 읽는 방식부터 추적
 
 `rg --files`로 모듈·설정·실행 정의를 찾고 다음 단서를 좁혀 조사한다. 키 이름만 보고 채널을 정하지 않는다.

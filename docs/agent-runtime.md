@@ -49,6 +49,25 @@ Record the reviewed `execution.gradleBootJar` in an IntelliJ registration draft 
 
 The check validates the executable, working directory and the wrapper JAR and properties under the selected build's `gradle/wrapper/`. During start the node reports `building`. The selected Gradle task supplies its archive to Injector, which starts the JAR with the same registered environment, JVM options and Spring settings as the IDE variant. Use `JAVA_HOME` for the build and launch JDK, or make `java` available on PATH. The build timeout defaults to 600 seconds and can be set with `gradleBootJar.timeoutSeconds`. Readiness has its own timeout and begins after the Java process starts.
 
+When the production Dockerfile consumes a host-built archive, declare the same `gradleBootJar` object in the schema 1.1 Compose execution.
+
+```json
+{
+  "type": "compose",
+  "file": "docker/compose.yaml",
+  "service": "orders",
+  "projectName": "orders-local",
+  "gradleBootJar": {
+    "buildRoot": "services/orders",
+    "task": ":bootJar"
+  }
+}
+```
+
+The build root and Compose file are relative to the selected source checkout. Declare `build` for the Compose service and configure the Dockerfile to consume the task’s actual archive from its build context. Injector runs the reviewed task with the host wrapper, validates the archive and then executes `compose up --build`. It uses the host JDK and Gradle cache. Gradle failure or cancellation prevents image startup. Full and target restarts rebuild the corresponding workloads. IntelliJ before-launch also prepares build-backed dependencies again. [T-1070](work-items/T-1070.md)
+
+For a sparse Verifier check, include the Gradle build inputs and the Compose build context in its reviewed scope.
+
 In CI, wait for `ready` before treating boot as successful. Read `sandbox logs` on `gradle_build_failed` or `gradle_build_timeout`. Cancel a build still in progress or stop the session after the check to clean up the staged JAR and process.
 
 ## Read live health and diagnose failures
@@ -97,7 +116,7 @@ python <injector>/injector.py sandbox doctor --registry <file> --project <checko
 python <injector>/injector.py sandbox doctor --session <id>
 ```
 
-Use `restart` to recreate all workloads under the same session ID and Compose project names. Use `restart-target` to recreate only a process or Compose target when the recorded plan still matches and its dependencies are ready. Rebuild the app artifact before restarting it when needed. Use a full restart after removing or renaming dependencies. Injector stops the previous graph using its saved ownership record. An older session without a recorded plan supports a full restart first.
+Use `restart` to recreate all workloads under the same session ID and Compose project names. Use `restart-target` to recreate only a process or Compose target when the recorded plan still matches and its dependencies are ready. Declared Gradle builds run automatically when their nodes restart. Use a full restart after removing or renaming dependencies. Injector stops the previous graph using its saved ownership record. An older session without a recorded plan supports a full restart first.
 
 If restart fails while an older workload manifest remains, `status` returns the failed `attempt` alongside the manifest's `runtimeAttempt`. Use `doctor --session` to inspect the resources still running.
 

@@ -49,6 +49,25 @@ IntelliJ 등록 초안에 확인한 `execution.gradleBootJar`를 적고 `draft-c
 
 사전 점검에서 실행 파일, 작업 디렉터리, 선택한 빌드의 `gradle/wrapper/` 아래 JAR와 properties 파일을 확인한다. 기동 중에는 노드가 `building`을 표시한다. Injector는 선택한 Gradle 태스크의 산출물을 받아 IDE variant와 같은 환경변수, JVM 옵션, Spring 설정으로 JAR를 실행한다. 빌드와 실행에 사용할 JDK는 `JAVA_HOME`으로 지정하거나 PATH에 `java`를 둔다. 빌드 제한 시간은 기본 600초이며 `gradleBootJar.timeoutSeconds`로 조정한다. readiness 검사 제한 시간은 Java 프로세스가 시작한 뒤부터 계산한다.
 
+기존 Dockerfile이 호스트에서 만든 JAR를 사용하는 경우 스키마 1.1의 Compose 실행에도 같은 `gradleBootJar`를 지정한다.
+
+```json
+{
+  "type": "compose",
+  "file": "docker/compose.yaml",
+  "service": "orders",
+  "projectName": "orders-local",
+  "gradleBootJar": {
+    "buildRoot": "services/orders",
+    "task": ":bootJar"
+  }
+}
+```
+
+`buildRoot`와 Compose 파일은 선택한 소스 체크아웃 기준 상대 경로다. Compose 서비스에 `build`를 선언하고 이미지의 Dockerfile이 지정한 태스크의 실제 아카이브를 빌드 컨텍스트에서 읽도록 설정한다. Injector는 호스트 Wrapper로 태스크를 실행하고 아카이브 산출을 검증한 뒤 `compose up --build`를 수행한다. 호스트 JDK와 Gradle 캐시를 사용하며 빌드 실패·취소 시 이미지 빌드를 시작하지 않는다. 전체 재시작이나 대상 재시작에서 다시 빌드한다. IntelliJ 실행 전 준비에서도 Gradle 빌드가 필요한 의존성을 다시 준비한다. [T-1070](work-items/T-1070.ko.md)
+
+Verifier의 sparse 검사에는 Gradle 빌드 입력과 Compose 빌드 컨텍스트를 검토한 범위에 포함한다.
+
 CI에서는 `ready`를 확인한 뒤 기동 성공으로 판단한다. `gradle_build_failed`나 `gradle_build_timeout`이면 `sandbox logs`를 읽는다. 빌드 도중에는 취소할 수 있고, 검사가 끝나면 세션을 종료해 준비한 JAR와 프로세스를 정리한다.
 
 ## 실시간 health와 실패 진단
@@ -97,7 +116,7 @@ python <injector>/injector.py sandbox doctor --registry <file> --project <checko
 python <injector>/injector.py sandbox doctor --session <id>
 ```
 
-`restart`는 같은 세션 ID와 Compose 프로젝트 이름으로 워크로드를 다시 만든다. 기록한 계획이 그대로이고 의존성이 준비된 경우 `restart-target`으로 process 또는 Compose 대상만 다시 만든다. 소스가 바뀌면 필요한 앱 산출물을 먼저 빌드한다. 의존성을 삭제하거나 이름을 바꾸면 전체 재시작을 사용한다. Injector는 저장한 소유권 기록을 기준으로 기존 그래프를 종료한다. 계획 기록이 없는 이전 세션은 전체 재시작으로 시작한다.
+`restart`는 같은 세션 ID와 Compose 프로젝트 이름으로 워크로드를 다시 만든다. 기록한 계획이 그대로이고 의존성이 준비된 경우 `restart-target`으로 process 또는 Compose 대상만 다시 만든다. Gradle 빌드를 선언한 노드는 재기동할 때 자동으로 빌드한다. 의존성을 삭제하거나 이름을 바꾸면 전체 재시작을 사용한다. Injector는 저장한 소유권 기록을 기준으로 기존 그래프를 종료한다. 계획 기록이 없는 이전 세션은 전체 재시작으로 시작한다.
 
 재시작에 실패하고 이전 워크로드 기록이 남으면 `status`에 실패한 시도 `attempt`와 기록에 남은 시도 `runtimeAttempt`가 함께 표시된다. 실제 실행 중인 리소스는 `doctor --session`에서 확인한다.
 

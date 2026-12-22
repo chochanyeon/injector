@@ -1296,6 +1296,31 @@ class ChangeVerificationTest(unittest.TestCase):
         code, report = self.run_cli()
         self.assertEqual((code, report["issues"][0]["code"]), (2, "launch_file_outside_snapshot"))
 
+    def test_gradle_compose_preflight_reports_wrapper_outside_sparse_checkout(self):
+        from verifier.change_verification import doctor
+
+        demo = ROOT / "examples/demo/inventory-race"
+        data = json.loads((demo / "registry.json").read_bytes())
+        data["schemaVersion"] = "1.1"
+        data["nodes"][0]["variants"]["local"]["execution"] = {
+            "type": "compose", "file": "compose.yaml", "service": "inventory", "projectName": "inventory",
+            "gradleBootJar": {"buildRoot": "server", "task": ":bootJar"},
+        }
+        registry = self.root / "registry.json"
+        registry.write_text(json.dumps(data), encoding="utf-8")
+        (self.project / "compose.yaml").touch()
+        (self.project / "selected").mkdir()
+        wrapper = self.project / "server/gradle/wrapper"
+        wrapper.mkdir(parents=True)
+        check = json.loads((demo / "policy.json").read_bytes())["checks"][0]
+        self.configure({**check, "registry": str(registry), "sparseCheckout": ["selected"]})
+        self.assertEqual(doctor(self.project, self.policy)["issues"][0]["code"], "gradle_wrapper_missing")
+        for name in ("gradle-wrapper.jar", "gradle-wrapper.properties"):
+            (wrapper / name).touch()
+        self.assertEqual(doctor(self.project, self.policy)["issues"][0]["code"], "input_outside_sparse_checkout")
+        self.configure({**check, "registry": str(registry), "sparseCheckout": ["server"]})
+        self.assertEqual(doctor(self.project, self.policy)["state"], "ready")
+
     def test_repeats_reuse_git_metadata_and_keep_each_checkout_fresh(self):
         from verifier import change_verification
 

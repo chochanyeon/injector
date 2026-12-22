@@ -663,21 +663,29 @@ def _check_process_script(node, command, working):
         return None
 
 
-def check_plan_process_paths(project, data, plan):
-    """Check process paths and yield explicit entry files without probing services."""
+def check_plan_launch_paths(project, data, plan):
+    """Check process and Gradle build paths without probing services."""
     nodes = {node["id"]: node for node in data["nodes"]}
     profile = data["profiles"][plan["profile"]]
     for step in plan["steps"]:
-        if step["runner"] != "process":
+        if step["runner"] not in ("process", "compose"):
             continue
         node = step["node"]
         context = data.get("_nodeContexts", {}).get(node)
         root = Path(context["project"]) if context else project
         execution = selected_variant(nodes, profile, node)[1]["execution"]
-        try:
-            working = _process_working_directory(root, execution)
-        except RegistryError as error:
-            raise ExecutionRequirementError(node, str(error), code="project_path") from error
+        if step["runner"] == "process":
+            try:
+                working = _process_working_directory(root, execution)
+            except RegistryError as error:
+                raise ExecutionRequirementError(node, str(error), code="project_path") from error
+        elif not execution.get("gradleBootJar"):
+            continue
+        else:
+            compose = _project_path(root, execution["file"], "Compose file")
+            if not compose.is_file():
+                raise ExecutionRequirementError(node, f"Compose file does not exist: {compose}", code="project_path")
+            yield node, compose
         if boot := execution.get("gradleBootJar"):
             try:
                 _, wrapper = _gradle_wrapper(root, boot)
@@ -1024,6 +1032,15 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                         raise RegistryError("VM settings and Spring YAML on a process require a java executable")
                     validate_spring_config(settings, environment, command[1:])
                 elif kind == "compose":
+                    if boot := execution.get("gradleBootJar"):
+                        code = "gradle_wrapper_missing"
+                        build, _ = _gradle_wrapper(project, boot)
+                        code = "executable_unavailable"
+                        java = _process_command(execution, build, environment)[0]
+                        if java_runtimes is not None:
+                            java_runtimes.append({"node": node, "executable": java,
+                                                  "major": _java_version(java, cwd=build, env=environment),
+                                                  "requiredMajor": None})
                     code = "compose_configuration"
                     if settings.jvm_arguments():
                         raise RegistryError("Compose VM settings need an explicit JVM command in the Compose service")
@@ -1071,6 +1088,8 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     service = services.get(execution["service"])
                     if service is None:
                         raise RegistryError("selected Compose service does not exist")
+                    if boot and not isinstance(service.get("build"), (dict, str)):
+                        raise RegistryError("gradleBootJar requires a Compose service with a build configuration")
                     if sandbox is not None:
                         code = "compose_ownership"
                         sandbox.check_compose(config, service, compose_file.parent)
@@ -1223,7 +1242,9 @@ def check_recording_requirements(project, target, data, plan, *, registry=None, 
 
 
 def _ide_session_ready(session, prepared, key):
-    return bool(session and session.get("idePlan") == key and _runtime_ready(session, prepared))
+    return bool(session and session.get("idePlan") == key
+                and not any("gradleBootJar" in variant["execution"] for _, variant, _, _, _, _ in prepared)
+                and _runtime_ready(session, prepared))
 
 
 def _runtime_ready(session, prepared):
@@ -1362,13 +1383,18 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                             raise ExecutionRequirementError(node, f"registered host port is already in use ({port})",
                                                             code="port_in_use", port=port)
                 diagnostics = None
-                if kind == "process":
-                    if boot := execution.get("gradleBootJar"):
-                        emit({"node": node, "phase": "building"})
-                        jar = _build_boot_jar(directory, session, node, _node_project(root, data, node, node_projects),
-                                              boot, command[0], environment, sandbox, settings, cancel)
+                if boot := execution.get("gradleBootJar"):
+                    project = _node_project(root, data, node, node_projects)
+                    java = command[0]
+                    if kind == "compose":
+                        build, _ = _gradle_wrapper(project, boot)
+                        java = _process_command(execution, build, environment)[0]
+                    emit({"node": node, "phase": "building"})
+                    jar = _build_boot_jar(directory, session, node, project, boot, java, environment, sandbox, settings, cancel)
+                    if kind == "process":
                         command = [*command, str(jar)]
-                        emit({"node": node, "phase": "starting"})
+                    emit({"node": node, "phase": "starting"})
+                if kind == "process":
                     diagnostics = directory / f"process-{node}.log"
                     arguments = settings.jvm_arguments()
                     if settings.spring_properties:

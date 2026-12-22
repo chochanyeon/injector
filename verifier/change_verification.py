@@ -598,7 +598,7 @@ def _scenario_inputs(checks, *, case_names=None):
 
 def _registry_launch_paths(project, check):
     from injector_core.observation_contract import read_document
-    from injector_core.runtime import ExecutionRequirementError, check_plan_process_paths, select_plan
+    from injector_core.runtime import ExecutionRequirementError, check_plan_launch_paths, select_plan
 
     if check["kind"] == "scenario":
         suite = read_document(Path(check["suite"]), "suite")
@@ -609,7 +609,7 @@ def _registry_launch_paths(project, check):
     data, plan = select_plan(project, target, profile, registry=check["registry"])
     inputs = {}
     try:
-        for node, path in check_plan_process_paths(project, data, plan):
+        for node, path in check_plan_launch_paths(project, data, plan):
             path = path.resolve()
             if path.is_relative_to(project):
                 inputs[path.relative_to(project).as_posix()] = node

@@ -145,8 +145,11 @@ def convert_draft(data, project, destination):
         kind = node.get("kind")
         if kind not in ("application", "infrastructure", "mock", "external"):
             raise RegistryError(f"{path}/kind: unsupported node kind")
-        if "gradleBootJar" in launch and (mode != "intellij" or kind != "application"):
-            raise RegistryError(f"{where}/gradleBootJar: expected an IntelliJ application")
+        if "gradleBootJar" in launch:
+            if mode == "compose":
+                execution["gradleBootJar"] = _required(launch, "gradleBootJar", where)
+            elif mode != "intellij" or kind != "application":
+                raise RegistryError(f"{where}/gradleBootJar: expected an IntelliJ application or Compose execution")
         nodes[node["id"]] = {"id": node["id"], "kind": "application" if kind == "application" else "infrastructure",
                              "variants": {"local": variant}}
     for edge in data["dependencies"]:
@@ -164,7 +167,7 @@ def convert_draft(data, project, destination):
                            "context": source.get("from"), "component": source.get("component")}})
     for index, node in enumerate(data["nodes"]):
         launch = node["execution"]
-        if "gradleBootJar" in launch:
+        if launch["mode"] == "intellij" and "gradleBootJar" in launch:
             variants = nodes[node["id"]]["variants"]
             headless = deepcopy(variants["local"])
             headless["execution"] = {
