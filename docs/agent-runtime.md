@@ -155,7 +155,11 @@ Use the setup script's [generated Devin configuration](devin.md) to select the v
 
 For an authorized launch, discover targets with `sandbox_capabilities(compact=true)`. Add a target and profile to see its expanded plan and the relevant `variantChoices`, including defaults, runners, dependencies and any Gradle build declaration. Pass overrides as `NODE=VARIANT` and start with a request ID. Use `sandbox_check` for an explicit dry run.
 
-Wait with `sandbox_status(session, compact=true, wait_ms=10000)`. Inspect phase counts, the target endpoint and health, bounded issues, and `nextAction`. Errors can identify the affected node and remediation. For failures use `sandbox_logs(session, node, tail=true)` to read the latest masked events. Continue using the returned cursor and the same node selection. The tail reads the most recent retained session logs. CLI uses `status --compact --wait-ms 10000` and `logs --tail`. For verification, call `sandbox_verify` and then `sandbox_verifications(session, run, wait_ms=10000)` with the returned run ID. Both status and verification waits accept up to 20,000 ms and may return current progress on timeout.
+Use `wait_ms=10000` on `sandbox_start`, `sandbox_restart`, `sandbox_restart_target` and `sandbox_verify` (CLI `--wait-ms 10000`). Zero submits immediately. Waits allow up to 20,000 ms after submission. The final health probe can take additional time. When a response is pending, follow `nextAction` with the existing IDs. Use `sandbox_status(session, compact=true, wait_ms=10000)` or `sandbox_verifications(session, run, wait_ms=10000)` to resume. Check the verification verdict and retain evidence paths.
+
+Inspect `slowestNodes` for the three largest totals of completed startup phases. On failure follow `dependencyPath` to `focusNode` and inspect `focusHealth`. This selects a diagnostic starting point. Multiple independent failures can coexist. Use full status for all nodes and timings.
+
+Read recent masked events with `sandbox_logs(session, node, tail=true, contains="exception")` (CLI `logs --tail --contains exception`). The optional filter matches literal text case-insensitively in the last 1,000 lines per node. Use the same filter and node selection with the cursor, without tail. For older matches start without a cursor or tail and follow `hasMore`. Check `tailTruncated`, `expiredNodes` and `artifacts` for omitted lines. Logs span attempts.
 
 ## Establish the run context
 

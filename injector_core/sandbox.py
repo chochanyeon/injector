@@ -80,6 +80,7 @@ class Session:
         self.state = self.read_state()
         self.loggers = []
         self.injection_urls = None
+        self._startup_phase = None
 
     def read_state(self):
         try:
@@ -155,9 +156,18 @@ class Session:
         return path
 
     def emit(self, event):
+        # DFS launches one node at a time. Close a failed phase at rollback too.
+        now = time.monotonic()
+        if self._startup_phase:
+            node, phase, since = self._startup_phase
+            times = self.state.setdefault("startupTimingsMs", {}).setdefault(node, {})
+            times[phase] = times.get(phase, 0) + round((now - since) * 1000)
+            self._startup_phase = None
         # A full restart stops the previous graph after publishing the new plan.
         if event.get("node") in self.state["nodes"]:
             self.state["nodes"][event["node"]]["phase"] = event["phase"]
+            if event["phase"] in ("starting", "building", "waiting"):
+                self._startup_phase = (event["node"], event["phase"], now)
         self.update(lastEvent=event)
 
     def set_engine(self, engine):
@@ -499,7 +509,7 @@ def _begin(session, mode, launch_source):
     if "status" in session.state:
         _write(session.attempt_directory / "outcome.json", session.state)
     for key in ("worker", "lastEvent", "order", "result", "error", "cleanupErrors", "verification", "waitingForPort",
-                "environmentEvidence", "springConfigs"):
+                "environmentEvidence", "springConfigs", "startupTimingsMs"):
         session.state.pop(key, None)
     attempt = session.attempt + 1 if "status" in session.state else 1
     session.state.update(status="queued", attempt=attempt, launchMode=mode, environmentSource=launch_source)

@@ -300,6 +300,33 @@ class SandboxContractTests(unittest.TestCase):
             self.assertTrue(result["nextAction"]["arguments"]["tail"])
             self.assertIn("bootJar", result["error"]["remediation"])
 
+    def test_compact_status_selects_direct_failure_and_shortest_dependency_path(self):
+        nodes = {"app": {"runner": "process", "dependencies": ["long", "alias"]},
+                 "long": {"runner": "process", "dependencies": ["alias"]},
+                 "alias": {"runner": "alias", "dependencies": ["storage"]},
+                 "storage": {"runner": "compose", "dependencies": []}}
+        health = {"alias": {"status": "unready", "code": "dependency_unready"},
+                  "storage": {"status": "unready", "code": "compose_health"}}
+        result = sandbox._compact_status({"sessionId": "a" * 32, "status": "degraded", "input": {"target": "app"},
+                                          "affectedNodes": ["alias", "storage"], "nodes": nodes, "health": health,
+                                          "order": ["storage", "alias", "long", "app"]})
+        self.assertEqual(result["dependencyPath"], ["app", "alias", "storage"])
+        self.assertEqual(result["focusHealth"], health["storage"])
+        self.assertEqual(result["focusNode"], "storage")
+        self.assertEqual(result["nextAction"]["arguments"]["node"], "storage")
+
+    def test_startup_timings_sum_repeated_phases_and_exclude_rollback(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"sessionId": session.id, "status": "failed", "input": {"target": "main"},
+                             "nodes": {"main": {"runner": "process"}}}
+            with (patch.object(sandbox, "_write"), patch.object(sandbox.time, "monotonic", side_effect=[1, 2, 5, 6, 8, 12])):
+                for phase in ("starting", "building", "starting", "waiting", "rollback", "stopped"):
+                    session.emit({"node": "main", "phase": phase} if phase != "rollback" else {"phase": phase})
+            summary = sandbox._compact_status(session.state)
+            self.assertEqual(summary["slowestNodes"], [{"node": "main", "totalMs": 7000,
+                "phasesMs": {"starting": 2000, "building": 3000, "waiting": 2000}}])
+
     def test_status_reads_only_the_latest_verification_result(self):
         with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
             session = sandbox.Session("a" * 32)

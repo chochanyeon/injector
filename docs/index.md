@@ -132,6 +132,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1160](work-items/T-1160.md) | Runtime module responsibilities | Verified | Separate tested cohesive responsibilities while keeping existing entry points usable. | [Verification](work-items/T-1160.md#verification) |
 | [T-1170](work-items/T-1170.md) | Single-call startup and verification | Complete | Complete | [Verification](work-items/T-1170.md#verification) |
 | [T-1180](work-items/T-1180.md) | Faster masked log search | Complete | Complete | [Verification](work-items/T-1180.md#verification) |
+| [T-1190](work-items/T-1190.md) | Dependency diagnosis and startup timings | Complete | Complete | [Verification](work-items/T-1190.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

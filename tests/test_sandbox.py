@@ -460,6 +460,7 @@ class SandboxTests(unittest.TestCase):
                 restarted = dispatch("restart-target", session=session, wait_ms=15000)
                 self.assertEqual((restarted["sessionId"], restarted["attempt"]), (session, 2), restarted)
                 self.assertEqual(restarted["status"], "ready", restarted)
+                self.assertEqual([entry["node"] for entry in restarted["slowestNodes"]], ["main"])
                 current = {item["node"]: item for item in runtime._session(directory)["resources"]}
                 self.assertEqual(original["dependency"], current["dependency"])
                 self.assertNotEqual(original["main"]["created"], current["main"]["created"])
@@ -612,6 +613,9 @@ class SandboxTests(unittest.TestCase):
                 self.assertEqual((status["status"], status["affectedNodes"]), ("degraded", ["main"]))
                 self.assertEqual(status["health"]["main"]["httpStatus"], 503)
                 self.assertEqual(status["health"]["main"]["endpoint"], "http")
+                compact = dispatch("status", session=session, compact=True)
+                self.assertEqual(compact["dependencyPath"], ["main"])
+                self.assertEqual(compact["focusHealth"]["httpStatus"], 503)
                 self.assertIn("Worker start", Path(status["diagnostics"]["workerLog"]).read_text(encoding="utf-8"))
                 (root / "unhealthy").unlink()
                 status = dispatch("status", session=session)

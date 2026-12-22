@@ -1,4 +1,6 @@
 """Build structured sandbox diagnostics and compact status responses."""
+from collections import deque
+
 from .runtime import ExecutionRequirementError
 
 
@@ -49,6 +51,24 @@ def _diagnostic(error, default):
     return result
 
 
+def _dependency_path(nodes, target, focus):
+    parents = {target: None}
+    queue = deque([target])
+    while queue:
+        node = queue.popleft()
+        if node == focus:
+            path = []
+            while node is not None:
+                path.append(node)
+                node = parents[node]
+            return path[::-1]
+        for dependency in nodes.get(node, {}).get("dependencies", []):
+            if dependency not in parents:
+                parents[dependency] = node
+                queue.append(dependency)
+    return []
+
+
 def _compact_status(result):
     keys = ("sessionId", "status", "attempt", "runtimeAttempt", "launchMode", "updatedAt", "waitingForPort",
             "recordedStatus", "archivedAt",
@@ -73,6 +93,10 @@ def _compact_status(result):
             active.append({"node": node, "phase": phase, "runner": info["runner"]})
     summary["progress"] = {"totalNodes": len(nodes), "phases": phases,
                            "activeNodeCount": len(active), "activeNodes": active[:10]}
+    if timings := result.get("startupTimingsMs"):
+        ranked = sorted(timings, key=lambda name: sum(timings[name].values()), reverse=True)
+        summary["slowestNodes"] = [{"node": name, "totalMs": sum(timings[name].values()),
+                                    "phasesMs": timings[name]} for name in ranked[:3]]
     if graph := result.get("runtimeGraph"):
         summary["runtimeNodeCount"] = len(graph["nodes"])
         summary["runtimeNodes"] = graph["order"][:10]
@@ -107,7 +131,18 @@ def _compact_status(result):
         summary["nextAction"] = {"tool": "sandbox_status", "arguments": {**arguments, "wait_ms": 10000, "compact": True}}
     elif result["status"] in ("failed", "degraded", "interrupted", "cleanup_failed"):
         error = result.get("error") or {}
-        node = error.get("node") or next(iter(result.get("affectedNodes", ())), None)
+        affected = set(result.get("affectedNodes", ()))
+        health = result.get("health", {})
+        # Prefer the first failing dependency over aliases reporting its failure.
+        failures = (name for name in result.get("order", nodes)
+                    if name in affected and health.get(name, {}).get("code") != "dependency_unready")
+        node = error.get("node") or next(failures, None) or next(iter(result.get("affectedNodes", ())), None)
+        if node in nodes:
+            summary["focusNode"] = node
+            if path := _dependency_path(nodes, inputs.get("target"), node):
+                summary["dependencyPath"] = path
+            if node in health:
+                summary["focusHealth"] = health[node]
         if error.get("code") in {"project_path", "launch_script_missing", "launch_artifact_missing", "gradle_wrapper_missing",
                                  "missing_environment", "executable_unavailable", "java_version_mismatch", "compose_configuration",
                                  "port_in_use", "invalid_plan"} and inputs.get("target"):
@@ -116,7 +151,7 @@ def _compact_status(result):
                 preflight["scenario"] = result["scenario"]
             preflight["variants"] = [f"{node}={choice}" for node, choice in inputs.get("variants", {}).items()]
             summary["nextAction"] = {"tool": "sandbox_doctor", "arguments": preflight}
-        elif node in nodes and error.get("code") != "compose_start_failed":
+        elif node in nodes and nodes[node]["runner"] in ("compose", "process") and error.get("code") != "compose_start_failed":
             summary["nextAction"] = {"tool": "sandbox_logs",
                                      "arguments": {**arguments, "node": node, "tail": True, "limit": 30}}
         else:

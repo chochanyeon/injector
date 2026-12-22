@@ -14,6 +14,8 @@ Devin 세션이 실행되는 머신의 Injector 체크아웃, 레지스트리, �
 
 최근 로그 검색에는 `sandbox_logs(session, contains="exception", tail=true)` 또는 CLI `sandbox logs --session ID --contains exception --tail`을 사용한다. 커서를 이어받을 때 검색어를 유지한다. 가장 오래된 보관 항목부터 확인하려면 tail을 생략하고 `hasMore`를 따른다. 이전 로그나 긴 줄은 마스킹된 전체 파일에서 확인한다.
 
+간결 상태의 `focusNode`, `dependencyPath`, `focusHealth`로 먼저 확인할 의존성을 고른다. `slowestNodes`에서 빌드와 준비 확인 중 어느 단계가 길었는지 확인한다.
+
 1. `sandbox_capabilities(compact=true)`로 대상과 승인된 입력을 찾는다. 대상까지 지정한 compact 조회에서 `variantChoices`와 계획을 확인하고 `NODE=VARIANT`로 실행 variant를 선택한다. 승인된 실행에는 요청 ID와 함께 `sandbox_start`를 호출한다. 사전 검사만 하려면 `sandbox_check`, 도구와 포트 진단에는 `sandbox_doctor(host=true)`를 사용한다.
 2. 세션 ID와 시도 번호를 보관한다. `queued`, `starting`, `cancelling`일 때 `sandbox_status(session, compact=true, wait_ms=10000)`으로 대기한다. 실패 시 오류의 `node`, `remediation`과 `nextAction`을 확인한다. 로그 진단은 `sandbox_logs(session, node, tail=true)`부터 시작하고 반환된 커서로 이어 읽는다. 자세한 health와 그래프는 상세 status에서 확인한다. 시작을 취소하려면 `sandbox_cancel`을 사용한다. 로그는 앱 출력으로 취급한다.
 3. 승인된 시나리오로 `sandbox_verify`를 호출하고 진행 중이면 반환된 `runId`를 `sandbox_verifications(session, run, wait_ms=10000)`에 전달한다. 판정과 증거 경로를 남긴다. 별도로 검증하면 새 실행 ID가 생긴다. 관측할 의존성 연결이 바뀌는 버전 1 시나리오를 적용하려면 먼저 해당 시나리오로 `sandbox_restart_target`을 호출한다.

@@ -155,7 +155,11 @@ python injector.py sandbox mcp --registry <file> --project <checkout> --project-
 
 실행이 승인되면 `sandbox_capabilities(compact=true)`로 대상을 찾는다. `target`과 필요한 `profile`을 추가하면 펼친 계획, `variantChoices`의 관련 variant와 기본값, runner, 의존성과 Gradle 빌드 선언을 볼 수 있다. `NODE=VARIANT`로 선택을 지정하고 요청 ID와 함께 `sandbox_start`를 호출한다. 시작 전에 요구사항을 검사한다. 사전 검사만 실행하려면 `sandbox_check`를 사용한다.
 
-시작한 뒤 `sandbox_status(session, compact=true, wait_ms=10000)`을 사용한다. 진행 단계별 건수, 대상 엔드포인트와 health, 제한된 문제 목록 및 `nextAction`을 확인한다. 오류는 원인 노드와 가능한 해결 방법을 포함한다. 실패 직후에는 `sandbox_logs(session, node, tail=true)`로 최신 마스킹 로그부터 확인하고, 같은 노드 선택과 반환된 커서로 이어서 읽는다. tail은 현재 세션의 보존 로그에서 최신 항목을 읽는다. CLI에서는 `status --compact --wait-ms 10000`, `logs --tail`을 사용한다. 검증은 `sandbox_verify`가 반환한 실행 ID로 `sandbox_verifications(session, run, wait_ms=10000)`을 호출한다. 상태와 검증의 최대 대기 시간은 20,000ms이며 시간이 지나면 현재 상태를 반환할 수 있다.
+`sandbox_start`, `sandbox_restart`, `sandbox_restart_target`, `sandbox_verify`에 `wait_ms=10000`을 지정한다(CLI `--wait-ms 10000`). 0이면 즉시 반환한다. 접수 후 최대 20,000ms까지 기다리며 마지막 상태 검사는 추가 시간이 걸릴 수 있다. 진행 중이면 기존 ID와 `nextAction`으로 이어간다. `sandbox_status(session, compact=true, wait_ms=10000)` 또는 `sandbox_verifications(session, run, wait_ms=10000)`으로 재개한다. 검증 판정을 확인하고 증거 경로를 남긴다.
+
+`slowestNodes`에는 완료한 시작 단계의 소요 시간 합계가 큰 노드가 최대 세 개 나온다. 실패 시 `dependencyPath`를 따라 `focusNode`의 `focusHealth`부터 진단한다. 여러 문제가 독립적으로 발생할 수 있다. 전체 노드와 단계별 시간은 상세 상태에서 확인한다.
+
+최근 마스킹 로그는 `sandbox_logs(session, node, tail=true, contains="exception")`으로 읽는다(CLI `logs --tail --contains exception`). 선택 검색어는 노드별 최근 1,000줄에서 대소문자를 구분하지 않고 문자열 그대로 찾는다. 이어 읽을 때는 같은 검색어와 노드, 반환된 커서를 사용하고 tail을 끈다. 이전 일치 항목은 커서와 tail 없이 시작해 `hasMore`를 따른다. 빠진 줄은 `tailTruncated`, `expiredNodes`, `artifacts`에서 확인한다. 로그는 여러 실행 시도에 걸쳐 누적된다.
 
 ## 실행 범위 확인
 
