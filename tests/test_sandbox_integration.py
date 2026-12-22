@@ -158,6 +158,40 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         return sorted(name for name in self.podman(kind, "ls", "--format", "{{.Name}}")
                       if name.startswith(project + "_"))
 
+    def test_named_volume_snapshot_replaces_data_and_survives_reset(self):
+        self.write_compose(free_port())
+        session = self.start()
+        self.assertEqual(self.finished(session)["status"], "ready")
+        container, project = self.owned_project(session)
+        self.podman("exec", container, "sh", "-c", "echo baseline > /data/marker; chown 123:456 /data/marker; chmod 640 /data/marker")
+        self.assertEqual(self.cli("stop", "--session", session)["status"], "stopped")
+        captured = self.cli("snapshot", "--session", session, "--name", "seed")
+        self.assertEqual(captured["status"], "captured", captured)
+        self.assertEqual(captured["volumes"], [project + "_data"])
+        snapshot = captured["snapshotId"]
+        self.cli("restart", "--session", session)
+        self.assertEqual(self.finished(session)["status"], "ready")
+        container, _ = self.owned_project(session)
+        self.podman("exec", container, "sh", "-c", "echo changed > /data/marker; touch /data/extra")
+        self.assertEqual(self.cli("stop", "--session", session)["status"], "stopped")
+        preview = self.cli("restore", "--session", session, "--snapshot", snapshot)
+        self.assertEqual(preview["status"], "preview", preview)
+        restored = self.cli("restore", "--session", session, "--snapshot", snapshot, "--confirm")
+        self.assertEqual(restored["status"], "restored", restored)
+        self.cli("restart", "--session", session)
+        self.assertEqual(self.finished(session)["status"], "ready")
+        container, _ = self.owned_project(session)
+        self.assertEqual(self.podman("exec", container, "cat", "/data/marker"), ["baseline"])
+        self.assertEqual(self.podman("exec", container, "stat", "-c", "%u:%g:%a", "/data/marker"), ["123:456:640"])
+        self.podman("exec", container, "test", "!", "-f", "/data/extra")
+        self.reset(session)
+        self.assertFalse(self.objects("volume", project))
+        self.assertEqual(self.cli("restore", "--session", session, "--snapshot", snapshot, "--confirm")["status"], "restored")
+        self.cli("restart", "--session", session)
+        self.assertEqual(self.finished(session)["status"], "ready")
+        container, _ = self.owned_project(session)
+        self.assertEqual(self.podman("exec", container, "cat", "/data/marker"), ["baseline"])
+
     def test_stop_and_reset_owned_compose_with_alias_and_live_health(self):
         self.write_compose(free_port())
         session = self.start()
@@ -336,8 +370,8 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
                                        args=[str(self.entry), "sandbox", "mcp", "--registry", str(self.registry),
                                              "--scenario", str(scenario), "--default-scenario", str(scenario)])
 
-        async def call(client, name, **arguments):
-            result = await asyncio.wait_for(client.call_tool("sandbox_" + name, arguments), timeout=25)
+        async def call(client, tool, **arguments):
+            result = await asyncio.wait_for(client.call_tool("sandbox_" + tool, arguments), timeout=25)
             self.assertFalse(result.is_error, result)
             self.assertIsNotNone(result.structured_content, result)
             return result.structured_content
@@ -402,6 +436,17 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(report["status"], "complete", report)
             self.assertTrue(Path(report["report"]).is_file(), report)
             self.assertEqual(json.loads(Path(report["observation"]).read_bytes())["variants"], {"main": "local"})
+            reused = await call(client, "reuse", target="main", wait_ms=10000)
+            self.assertEqual((reused["status"], reused["sessionId"], reused["reuseDecision"]),
+                             ("ready", session, "target-restart"), reused)
+            self.assertEqual((await call(client, "stop", session=session))["status"], "stopped")
+            captured = await call(client, "snapshot", session=session, name="mcp-seed")
+            self.assertEqual(captured["status"], "captured", captured)
+            saved = captured["snapshotId"]
+            self.assertIn(saved, [item["snapshotId"] for item in (await call(client, "snapshots", session=session))["snapshots"]])
+            self.assertEqual((await call(client, "restore", session=session, snapshot=saved))["status"], "preview")
+            self.assertEqual((await call(client, "restore", session=session, snapshot=saved, confirm=True))["status"], "restored")
+            self.assertEqual((await call(client, "restart", session=session, wait_ms=10000))["status"], "ready")
             self.assertEqual((await call(client, "stop", session=session, abandon=True))["status"], "archived")
             self.assertFalse((await call(client, "list"))["sessions"])
             archived = await call(client, "list", include_archived=True)

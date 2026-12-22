@@ -18,7 +18,7 @@ import uuid
 
 import psutil
 
-from . import runtime, sandbox_inventory
+from . import runtime, sandbox_inventory, sandbox_snapshots
 from .observation import _plan_observation, _write_artifact
 from .observation_contract import MAX_OBSERVATION_BYTES, decode_document, read_document, read_document_bytes
 from .registry import (RegistryError, SourceProjectError, load_registry, partitioned_runtime_directory, registry_path,
@@ -31,7 +31,8 @@ from .strict_json import decode_json
 
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "reuse", "restart", "restart-target", "cancel", "list", "doctor",
-              "status", "logs", "verify", "verifications", "stop", "reset", "spring-values")
+              "status", "logs", "verify", "verifications", "stop", "reset", "spring-values",
+              "snapshot", "snapshots", "restore", "snapshot-delete")
 WAITABLE_ACTIONS = ("start", "reuse", "restart", "restart-target", "verify")
 DEFAULT_JOBS = 4
 
@@ -105,6 +106,11 @@ class Session:
         if worker is not None and (not isinstance(worker, dict) or type(worker.get("pid")) is not int
                                    or worker["pid"] <= 0 or type(worker.get("createdAt")) not in (int, float)):
             raise SandboxError("invalid_session_record", "invalid sandbox worker identity")
+        pending = state.get("restorePending")
+        if pending is not None and (not isinstance(pending, dict) or set(pending) != {"snapshotId", "backupSnapshot"}
+                                    or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value)
+                                           for value in pending.values())):
+            raise SandboxError("invalid_session_record", "invalid data restore record")
         return state
 
     @property
@@ -449,7 +455,10 @@ def _variant_info(variant):
 
 
 def capabilities(registry=None, project=None, target=None, profile=None, variant=None, compact=False):
-    result = {"variantSyntax": "NODE=VARIANT", "launchJobs": {"default": DEFAULT_JOBS, "min": 1, "max": 16}}
+    result = {"variantSyntax": "NODE=VARIANT", "launchJobs": {"default": DEFAULT_JOBS, "min": 1, "max": 16},
+              "reuse": {"operation": "reuse", "scope": "target-only"},
+              "dataSnapshots": {"capture": "stopped", "restore": ["stopped", "reset"],
+                                "storage": ["named-local-volumes", "scratch"], "restoreRequiresConfirmation": True}}
     if not compact or registry is None and project is None and target is None:
         result.update(operations=OPERATIONS, remediations=REMEDIATIONS,
                       actionWait={"operations": WAITABLE_ACTIONS, "maxMs": 20000, "defaultMs": 0})
@@ -532,6 +541,8 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
 
 
 def _begin(session, mode, launch_source):
+    if session.state.get("restorePending"):
+        raise SandboxError("restore_pending", "finish or roll back the pending data restore before launching")
     if "status" in session.state:
         _write(session.attempt_directory / "outcome.json", session.state)
     for key in ("worker", "lastEvent", "order", "result", "error", "cleanupErrors", "verification", "waitingForPort",
@@ -1282,7 +1293,7 @@ def cleanup(session, *, reset=False, preview=False):
         session = _session(session.id)
         if session.state["status"] in STARTING and _worker_alive(session.state):
             raise SandboxError("busy", "cancel startup and wait for rollback before stopping or resetting")
-        if session.state["status"] == "reset" and not preview:
+        if session.state["status"] == "reset" and not preview and not session.state.get("restorePending"):
             return {"status": "reset", "errors": []}
         active = runtime._session(session.directory) or {}
         if active and active["id"] != session.id:
@@ -1303,7 +1314,9 @@ def cleanup(session, *, reset=False, preview=False):
         if preview:
             return {"status": "preview", "resources": [item["node"] for item in active.get("resources", [])],
                     "orphanedContainers": orphans, "scratch": str(storage) if storage.is_dir() else None,
-                    "springDirectories": [str(path) for _, path in spring], **objects}
+                    "springDirectories": [str(path) for _, path in spring],
+                    "snapshotsRetained": [item["snapshotId"] for item in sandbox_snapshots.snapshots(session)["snapshots"]],
+                    **objects}
         try:
             if engine and not session.state.get("engine"):
                 session.set_engine(engine)
@@ -1341,6 +1354,8 @@ def cleanup(session, *, reset=False, preview=False):
             if any(remaining.values()) and not failures:
                 failures.append({"code": "resources_remain", **remaining})
         state = "cleanup_failed" if failures else "reset" if reset else "stopped"
+        if state == "reset":
+            session.state.pop("restorePending", None)
         for node in session.state["nodes"].values():
             if node["runner"] in ("alias", "group"):
                 node["phase"] = "stopped"
@@ -1348,6 +1363,23 @@ def cleanup(session, *, reset=False, preview=False):
         session.state.pop("waitingForPort", None)
         session.update(status=state, cleanupErrors=failures)
         return {"status": state, "errors": failures}
+
+
+def snapshot_action(session, operation, **options):
+    if operation == "snapshots":
+        return sandbox_snapshots.snapshots(session)
+    with runtime._lock(session.directory):
+        current = _session(session.id)
+        if operation == "snapshot":
+            return sandbox_snapshots.capture(current, _reset_resources, **options)
+        if operation == "restore":
+            result = sandbox_snapshots.restore(current, _reset_resources, **options)
+            if result["status"] == "restored":
+                result["nextAction"] = {"tool": "sandbox_restart", "arguments": {"session": session.id, "wait_ms": 10000}}
+            elif result["status"] == "restore_failed":
+                result["nextAction"] = {"tool": "sandbox_snapshots", "arguments": {"session": session.id}}
+            return result
+        return sandbox_snapshots.delete(current, **options)
 
 
 def dispatch(operation, *, scope=None, **options):
@@ -1401,6 +1433,8 @@ def dispatch(operation, *, scope=None, **options):
                 result = restart(session, target_only=operation == "restart-target", **options)
             elif operation == "cancel":
                 result = cancel(session)
+            elif operation in ("snapshot", "snapshots", "restore", "snapshot-delete"):
+                result = snapshot_action(session, operation, **options)
             else:
                 raise SandboxError("unknown_operation", "unknown sandbox operation")
         if wait_ms and result.get("status") != "blocked":
@@ -1468,7 +1502,8 @@ def argument_parser():
                 command.add_argument("--" + flag, action="append")
             for flag in ("target", "profile", "scenario"):
                 command.add_argument("--" + flag)
-    for operation in ("status", "logs", "verify", "verifications", "stop", "reset", "cancel", "restart", "restart-target"):
+    for operation in ("status", "logs", "verify", "verifications", "stop", "reset", "cancel", "restart", "restart-target",
+                      "snapshot", "snapshots", "restore", "snapshot-delete"):
         command = sub.add_parser(operation)
         command.add_argument("--session", required=True)
         if operation in ("status", "verifications", *WAITABLE_ACTIONS):
@@ -1497,6 +1532,11 @@ def argument_parser():
             reset = command.add_mutually_exclusive_group()
             reset.add_argument("--preview", action="store_true", default=None)
             reset.add_argument("--confirm", action="store_true", help="apply the reset to session-owned resources")
+        elif operation == "snapshot":
+            command.add_argument("--name", help="snapshot label")
+        elif operation in ("restore", "snapshot-delete"):
+            command.add_argument("--snapshot", required=True)
+            command.add_argument("--confirm", action="store_true", help="apply the previewed data change")
     return parser
 
 
@@ -1512,4 +1552,4 @@ def main(argv):
     options = vars(argument_parser().parse_args(argv))
     result = dispatch(options.pop("operation"), **options)
     print(json.dumps(result, ensure_ascii=True))
-    return int(result.get("status") in ("error", "failed", "cleanup_failed", "blocked"))
+    return int(result.get("status") in ("error", "failed", "cleanup_failed", "restore_failed", "blocked"))

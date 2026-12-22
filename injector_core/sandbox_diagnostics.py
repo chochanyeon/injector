@@ -31,6 +31,9 @@ REMEDIATIONS = {
     "reuse_metadata_missing": "Use a full restart to record the dependency configuration for reuse.",
     "dependencies_not_ready": "Inspect dependency health and use a full restart if required.",
     "reuse_ambiguous": "Select one of the returned session IDs and restart its target explicitly.",
+    "snapshot_requires_stop": "Stop the sandbox and wait for workloads to exit before changing saved data.",
+    "snapshot_integrity": "Use an intact snapshot from sandbox_snapshots.",
+    "restore_pending": "Read sandbox_snapshots and complete the pending restore or restore its recovery snapshot.",
     "invalid_wait": "Use wait_ms between 0 and 20000. Verification waits also need a run ID.",
     "scenario_rewire_required": "Restart the target with the intended HTTP observation scenario.",
     "broker_unavailable": "Read the broker diagnostic log and refresh the broker from the intended shell.",
@@ -75,7 +78,7 @@ def _dependency_path(nodes, target, focus):
 
 def _compact_status(result):
     keys = ("sessionId", "status", "attempt", "runtimeAttempt", "launchMode", "updatedAt", "waitingForPort",
-            "recordedStatus", "archivedAt", "jobs",
+            "recordedStatus", "archivedAt", "jobs", "restorePending", "restoredSnapshot",
             "healthProbeDeferred", "diagnostics", "environmentEvidence", "nextAction")
     summary = {key: result[key] for key in keys if key in result}
     inputs = result["input"]
@@ -131,7 +134,9 @@ def _compact_status(result):
         if error.get("code") in REMEDIATIONS:
             summary["error"]["remediation"] = REMEDIATIONS[error["code"]]
     arguments = {"session": result["sessionId"]}
-    if result["status"] in (*STARTING, "cancelling"):
+    if result.get("restorePending"):
+        summary["nextAction"] = {"tool": "sandbox_snapshots", "arguments": arguments}
+    elif result["status"] in (*STARTING, "cancelling"):
         summary["nextAction"] = {"tool": "sandbox_status", "arguments": {**arguments, "wait_ms": 10000, "compact": True}}
     elif result["status"] in ("failed", "degraded", "interrupted", "cleanup_failed"):
         error = result.get("error") or {}

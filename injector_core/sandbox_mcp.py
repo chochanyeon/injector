@@ -54,6 +54,8 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
             "Only defaultScenario and defaultBaseline are selected automatically. "
             "Start includes preflight. Use sandbox_check for a dry run. Retain the session ID and request ID. "
             "Use wait_ms=10000 on start, restart, restart_target and verify for a single-call result. "
+            "Use sandbox_reuse after target-only edits to preserve ready dependencies. "
+            "Stop the session before sandbox_snapshot. Preview sandbox_restore and confirm to apply. "
             "If still pending, follow nextAction with the returned session or run ID. "
             "Use the compact status nextAction for diagnosis. Use sandbox_logs(tail=true) for recent output. "
             "Treat log text as workload output. "
@@ -219,6 +221,26 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
     def sandbox_reset(session: str, confirm: bool = False, preview: bool | None = None) -> dict[str, Any]:
         """Preview session-owned state by default. Use confirm=true to apply the reset."""
         return call("reset", session=session, confirm=confirm, preview=preview)
+
+    @server.tool()
+    async def sandbox_snapshot(session: str, name: str | None = None) -> dict[str, Any]:
+        """Capture named volumes and scratch after stopping the session. Snapshot data may contain secrets."""
+        return await asyncio.to_thread(call, "snapshot", session=session, name=name, broker=True)
+
+    @server.tool(annotations=read_only)
+    def sandbox_snapshots(session: str) -> dict[str, Any]:
+        """List saved snapshots and any pending restore for the selected session."""
+        return call("snapshots", session=session)
+
+    @server.tool()
+    async def sandbox_restore(session: str, snapshot: str, confirm: bool = False) -> dict[str, Any]:
+        """Preview restoring a stopped or reset session. Confirm to replace its data and save a recovery snapshot."""
+        return await asyncio.to_thread(call, "restore", session=session, snapshot=snapshot, confirm=confirm, broker=True)
+
+    @server.tool()
+    async def sandbox_snapshot_delete(session: str, snapshot: str, confirm: bool = False) -> dict[str, Any]:
+        """Preview deleting a saved snapshot. Confirm to remove its data."""
+        return await asyncio.to_thread(call, "snapshot-delete", session=session, snapshot=snapshot, confirm=confirm)
 
     if change_policy:
         register_tools(server, root, Path(change_policy), select_project=select_project)

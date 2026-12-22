@@ -37,6 +37,26 @@ python <injector>/injector.py sandbox reset --session <id> --confirm
 
 Read the single JSON response from stdout. Use the same profile, `--variant` selections and, if applicable, `--scenario` for `check` and `start`. A successful check returns `plan` and starts no session. An error returns a nonzero exit and `error.code`, with `error.node` and `error.port` when applicable. Common codes include `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, and `port_in_use`. Check tests registered host ports and current configuration. Builds and readiness probes happen at launch. Poll status while it is `queued`, `starting`, or `cancelling`. An overlapping launch shows `waitingForPort` with the protocol and port. Disjoint port sets can start together. A listener that still occupies a claimed port after startup admission produces `port_in_use`. For `failed` or `degraded`, inspect the affected node and its dependency logs. A `debug-ready` result links to a generated IntelliJ configuration for the operator.
 
+## Parallel startup, warm reuse and data snapshots
+
+The scheduler starts ready dependency nodes with up to four jobs. Set `--jobs 1` for serial startup or select a pool of up to sixteen. MCP accepts `jobs` on start, reuse and restart. Shared Compose and Gradle mutations are coordinated and readiness checks can overlap.
+
+After target-only edits, use `sandbox reuse` or `sandbox_reuse(target=..., wait_ms=10000)`. The same registry, checkout, target, profile, variants and scenario select the warm session. A stopped match resumes with preserved data. An active match refreshes its target when dependency configuration and live health permit. Use a full restart after changing dependency sources or fixtures, or when the dependency signature is missing. If multiple sessions match, select the intended ID from `reuseCandidates` and use restart-target.
+
+```text
+python <injector>/injector.py sandbox reuse --registry <file> --project <checkout> --target <app> --profile <profile> --jobs 4 --wait-ms 10000
+python <injector>/injector.py sandbox stop --session <id>
+python <injector>/injector.py sandbox snapshot --session <id> --name seed
+python <injector>/injector.py sandbox snapshots --session <id>
+python <injector>/injector.py sandbox restore --session <id> --snapshot <snapshot-id>
+python <injector>/injector.py sandbox restore --session <id> --snapshot <snapshot-id> --confirm
+python <injector>/injector.py sandbox restart --session <id> --wait-ms 10000
+python <injector>/injector.py sandbox snapshot-delete --session <id> --snapshot <snapshot-id>
+python <injector>/injector.py sandbox snapshot-delete --session <id> --snapshot <snapshot-id> --confirm
+```
+
+Stop the session before capturing an offline snapshot of named local volumes and managed scratch. Anonymous volumes, arbitrary host paths, container writable layers and external databases are outside this storage contract. MCP exposes `sandbox_snapshot`, `sandbox_snapshots`, `sandbox_restore` and `sandbox_snapshot_delete`. Confirm a restore preview to validate checksums, save a recovery snapshot and replace current data. If interrupted, list snapshots and restore the pending target or its recovery snapshot before launching again. RESET retains snapshots, and confirmed restore revives a reset session as stopped. Snapshot data can include secrets and consume significant disk space. Keep it local and explicitly delete unwanted snapshots.
+
 ## Inspect Spring placeholders before boot
 
 Run `sandbox spring-values --project <checkout> --spring-source <module>/src/main` to list literal `@Value` keys and source locations. Repeat `--spring-source` for shared modules. Pass the same option to `sandbox check` to include the scan even if launch preflight reports a blocker. MCP exposes `sandbox_spring_values(sources=[...])` and `sandbox_check(spring_sources=[...])`.

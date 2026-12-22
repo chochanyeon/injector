@@ -129,6 +129,83 @@ class SandboxTests(unittest.TestCase):
             finally:
                 dispatch("reset", session=session, confirm=True)
 
+    def test_scratch_snapshot_restores_exact_data_and_recovers_after_reset(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            fixture(root)
+            started = dispatch("start", registry=str(root / "registry.json"), target="main", wait_ms=15000)
+            session = started["sessionId"]
+            scratch = Session(session).directory / "data" / "main"
+            try:
+                self.assertEqual(started["status"], "ready", started)
+                self.assertEqual(dispatch("snapshot", session=session)["error"]["code"], "snapshot_requires_stop")
+                self.assertEqual(dispatch("stop", session=session)["status"], "stopped")
+                (scratch / "record").write_bytes(b"baseline")
+                captured = dispatch("snapshot", session=session, name="seed")
+                self.assertEqual(captured["status"], "captured", captured)
+                saved = captured["snapshotId"]
+                (scratch / "record").write_bytes(b"changed")
+                (scratch / "new").write_bytes(b"extra")
+                self.assertEqual(dispatch("restore", session=session, snapshot=saved)["status"], "preview")
+                self.assertEqual((scratch / "record").read_bytes(), b"changed")
+                restored = dispatch("restore", session=session, snapshot=saved, confirm=True)
+                self.assertEqual(restored["status"], "restored", restored)
+                self.assertEqual((scratch / "record").read_bytes(), b"baseline")
+                self.assertFalse((scratch / "new").exists())
+                backup = restored["backupSnapshot"]
+                self.assertEqual(dispatch("restore", session=session, snapshot=backup, confirm=True)["status"], "restored")
+                self.assertEqual((scratch / "record").read_bytes(), b"changed")
+                self.assertEqual((scratch / "new").read_bytes(), b"extra")
+                self.assertEqual(dispatch("reset", session=session, confirm=True)["status"], "reset")
+                self.assertFalse(scratch.exists())
+                self.assertEqual(dispatch("restore", session=session, snapshot=saved, confirm=True)["status"], "restored")
+                self.assertEqual((scratch / "record").read_bytes(), b"baseline")
+                self.assertEqual(dispatch("restart", session=session, wait_ms=15000)["status"], "ready")
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
+    def test_snapshot_integrity_and_interrupted_restore_block_launch(self):
+        from injector_core import sandbox_snapshots
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            fixture(root)
+            started = dispatch("start", registry=str(root / "registry.json"), target="main", wait_ms=15000)
+            session = started["sessionId"]
+            directory = Session(session).directory
+            scratch = directory / "data" / "main"
+            try:
+                self.assertEqual(started["status"], "ready", started)
+                dispatch("stop", session=session)
+                (scratch / "record").write_bytes(b"before")
+                saved = dispatch("snapshot", session=session)["snapshotId"]
+                snapshot_file = directory / "snapshots" / saved / "scratch" / "main" / "record"
+                snapshot_file.write_bytes(b"tampered")
+                rejected = dispatch("restore", session=session, snapshot=saved, confirm=True)
+                self.assertEqual(rejected["error"]["code"], "snapshot_integrity", rejected)
+                self.assertEqual((scratch / "record").read_bytes(), b"before")
+                snapshot_file.write_bytes(b"before")
+                (scratch / "record").write_bytes(b"later")
+                copytree = sandbox_snapshots.shutil.copytree
+                def fail_restore(source, destination, *args, **kwargs):
+                    if destination == directory / "data":
+                        raise OSError("simulated disk failure")
+                    return copytree(source, destination, *args, **kwargs)
+                with patch.object(sandbox_snapshots.shutil, "copytree", side_effect=fail_restore):
+                    failed = dispatch("restore", session=session, snapshot=saved, confirm=True)
+                self.assertEqual(failed["status"], "restore_failed", failed)
+                recovery = failed["pendingRestore"]["backupSnapshot"]
+                self.assertEqual(dispatch("restart", session=session)["error"]["code"], "restore_pending")
+                self.assertEqual(dispatch("snapshot-delete", session=session, snapshot=recovery, confirm=True)["error"]["code"],
+                                 "restore_pending")
+                self.assertEqual(dispatch("snapshots", session=session)["pendingRestore"], failed["pendingRestore"])
+                self.assertEqual(dispatch("restore", session=session, snapshot=recovery, confirm=True)["status"], "restored")
+                self.assertEqual((scratch / "record").read_bytes(), b"later")
+                self.assertEqual(dispatch("snapshot-delete", session=session, snapshot=saved)["status"], "preview")
+                self.assertTrue(snapshot_file.exists())
+                self.assertEqual(dispatch("snapshot-delete", session=session, snapshot=saved, confirm=True)["status"], "deleted")
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
     def test_abandon_archives_the_session_and_retains_ownership_for_cleanup(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

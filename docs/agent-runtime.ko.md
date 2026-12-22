@@ -37,6 +37,26 @@ python <injector>/injector.py sandbox reset --session <id> --confirm
 
 stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로필, `--variant` 선택, 필요한 경우 `--scenario`를 전달한다. 사전 검사는 세션을 시작하지 않고 `plan`을 반환한다. 실패 시 종료 코드와 `error.code`, 해당하는 경우 `error.node`와 `error.port`를 반환한다. 대표 코드는 `unmanaged_external`, `compose_ownership`, `project_path`, `executable_unavailable`, `port_in_use`다. 현재 설정과 등록한 호스트 포트를 검사하며 빌드와 readiness probe는 실행할 때 진행한다. `queued`, `starting`, `cancelling` 동안 상태를 조회한다. 겹치는 시작은 `waitingForPort`에 프로토콜과 포트를 표시하며, 포트가 겹치지 않는 세션은 동시에 시작할 수 있다. 시작 순서가 돌아온 뒤에도 포트에 리스너가 있으면 `port_in_use`를 반환한다. `failed`나 `degraded`에서는 영향을 받은 노드와 의존성 로그를 확인한다. IntelliJ 대상의 `debug-ready` 결과는 운영자가 사용할 실행 설정 파일 위치를 포함한다.
 
+## 병렬 기동, 실행 환경 재사용 및 데이터 스냅샷
+
+스케줄러는 준비된 의존성을 기본 4개까지 기동한다. `--jobs 1`로 순차 실행하거나 최대 16개까지 선택한다. MCP의 start, reuse, restart에도 `jobs`를 지정한다. 공유 Compose와 Gradle 변경을 조정하며 준비 확인은 중첩 수행한다.
+
+대상만 수정했다면 `sandbox reuse` 또는 `sandbox_reuse(target=..., wait_ms=10000)`를 사용한다. 같은 registry, checkout, 대상, 프로필, variant와 시나리오로 세션을 선택한다. 정지 세션은 기존 데이터를 유지해 재개한다. 활성 세션은 의존성 설정과 준비 상태가 일치할 때 대상만 교체한다. 의존성 소스나 fixture를 변경했거나 서명이 없는 경우 전체 재시작을 한다. 여러 세션이 일치하면 `reuseCandidates`에서 ID를 골라 restart-target을 호출한다.
+
+```text
+python <injector>/injector.py sandbox reuse --registry <file> --project <checkout> --target <app> --profile <profile> --jobs 4 --wait-ms 10000
+python <injector>/injector.py sandbox stop --session <id>
+python <injector>/injector.py sandbox snapshot --session <id> --name seed
+python <injector>/injector.py sandbox snapshots --session <id>
+python <injector>/injector.py sandbox restore --session <id> --snapshot <snapshot-id>
+python <injector>/injector.py sandbox restore --session <id> --snapshot <snapshot-id> --confirm
+python <injector>/injector.py sandbox restart --session <id> --wait-ms 10000
+python <injector>/injector.py sandbox snapshot-delete --session <id> --snapshot <snapshot-id>
+python <injector>/injector.py sandbox snapshot-delete --session <id> --snapshot <snapshot-id> --confirm
+```
+
+이름 있는 로컬 볼륨과 관리 작업 공간의 오프라인 스냅샷을 만들기 전에 세션을 정지한다. 익명 볼륨, 임의 호스트 경로, 컨테이너 쓰기 레이어 및 외부 DB는 지원 범위 밖이다. MCP에서는 `sandbox_snapshot`, `sandbox_snapshots`, `sandbox_restore`, `sandbox_snapshot_delete`를 사용한다. 복원 미리보기를 확인한 후 적용하면 체크섬을 검사하고 복구용 스냅샷을 저장한 다음 현재 데이터를 교체한다. 중단되면 스냅샷 목록에서 대기 중인 대상 또는 복구 ID로 복원을 완료한 다음 실행한다. RESET은 스냅샷을 보존하며 확인 후 복원하면 reset 세션을 stopped 상태로 되돌린다. 스냅샷에는 비밀값이 포함될 수 있고 저장 공간이 크게 늘어날 수 있다. 로컬에 보관하고 불필요한 스냅샷은 명시적으로 삭제한다.
+
 ## 기동 전 Spring 플레이스홀더 조사
 
 `sandbox spring-values --project <checkout> --spring-source <module>/src/main`을 실행하면 리터럴 `@Value` 키와 소스 위치를 확인할 수 있다. 공통 모듈은 `--spring-source`를 반복해서 지정한다. `sandbox check`에도 같은 옵션을 전달하면 실행 전 점검이 차단된 경우에도 스캔 결과를 확인할 수 있다. MCP에서는 `sandbox_spring_values(sources=[...])`와 `sandbox_check(spring_sources=[...])`를 사용한다.

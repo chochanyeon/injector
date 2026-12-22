@@ -128,6 +128,8 @@ def _request(operation, body=None, *, record=None):
             2 if operation == "health" else 6)
         if (body or {}).get("wait_ms"):
             timeout = 40  # Allow for launch, a bounded wait and a final health probe.
+        if operation in ("snapshot", "restore"):
+            timeout = 3600
         with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             return json.load(response)
     except (OSError, ValueError, HTTPException) as error:
@@ -276,7 +278,7 @@ def _serve_locked(owner):
                 result = {"status": "stopped"}
             elif self.path == "/health":
                 result = _public_status("running", record)
-            elif self.path in ("/start", "/reuse", "/check", "/restart", "/restart-target", "/list", "/doctor",
+            elif self.path in ("/start", "/reuse", "/check", "/restart", "/restart-target", "/list", "/doctor", "/snapshot", "/restore",
                                "/change-start", "/change-plan", "/change-doctor", "/change-status", "/change-gate"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
