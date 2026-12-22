@@ -124,7 +124,7 @@
 | [T-1080](work-items/T-1080.ko.md) | 에이전트 탐색과 진단 | 완료 | 대상별 선택지, 간결 상태, 최신 로그와 검사별 증거 | [검증](work-items/T-1080.ko.md#검증) |
 | [T-1090](work-items/T-1090.ko.md) | 검증 체크아웃 일관성 | 검증 | import 서비스는 해당 스냅샷에서 실행하고 범위를 벗어난 프로젝트는 비교를 차단한다. | [검증](work-items/T-1090.ko.md#검증) |
 | [T-1100](work-items/T-1100.ko.md) | JUnit 실행 증거 | 검증 | 보고된 건수와 미실행·건너뛴 테스트를 검사하고 불완전한 증거를 거부한다. | [검증](work-items/T-1100.ko.md#검증) |
-| [T-1110](work-items/T-1110.ko.md) | 재시작 복구 | 예정 | 실패한 기동 시도 이후 실행 중인 그래프를 사용하여 복구한다. | [검증](work-items/T-1110.ko.md#검증) |
+| [T-1110](work-items/T-1110.ko.md) | 재시작 복구 | 검증 | 실패한 기동 시도 이후 실행 중인 그래프를 사용하여 복구한다. | [검증](work-items/T-1110.ko.md#검증) |
 | [T-1120](work-items/T-1120.ko.md) | 포트 검증 | 예정 | Compose 호스트·컨테이너 포트 쌍과 호스트 주소 충돌을 검사한다. | [검증](work-items/T-1120.ko.md#검증) |
 | [T-1130](work-items/T-1130.ko.md) | MCP 입력 및 worker 상태 | 예정 | 기본 입력을 일관되게 해석하고 검증 worker 종료를 감지한다. | [검증](work-items/T-1130.ko.md#검증) |
 | [T-1140](work-items/T-1140.ko.md) | 검증 범위 증거 | 예정 | 간결 상태와 gate 응답에서 제외된 변경을 확인한다. | [검증](work-items/T-1140.ko.md#검증) |

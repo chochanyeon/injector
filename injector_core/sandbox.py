@@ -295,6 +295,16 @@ def _worker_alive(state):
         return psutil.pid_exists(worker["pid"])
 
 
+def _runtime_graph(session, manifest):
+    attempt = manifest.get("attempt", 1)
+    if attempt == session.attempt:
+        return session.state
+    graph = _read(session.directory_for_attempt(attempt) / "outcome.json")
+    if graph and graph.get("sessionId") == session.id and graph.get("attempt", 1) == attempt:
+        return graph
+    raise SandboxError("runtime_graph_unavailable", "the active attempt is missing its graph; use a full restart")
+
+
 def _status(session, inspection=None, *, probe=False, manifest=None):
     state = {key: value for key, value in session.state.items()
              if key not in ("worker", "engine", "anonymousVolumes", "projects", "planFingerprint")}
@@ -317,6 +327,13 @@ def _status(session, inspection=None, *, probe=False, manifest=None):
             attempt = active.get("attempt", 1)
             if attempt < state["attempt"]:
                 state["runtimeAttempt"] = attempt
+                try:
+                    graph = _runtime_graph(session, active)
+                    state["runtimeGraph"] = {"nodes": {node: {key: value for key, value in info.items() if key != "readiness"}
+                                                       for node, info in graph["nodes"].items()},
+                                             "order": graph.get("order", list(graph["nodes"]))}
+                except SandboxError as error:
+                    state.setdefault("issues", []).append(_diagnostic(error, "runtime_graph_unavailable"))
     if state["status"] in ("ready", "debug-ready"):
         if active is None:
             state["status"] = "interrupted"
@@ -592,10 +609,12 @@ def restart(session, *, target_only=False, scenario=None, launch_source="cli"):
             raise SandboxError("session_reset", "use a new start request after reset")
         if status == "archived":
             raise SandboxError("session_archived", "use a new start request for an archived session")
-        if target_only and (not session.state.get("planFingerprint") or not runtime._session(session.directory)
-                            or session.state["nodes"].get(session.state["input"]["target"], {}).get("runner")
-                            not in ("process", "compose")):
-            raise SandboxError("restart_target_unavailable", "start a full sandbox with a process or Compose target first")
+        if target_only:
+            manifest = runtime._session(session.directory)
+            graph = _runtime_graph(session, manifest) if manifest and manifest["id"] == session.id else {}
+            if (not graph.get("planFingerprint") or graph.get("nodes", {}).get(session.state["input"]["target"], {}).get("runner")
+                    not in ("process", "compose")):
+                raise SandboxError("restart_target_unavailable", "start a full sandbox with a process or Compose target first")
         if scenario is not None:
             session.state["scenario"] = str(Path(scenario).resolve())
         return _begin(session, "target" if target_only else "full", launch_source)
@@ -631,10 +650,14 @@ def _worker(session_id):
         data, plan = session.plan
         fingerprint = sha256(json.dumps([data, plan], sort_keys=True).encode()).hexdigest()
         if restart_node is not None:
-            if session.state["planFingerprint"] != fingerprint:
+            manifest = runtime._session(session.directory)
+            if manifest is None or manifest["id"] != session.id:
+                raise SandboxError("restart_target_unavailable", "start a full sandbox first")
+            graph = _runtime_graph(session, manifest)
+            if graph.get("planFingerprint") != fingerprint:
                 raise SandboxError("plan_changed", "selected registry or plan changed; use a full restart")
             for node in nodes.keys() - {restart_node}:
-                nodes[node]["phase"] = session.state["nodes"][node]["phase"]
+                nodes[node]["phase"] = graph["nodes"][node]["phase"]
         session.update(nodes=nodes, projects=sorted(set(session.state["projects"]) | set(projects)), order=plan["order"],
                        observationEdge=getattr(observation, "edge", None))
         with (observation.proxy(data, plan) if observation is not None else nullcontext()) as urls:
@@ -824,6 +847,9 @@ def _compact_status(result):
             active.append({"node": node, "phase": phase, "runner": info["runner"]})
     summary["progress"] = {"totalNodes": len(nodes), "phases": phases,
                            "activeNodeCount": len(active), "activeNodes": active[:10]}
+    if graph := result.get("runtimeGraph"):
+        summary["runtimeNodeCount"] = len(graph["nodes"])
+        summary["runtimeNodes"] = graph["order"][:10]
     if endpoints := nodes.get(inputs.get("target"), {}).get("endpoints"):
         summary["targetEndpoints"] = {name: {key: value for key, value in address.items()
                                               if key != "path" or not any(char in value for char in "?#")}

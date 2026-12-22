@@ -445,6 +445,36 @@ class SandboxTests(unittest.TestCase):
             finally:
                 dispatch("reset", session=session, confirm=True)
 
+    def test_restart_target_recovers_original_graph_after_failed_full_restart(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            path = str(root / "registry.json")
+            session = dispatch("start", registry=path, target="main")["sessionId"]
+            directory = Session(session).directory
+            try:
+                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                original = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                broken = json.loads(json.dumps(data))
+                variant = broken["nodes"][0]["variants"]["local"]
+                variant["dependencies"] = []
+                variant["execution"]["command"] = ["injector-test-missing-command"]
+                write_registry(root, broken)
+                dispatch("restart", session=session)
+                failed = self.wait_for_start(session)
+                self.assertEqual((failed["status"], failed["runtimeAttempt"]), ("failed", 1), failed)
+                self.assertEqual(failed["runtimeGraph"]["order"], ["dependency", "main"])
+                self.assertEqual(set(failed["nodes"]), {"main"})
+                write_registry(root, data)
+                dispatch("restart-target", session=session)
+                repaired = self.wait_for_start(session)
+                self.assertEqual((repaired["status"], repaired["attempt"]), ("ready", 3), repaired)
+                current = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                self.assertEqual(original["dependency"], current["dependency"])
+                self.assertNotEqual(original["main"]["created"], current["main"]["created"])
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
     def test_live_dual_stack_target_and_full_restart(self):
         try:
             with socket.socket(socket.AF_INET6) as listener:
