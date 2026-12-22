@@ -926,17 +926,23 @@ def verify(session, baseline=None, scenario=None, request_id=None, allowed_scena
         return _run_record(run, request)
 
 
-def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False):
+def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False, contains=None):
     if not 1 <= limit <= 200 or not 0 <= wait_ms <= 5000:
         raise SandboxError("invalid_log_query", "use a log limit of 1–200 and wait of 0–5000 ms")
     if tail and cursor:
         raise SandboxError("invalid_log_query", "choose either tail or an existing cursor")
+    if contains is not None and (not isinstance(contains, str) or not 1 <= len(contains) <= 256):
+        raise SandboxError("invalid_log_query", "use a literal log search of 1–256 characters")
+    selection = {"session": session.id}
+    if contains:
+        selection["filter"] = sha256(contains.casefold().encode()).hexdigest()
     nodes = list(session.state["nodes"]) if node is None else [node]
     if any(item not in session.state["nodes"] for item in nodes):
         raise SandboxError("unknown_node", "node is outside this sandbox")
     try:
-        decoded = json.loads(cursor) if cursor else {"session": session.id, "offsets": {}}
-        if not isinstance(decoded, dict) or decoded.get("session") != session.id:
+        decoded = json.loads(cursor) if cursor else {**selection, "offsets": {}}
+        if (not isinstance(decoded, dict) or decoded.get("session") != session.id
+                or decoded.get("filter") != selection.get("filter")):
             raise ValueError
         offsets = decoded.get("offsets")
         if (not isinstance(offsets, dict) or any(key not in nodes or type(value) is not int or value < 0
@@ -945,25 +951,26 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False):
     except ValueError as error:
         raise SandboxError("invalid_cursor", "log cursor does not match this selection") from error
     deadline = time.monotonic() + wait_ms / 1000
+    expired = set()
     while True:
-        records, expired, missing = [], [], []
+        records, missing = [], []
         for name in nodes:
             path = session.log_path(name)
             try:
-                rows, truncated = read_logs(path, offsets.get(name, 0), limit, tail=tail)
+                rows, truncated, high = read_logs(path, offsets.get(name, 0), limit + 1, tail=tail, contains=contains)
             except sqlite3.Error:
-                rows, truncated = [], False
                 missing.append(name)
-            if not path.is_file() and name not in missing:
+                continue
+            if not path.is_file():
                 missing.append(name)
             if truncated:
-                expired.append(name)
-            if tail and rows:
-                offsets[name] = rows[-1][0]
+                expired.add(name)
+            if tail or not rows:
+                offsets[name] = high
             records.extend((when, name, seq, message) for seq, when, message in rows)
         if records or time.monotonic() >= deadline:
             break
-        time.sleep(0.15)
+        time.sleep(min(0.15, max(0, deadline - time.monotonic())))
     events = []
     size = 0
     for when, name, seq, message in sorted(records, reverse=tail)[:limit]:
@@ -976,8 +983,9 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False):
     if tail:
         events.reverse()
     artifacts = {name: str(path) for name in nodes if (path := session.log_path(name).with_suffix(".txt")).is_file()}
-    return {"events": events, "cursor": json.dumps({"session": session.id, "offsets": offsets}, separators=(",", ":")),
-            "expiredNodes": expired, "unavailableNodes": missing, "artifacts": artifacts}
+    return {"events": events, "cursor": json.dumps({**selection, "offsets": offsets}, separators=(",", ":")),
+            "hasMore": not tail and len(records) > len(events), "tailTruncated": tail and len(records) > len(events),
+            "expiredNodes": sorted(expired), "unavailableNodes": missing, "artifacts": artifacts}
 
 
 def _reset_resources(session):
@@ -1378,6 +1386,7 @@ def argument_parser():
             command.add_argument("--compact", action="store_true", help="show progress, diagnostics and the next action")
         if operation == "logs":
             command.add_argument("--node")
+            command.add_argument("--contains", help="case-insensitive literal search in retained masked lines")
             command.add_argument("--cursor")
             command.add_argument("--tail", action="store_true", help="read the latest retained events and return a live cursor")
             command.add_argument("--limit", type=int, default=100)

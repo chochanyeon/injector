@@ -625,7 +625,8 @@ class SandboxTests(unittest.TestCase):
             long_line = b"x" * 5000
             capture(BytesIO(b"initial secret-value\n" + b"later\n" * 1010 + long_line + b" secret-value\n"),
                     path, ["secret-value"])
-            rows, expired = read(path, 1, 1000)
+            rows, expired, high = read(path, 1, 1000)
+            self.assertEqual((len(rows), high), (1000, 1012))
             self.assertTrue(expired)
             self.assertEqual(rows[-1][-1], "[long log line in archive]")
             archive = path.with_suffix(".txt").read_bytes()
@@ -638,6 +639,46 @@ class SandboxTests(unittest.TestCase):
                 capture(BytesIO(b"saved without cursor\n"), corrupt, [])
             self.assertIn("Live log cursor unavailable", diagnostics.getvalue())
             self.assertEqual(corrupt.with_suffix(".txt").read_bytes(), b"saved without cursor\n")
+
+    def test_capture_preserves_split_utf8_masks_blank_lines_and_unterminated_eof(self):
+        class Fragmented(BytesIO):
+            def read1(self, size):
+                return super().read1(2)
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / "log.sqlite"
+            capture(Fragmented("한글\r\n\nsecret-value\nlast".encode()), path, ["secret-value"])
+            rows, expired, high = read(path, 0, 10)
+            self.assertEqual((expired, high), (False, 4))
+            self.assertEqual([row[2] for row in rows], ["한글", "", "<redacted>", "last"])
+            self.assertEqual(path.with_suffix(".txt").read_bytes(), "한글\n\n<redacted>\nlast\n".encode())
+
+    def test_filtered_log_cursor_pages_masked_matches_and_tracks_quiet_nodes(self):
+        from injector_core import sandbox
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"nodes": {"first": {}, "second": {}}}
+            session.directory.mkdir(parents=True)
+            capture(BytesIO(b"Error_% secret-value\nnoise\nERROR_% two\n"), session.log_path("first"), ["secret-value"])
+            capture(BytesIO(b"ERRORx unrelated\n"), session.log_path("second"), [])
+            first = sandbox.logs(session, contains="error_%", limit=1)
+            self.assertTrue(first["hasMore"])
+            self.assertEqual(first["events"][0]["text"], "Error_% <redacted>")
+            self.assertEqual(json.loads(first["cursor"])["offsets"], {"first": 1, "second": 1})
+            second = sandbox.logs(session, cursor=first["cursor"], contains="ERROR_%", limit=1)
+            self.assertFalse(second["hasMore"])
+            self.assertEqual(second["events"][0]["text"], "ERROR_% two")
+            with self.assertRaisesRegex(sandbox.SandboxError, "cursor"):
+                sandbox.logs(session, cursor=first["cursor"], contains="noise")
+            with self.assertRaisesRegex(sandbox.SandboxError, "literal"):
+                sandbox.logs(session, contains="")
+            self.assertFalse(sandbox.logs(session, contains="secret-value")["events"])
+            tail = sandbox.logs(session, contains="error_%", tail=True, limit=1)
+            self.assertTrue(tail["tailTruncated"])
+            self.assertEqual(tail["events"], second["events"])
+            capture(BytesIO(b"error_% three\n"), session.log_path("second"), [])
+            after = sandbox.logs(session, cursor=tail["cursor"], contains="error_%")
+            self.assertEqual([row["text"] for row in after["events"]], ["error_% three"])
 
     def test_log_tail_returns_newest_bounded_events_and_resumes_from_high_water(self):
         from injector_core import sandbox

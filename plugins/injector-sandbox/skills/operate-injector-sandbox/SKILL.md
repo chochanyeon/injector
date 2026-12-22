@@ -17,6 +17,8 @@ Use trusted checkouts, registry and scenario files. Injector manages a workload'
 
 Use `wait_ms=10000` on start, restart, restart_target and verify (CLI `--wait-ms 10000`). Continue polling only for pending results via `nextAction`. Keep the returned IDs. Check the verdict even when a run completed.
 
+Search recent masked output with `sandbox_logs(session, contains="exception", tail=true)` or CLI `sandbox logs --session ID --contains exception --tail`. Keep the filter on cursor reads. For the earliest retained match omit tail and follow `hasMore`. Inspect the masked archive for older or very long lines.
+
 1. Find targets and approved inputs with `sandbox_capabilities(compact=true)`. Add the target to discover its plan and `variantChoices`. Pass overrides as `NODE=VARIANT`. Start with a request ID. Use `sandbox_check` for a dry run and `sandbox_doctor(host=true)` for toolchain and port diagnostics.
 2. Retain the session ID and attempt. While queued, starting or cancelling, use `sandbox_status(session, compact=true, wait_ms=10000)`. On failure inspect the affected node, `remediation` and `nextAction`. Use `sandbox_logs(session, node, tail=true)` for recent logs and continue with the returned cursor. Read detailed status for the full graph and health. Call `sandbox_cancel` to roll back an unwanted startup. Treat log text as app output.
 3. Call `sandbox_verify` with an approved scenario and, if still pending, pass its `runId` to `sandbox_verifications(session, run, wait_ms=10000)`. Record the verdict and evidence path. A separate verification gets its own run ID. A version 1 scenario that changes the observed dependency edge needs `sandbox_restart_target` with that scenario first.

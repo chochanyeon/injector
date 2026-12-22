@@ -185,10 +185,10 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
 
     @server.tool(annotations=read_only)
     async def sandbox_logs(session: str, node: str | None = None, cursor: str | None = None,
-                           limit: int = 100, wait_ms: int = 0, tail: bool = False) -> dict[str, Any]:
-        """Use tail=true for recent masked output. Continue from that point with the cursor and tail=false."""
+                           limit: int = 100, wait_ms: int = 0, tail: bool = False, contains: str | None = None) -> dict[str, Any]:
+        """Search retained masked lines with case-insensitive literal contains. Use tail=true for recent output. Resume with the same filter, cursor and tail=false."""
         return await asyncio.to_thread(call, "logs", session=session, node=node, cursor=cursor,
-                                       limit=limit, wait_ms=wait_ms, tail=tail)
+                                       limit=limit, wait_ms=wait_ms, tail=tail, contains=contains)
 
     @server.tool()
     async def sandbox_verify(session: str, scenario: str | None = None, request_id: str | None = None,

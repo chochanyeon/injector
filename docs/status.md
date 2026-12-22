@@ -98,6 +98,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Registration and skill synchronization | Implemented | Keep the source root in generated registries and refresh the installed registration guide. | [T-1150](work-items/T-1150.md) |
 | Runtime module responsibilities | Implemented | Separate tested cohesive responsibilities while keeping existing entry points usable. | [T-1160](work-items/T-1160.md) |
 | Single-call startup and verification | Implemented | Return compact launch status or the selected verification result in one bounded CLI or MCP call. | [T-1170](work-items/T-1170.md) |
+| Faster masked log search | Implemented | Capture available output in batches and search retained masked lines across nodes with a resumable cursor. | [T-1180](work-items/T-1180.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |
