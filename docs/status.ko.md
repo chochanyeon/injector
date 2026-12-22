@@ -89,6 +89,7 @@
 | 배송 견적 첫 실행 | 구현 | [배송 견적](../examples/demo/parcel-quote/README.ko.md)의 `seed.py --verify`가 JDK 확인, HTTP 관측, 세션 정리, 수정 입증을 한 번에 수행한다. | [T-1060](work-items/T-1060.ko.md) |
 | Compose 전 Gradle Boot JAR 빌드 | 구현 | 호스트 Gradle 빌드를 이미지 빌드 전에 실행하고 산출물과 실패를 검증한다. | [T-1070](work-items/T-1070.ko.md) |
 | 에이전트 탐색과 진단 | 구현 | 대상별 variant, 간결 상태와 후속 호출, 최신 로그 및 선택한 검사 증거를 제공한다. | [T-1080](work-items/T-1080.ko.md) |
+| 검증 체크아웃 일관성 | 구현 | import 서비스는 해당 스냅샷에서 실행하고 범위를 벗어난 프로젝트는 비교를 차단한다. | [T-1090](work-items/T-1090.ko.md) |
 | 준비 상태와 검증 증거 | 구현 | Podman의 실제 소유권과 상태를 확인한다. 보고서 패턴마다 실행 증거가 필요하다. 이전 버전의 결과는 새로 검증해야 승인한다. | [T-810](work-items/T-810.ko.md) |
 | 실행 복구와 검증 기록의 일관성 | 구현 | 전체 재시작 시 삭제된 노드를 정리한다. 손상된 세션 기록을 별도로 표시한다. 편집기는 상위 registry 변경을 감지하고, Verifier는 정책과 저장된 판정을 검사한다. Windows 워커는 창을 숨겨 실행한다. | [T-820](work-items/T-820.ko.md) |
 | Verifier 실행 복구 | 구현 | CLI와 MCP에서 체크아웃과 정책별로 최근 실행을 조회한다. 승인 시 작업 기준 커밋을 지정할 수 있다. Windows에서 시작 전에 브로커의 저장 경로를 대조한다. | [T-830](work-items/T-830.ko.md) |

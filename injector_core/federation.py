@@ -20,7 +20,7 @@ class _Registry:
         self.nodes = {node["id"]: node for node in self.data["nodes"]}
 
 
-def expand_registry(data, profile, *, extra_nodes=()):
+def expand_registry(data, profile, *, extra_nodes=(), checkout_source=None):
     if not data.get("imports"):
         return data
 
@@ -34,6 +34,16 @@ def expand_registry(data, profile, *, extra_nodes=()):
         path = imported_registry_path(owner.path, alias, definition)
         if path not in registries:
             project = source_project(registry=path)
+            if checkout_source is not None:
+                if project.is_relative_to(root.project):
+                    pass
+                elif project.is_relative_to(checkout_source):
+                    project = root.project / project.relative_to(checkout_source)
+                else:
+                    raise RegistryError(f"import {alias}: source project {project} is outside the verification checkout; "
+                                        "verify this repository separately")
+                if not project.is_dir() or not project.resolve().is_relative_to(root.project):
+                    raise RegistryError(f"import {alias}: source project is missing from the verification checkout: {project}")
             registries[path] = _Registry(path, project, load_registry(project, registry=path))
         return registries[path]
 

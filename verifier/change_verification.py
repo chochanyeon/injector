@@ -36,7 +36,7 @@ CHECK_TYPES = {"test", "test-preservation", "regression", "mutation", "mutation-
                "resilience", "scenario", "service-compatibility", "counterexample", "migration", "concurrency"}
 REPEATED_COMPARISONS = {"regression", "mutation-preservation"}
 REGISTRY_CHECKS = {"scenario", "service-compatibility", "concurrency"}
-EVIDENCE_VERSION = 6
+EVIDENCE_VERSION = 7
 MIN_SPARSE_GIT = (2, 35, 0)
 DEFAULT_RUN_TIMEOUT = 3600
 RUN_DEADLINE = ContextVar("verification deadline", default=None)
@@ -606,7 +606,7 @@ def _registry_launch_paths(project, check):
     else:
         target = check["consumer"] if check["kind"] == "service-compatibility" else check["target"]
         profile = check["profile"]
-    data, plan = select_plan(project, target, profile, registry=check["registry"])
+    data, plan = select_plan(project, target, profile, registry=check["registry"], checkout_source=project)
     inputs = {}
     try:
         for node, path in check_plan_launch_paths(project, data, plan):
@@ -1237,7 +1237,7 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
                 _cancelled(run)
 
         result = prepare(candidate, check["target"], check["profile"], registry=check["registry"],
-                         observation=observation, emit=checkpoint)
+                         observation=observation, emit=checkpoint, checkout_source=Path(plan["project"]))
         evidence = run / check_id
         evidence.mkdir()
         write_json(evidence / "history.json", result)
@@ -1260,7 +1260,7 @@ def _verify(check, plan, run, scratch, *, overlay, checkout):
                 raise VerificationError("Scenario time budget expired before the next checkout")
 
         report = verify_suite(check["suite"], baseline, candidate, step / "suite",
-                              registry=check["registry"], emit=before_side)
+                              registry=check["registry"], emit=before_side, checkout_source=Path(plan["project"]))
         _cancelled(run)
         if time.monotonic() >= deadline:
             return {"verdict": "inconclusive", "reason": "Scenario exceeded its time budget", "evidence": check_id}

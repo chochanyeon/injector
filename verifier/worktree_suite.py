@@ -36,7 +36,7 @@ def _diagnostic(report, code, error, **location):
     report.update(status="BLOCKED", exitCode=2)
 
 
-def _plan_suite(suite_path, project, candidate, registry):
+def _plan_suite(suite_path, project, candidate, registry, checkout_source=None):
     report = {"schemaVersion": 1, "phase": "preflight", "status": "BLOCKED", "exitCode": 2,
               "worktrees": {}, "cases": [], "diagnostics": []}
     try:
@@ -60,13 +60,15 @@ def _plan_suite(suite_path, project, candidate, registry):
         entry = report["worktrees"][side] = {"project": str(checkout)}
         try:
             entry["registry"] = str(registry_path(checkout, registry))
-            data, plan = select_plan(checkout, target, profile, registry=registry)
+            data, plan = select_plan(checkout, target, profile, registry=registry,
+                                     checkout_source=checkout_source or project)
         except _INPUT_ERRORS as error:
             _diagnostic(report, "invalid_registry", error, side=side)
             continue
         plans[side] = data, plan
         variants[side] = {step["node"]: step["variant"] for step in plan["steps"]}
-        entry.update(order=plan["order"], variants=variants[side])
+        entry.update(order=plan["order"], variants=variants[side], sourceProjects={
+            step["node"]: step.get("sourceProject", str(checkout)) for step in plan["steps"]})
         try:
             check_observation_idle(checkout, registry=registry)
         except _INPUT_ERRORS as error:
@@ -133,8 +135,10 @@ def _write_summary(path, report):
         stream.write("\n".join(lines))
 
 
-def verify_suite(suite_path, project, candidate, output, *, registry=None, emit=lambda scenario, side: None):
-    preflight, checkouts, prepared = _plan_suite(suite_path, project, candidate, registry)
+def verify_suite(suite_path, project, candidate, output, *, registry=None, emit=lambda scenario, side: None,
+                 checkout_source=None):
+    checkout_source = checkout_source or project
+    preflight, checkouts, prepared = _plan_suite(suite_path, project, candidate, registry, checkout_source)
     destination = Path(output)
     if destination.exists() or destination.is_symlink():
         _diagnostic(preflight, "output_exists", RegistryError("suite output directory already exists"))
@@ -162,7 +166,8 @@ def verify_suite(suite_path, project, candidate, output, *, registry=None, emit=
             entry.update(verdict="INCONCLUSIVE", reason="comparison did not complete")
             try:
                 result = _run_comparison(checkouts, target, profile, observations, case_dir, registry=registry,
-                                         prove_fix=entry.get("fixCheck"), emit=lambda side: emit(entry["scenario"], side))
+                                         prove_fix=entry.get("fixCheck"), emit=lambda side: emit(entry["scenario"], side),
+                                         checkout_source=checkout_source)
             except KeyboardInterrupt:
                 entry["reason"] = "execution interrupted"
                 raise
@@ -188,6 +193,7 @@ def verify_suite(suite_path, project, candidate, output, *, registry=None, emit=
         verdict = "FAIL" if counts["FAIL"] else "PASS" if counts["PASS"] == len(cases) else "INCONCLUSIVE"
         report = {"schemaVersion": 1, "suite": preflight["suite"], "targetApp": target, "profile": profile,
                   "worktrees": {side: str(checkout) for side, checkout in checkouts.items()},
+                  "sourceProjects": {side: entry["sourceProjects"] for side, entry in preflight["worktrees"].items()},
                   "verdict": verdict, "counts": counts, "cases": cases, "report": str(report_path),
                   "summary": str(summary_path)}
         _write_artifact(report_path, report)

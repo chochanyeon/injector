@@ -592,6 +592,54 @@ class ChangeVerificationTest(unittest.TestCase):
                 self.assertEqual((proc.returncode, result["state"]), (2, "blocked"))
                 self.assertIn("imports", result["reason"])
 
+    def test_imported_services_use_each_verification_snapshot(self):
+        from test_registry_imports import write_registry
+        from test_runtime import free_port
+
+        demo = ROOT / "examples/demo/http-observation"
+        data = json.loads((demo / "registry.json").read_bytes())
+        orders, catalog = data["nodes"]
+        service = self.project / "catalog"
+        service.mkdir()
+        for node, directory in ((orders, self.project), (catalog, service)):
+            shutil.copyfile(demo / "service.py", directory / "service.py")
+            variant = node["variants"]["local"]
+            variant["execution"]["command"][0] = "{python}"
+            port = free_port()
+            variant["env"]["DEMO_PORT"] = str(port)
+            endpoint = variant["endpoints"]["http"]
+            endpoint["bind"]["port"] = endpoint["addresses"]["host"]["port"] = port
+        self.env["INJECTOR_DEMO_WAREHOUSE"] = "seoul"
+        self.git("add", "service.py", "catalog/service.py")
+        self.git("commit", "-qm", "Baseline services")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        script = service / "service.py"
+        script.write_text(script.read_text(encoding="utf-8").replace('"available": True', '"available": False'),
+                          encoding="utf-8")
+        registry = self.root / "orders.json"
+        write_registry(registry, self.project, "orders", [orders],
+                       {"catalog": {"registry": "catalog.json", "target": "catalog"}})
+        write_registry(self.root / "catalog.json", service, "catalog", [catalog])
+        scenario = self.root / "scenario.json"
+        shutil.copyfile(demo / "scenario.json", scenario)
+        suite = self.root / "suite.json"
+        suite.write_text(json.dumps({"schemaVersion": 1, "name": "orders", "target": "orders", "profile": "daily",
+                                     "cases": [{"scenario": scenario.name}]}), encoding="utf-8")
+        self.configure({"id": "orders", "kind": "scenario", "registry": str(registry), "suite": str(suite)})
+        code, report = self.run_cli()
+        self.assertEqual((code, report["verdict"], report["results"][0]["verdict"]),
+                         (1, "needs_attention", "failed"), report)
+        evidence = Path(report["evidencePath"]) / "orders/suite/01"
+        before, after = (json.loads((evidence / f"{side}.json").read_bytes()) for side in ("baseline", "candidate"))
+        self.assertEqual([document["calls"][0]["responseFields"]["/available"] for document in (before, after)],
+                         [True, False])
+        external = self.root / "external"
+        external.mkdir()
+        write_registry(self.root / "catalog.json", external, "catalog", [catalog])
+        code, report = self.run_cli()
+        self.assertEqual((code, report["state"]), (2, "blocked"), report)
+        self.assertIn("outside the verification checkout", report["reason"])
+
     def test_unrelated_or_partial_checks_do_not_support_a_claim(self):
         self.configure(self.check("other", "test", "dummy"), self.check("orders", "test", "dummy"),
                        self.check("mutation", "mutation", "mutation"),

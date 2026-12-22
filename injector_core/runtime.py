@@ -81,16 +81,16 @@ def project_info(project, *, registry=None, prefer_registry=False):
     return result
 
 
-def select_plan(project, target, profile=None, mode=None, *, variants=None, registry=None):
+def select_plan(project, target, profile=None, mode=None, *, variants=None, registry=None, checkout_source=None):
     """Plan one app, or all apps selected by the profile when target is None."""
     if profile and mode:
         raise RegistryError("choose either profile or mode")
     project = source_project(project, registry=registry)
     data = load_registry(project, profile, registry=registry)
-    return _plan_from_registry(data, project, target, profile, mode, variants=variants)
+    return _plan_from_registry(data, project, target, profile, mode, variants=variants, checkout_source=checkout_source)
 
 
-def _plan_from_registry(data, project, target, profile=None, mode=None, *, variants=None):
+def _plan_from_registry(data, project, target, profile=None, mode=None, *, variants=None, checkout_source=None):
     if mode:
         aliases = {"dummy": ("dummy", "local-mock", "mock"), "real": ("real", "local-real")}
         candidates = [name for name in aliases.get(mode, ()) if name in data["profiles"]]
@@ -109,7 +109,7 @@ def _plan_from_registry(data, project, target, profile=None, mode=None, *, varia
             selection["selections"][node] = variant
     selection["targets"] = [target] if target is not None else _applications(data, selection)
     _validate_references(data, project, profile)
-    data = expand_registry(data, profile)
+    data = expand_registry(data, profile, checkout_source=Path(checkout_source).resolve() if checkout_source else None)
     return data, build_plan(data, profile)
 
 
@@ -1289,14 +1289,15 @@ def ide_tool(project, target, profile, *, variants=None, registry=None):
 
 def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *,
             variants=None, registry=None, before_launch=None, observation=None, run_config_path=None,
-            sandbox=None, node_projects=None):
+            sandbox=None, node_projects=None, checkout_source=None):
     if target is None:
         raise RegistryError("prepare requires an application target")
     if run_config_path is not None and (before_launch is not None or observation is not None):
         raise RegistryError("a configuration output path requires a regular prepare")
     root = Path(project).resolve()
     data, plan = (sandbox.plan if sandbox is not None
-                  else select_plan(root, target, profile, mode, variants=variants, registry=registry))
+                  else select_plan(root, target, profile, mode, variants=variants, registry=registry,
+                                   checkout_source=checkout_source))
     profile = plan["profile"]
     with ExitStack() as stack:
         if sandbox is not None:

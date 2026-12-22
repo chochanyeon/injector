@@ -122,6 +122,14 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1060](work-items/T-1060.md) | README-only parcel walkthrough | First run and repeatability | Demo runner and manual instructions | [Verification](work-items/T-1060.md#verification) |
 | [T-1070](work-items/T-1070.md) | Gradle Boot build before Compose | Complete | Preflight, build ordering, restart and failure handling | [Verification](work-items/T-1070.md#verification) |
 | [T-1080](work-items/T-1080.md) | Agent discovery and diagnosis | Complete | Target choices, compact status, tail logs and scoped evidence | [Verification](work-items/T-1080.md#verification) |
+| [T-1090](work-items/T-1090.md) | Verification checkout consistency | Verified | Imported services use the matching snapshot and out-of-scope projects block the comparison. | [Verification](work-items/T-1090.md#verification) |
+| [T-1100](work-items/T-1100.md) | JUnit execution evidence | Planned | Validate reported totals and disabled or skipped test cases. Reject incomplete evidence. | [Verification](work-items/T-1100.md#verification) |
+| [T-1110](work-items/T-1110.md) | Restart recovery | Planned | Use the active graph for recovery after a failed launch attempt. | [Verification](work-items/T-1110.md#verification) |
+| [T-1120](work-items/T-1120.md) | Port validation | Planned | Validate Compose host and target port pairs and detect overlapping host claims. | [Verification](work-items/T-1120.md#verification) |
+| [T-1130](work-items/T-1130.md) | MCP input and worker health | Planned | Resolve default inputs consistently and detect loss of the verification worker. | [Verification](work-items/T-1130.md#verification) |
+| [T-1140](work-items/T-1140.md) | Verification scope evidence | Planned | Expose excluded changes in compact and gate responses. | [Verification](work-items/T-1140.md#verification) |
+| [T-1150](work-items/T-1150.md) | Registration and skill synchronization | Planned | Keep the source root in generated registries and refresh the installed registration guide. | [Verification](work-items/T-1150.md#verification) |
+| [T-1160](work-items/T-1160.md) | Runtime module responsibilities | Planned | Separate tested cohesive responsibilities while keeping existing entry points usable. | [Verification](work-items/T-1160.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

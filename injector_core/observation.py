@@ -308,11 +308,11 @@ def _write_artifact(destination, result, *, limit=None):
 
 
 def _record_http(project, target, profile, observation, destination, registry, emit=lambda event: None, *,
-                 node_projects=None):
+                 node_projects=None, checkout_source=None):
     if destination.exists() or destination.is_symlink():
         raise RegistryError("observation output already exists")
     result = prepare(project, target, profile, emit=emit, registry=registry, observation=observation,
-                     node_projects=node_projects)
+                     node_projects=node_projects, checkout_source=checkout_source)
     _write_artifact(destination, result, limit=MAX_OBSERVATION_BYTES)
     captured = "events" if "events" in result else "calls"
     return {"output": str(destination), "coverage": result["coverage"], captured: len(result[captured])}
@@ -355,12 +355,12 @@ def _plan_observation(scenario, data, plan):
     return observation
 
 
-def _plan_comparison(checkouts, target, profile, scenario, registry, prove_fix):
+def _plan_comparison(checkouts, target, profile, scenario, registry, prove_fix, checkout_source):
     _validate_fix_check(scenario, prove_fix)
     observations = {}
     for side, checkout in checkouts.items():
         try:
-            data, plan = select_plan(checkout, target, profile, registry=registry)
+            data, plan = select_plan(checkout, target, profile, registry=registry, checkout_source=checkout_source)
             observations[side] = _plan_observation(scenario, data, plan)
             check_observation_idle(checkout, registry=registry)
         except RegistryError as error:
@@ -368,7 +368,7 @@ def _plan_comparison(checkouts, target, profile, scenario, registry, prove_fix):
     return observations
 
 
-def _run_comparison(checkouts, target, profile, observations, destination, *, registry, prove_fix, emit):
+def _run_comparison(checkouts, target, profile, observations, destination, *, registry, prove_fix, emit, checkout_source):
     from verifier.compare_observations import compare_files
 
     try:
@@ -384,7 +384,8 @@ def _run_comparison(checkouts, target, profile, observations, destination, *, re
         artifact = destination / f"{side}.json"
         try:
             emit(side)
-            _record_http(checkout, target, profile, observations[side], artifact, registry, run["events"].append)
+            _record_http(checkout, target, profile, observations[side], artifact, registry, run["events"].append,
+                         checkout_source=checkout_source)
         except RegistryError as error:
             run.update(status="failed", reason=str(error))
             report = {"verdict": "INCONCLUSIVE", "reason": f"{side} run did not complete"}
@@ -417,6 +418,7 @@ def compare_worktrees(project, candidate, target, profile, scenario_path, output
     if destination.exists() or destination.is_symlink():
         raise RegistryError("comparison output directory already exists")
     scenario = read_document(Path(scenario_path), "scenario")
-    observations = _plan_comparison(checkouts, target, profile, scenario, registry, prove_fix)
+    checkout_source = checkouts["baseline"]
+    observations = _plan_comparison(checkouts, target, profile, scenario, registry, prove_fix, checkout_source)
     return _run_comparison(checkouts, target, profile, observations, destination, registry=registry,
-                           prove_fix=prove_fix, emit=emit)
+                           prove_fix=prove_fix, emit=emit, checkout_source=checkout_source)
