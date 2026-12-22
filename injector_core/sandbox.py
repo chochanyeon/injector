@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from threading import Thread
+from threading import RLock, Thread
 import time
 import traceback
 import uuid
@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "restart", "restart-target", "cancel", "list", "doctor",
               "status", "logs", "verify", "verifications", "stop", "reset", "spring-values")
 WAITABLE_ACTIONS = ("start", "restart", "restart-target", "verify")
+DEFAULT_JOBS = 4
 
 
 def _now():
@@ -80,7 +81,8 @@ class Session:
         self.state = self.read_state()
         self.loggers = []
         self.injection_urls = None
-        self._startup_phase = None
+        self.state_lock = RLock()
+        self._startup_phases = {}
 
     def read_state(self):
         try:
@@ -93,6 +95,7 @@ class Session:
                 or not isinstance(state.get("status"), str) or not isinstance(state.get("input"), dict)
                 or not all(isinstance(state["input"].get(key), str) for key in ("project", "registry"))
                 or type(state.get("attempt", 1)) is not int or state.get("attempt", 1) < 1
+                or type(state.get("jobs", 4)) is not int or not 1 <= state.get("jobs", 4) <= 16
                 or not isinstance(state.get("nodes"), dict)
                 or any(not isinstance(info, dict) or not isinstance(info.get("runner"), str)
                        or not isinstance(info.get("endpoints"), dict) for info in state["nodes"].values())):
@@ -139,8 +142,9 @@ class Session:
             yield
 
     def update(self, **fields):
-        self.state.update(fields, updatedAt=_now())
-        _write(self.state_path, self.state)
+        with self.state_lock:
+            self.state.update(fields, updatedAt=_now())
+            _write(self.state_path, self.state)
 
     def log_path(self, node):
         path = self.directory / f"log-{node}.sqlite"
@@ -152,23 +156,25 @@ class Session:
         path = self.attempt_directory / "spring" / f"{node}.yml"
         runtime._artifact_path(self.directory, path)
         runtime._replace_file(path, runtime.spring_yaml(settings))
-        self.update(springConfigs={**self.state.get("springConfigs", {}), node: str(path)})
+        with self.state_lock:
+            self.update(springConfigs={**self.state.get("springConfigs", {}), node: str(path)})
         return path
 
     def emit(self, event):
-        # DFS launches one node at a time. Close a failed phase at rollback too.
-        now = time.monotonic()
-        if self._startup_phase:
-            node, phase, since = self._startup_phase
-            times = self.state.setdefault("startupTimingsMs", {}).setdefault(node, {})
-            times[phase] = times.get(phase, 0) + round((now - since) * 1000)
-            self._startup_phase = None
-        # A full restart stops the previous graph after publishing the new plan.
-        if event.get("node") in self.state["nodes"]:
-            self.state["nodes"][event["node"]]["phase"] = event["phase"]
-            if event["phase"] in ("starting", "building", "waiting"):
-                self._startup_phase = (event["node"], event["phase"], now)
-        self.update(lastEvent=event)
+        with self.state_lock:
+            now = time.monotonic()
+            node = event.get("node")
+            closing = list(self._startup_phases) if event["phase"] == "rollback" else [node]
+            for name in closing:
+                if previous := self._startup_phases.pop(name, None):
+                    phase, since = previous
+                    times = self.state.setdefault("startupTimingsMs", {}).setdefault(name, {})
+                    times[phase] = times.get(phase, 0) + round((now - since) * 1000)
+            if node in self.state["nodes"]:
+                self.state["nodes"][node]["phase"] = event["phase"]
+                if event["phase"] in ("starting", "building", "waiting"):
+                    self._startup_phases[node] = (event["phase"], now)
+            self.update(lastEvent=event)
 
     def set_engine(self, engine):
         previous = self.state.get("engine")
@@ -215,30 +221,31 @@ class Session:
         data.mkdir(parents=True, exist_ok=True)
         evidence = self.attempt_directory / "environment.json"
         runtime._artifact_path(self.directory, evidence)
-        report = _read(evidence) or {"schemaVersion": 1, "attempt": self.attempt, "source": self.state["environmentSource"],
-                                     "policy": "inherit", "processes": {}}
         normalize = str.casefold if os.name == "nt" else str
         overridden = {normalize(name) for name in settings.env} | {normalize("INJECTOR_SANDBOX_DATA")}
         configured = {channel: {key: {"source": origin, "sensitive": key in settings.secret_keys[channel]}
                                for key, origin in settings.origins[channel].items()}
                       for channel in ("env", "vmProperties", "springProperties")}
-        report["processes"][node] = {"inheritedVariables": sorted(name for name in environment if normalize(name) not in overridden),
-                                     **configured, "vmOptions": settings.describe()["vmOptions"],
-                                     "managedVariables": ["INJECTOR_SANDBOX_DATA"]}
-        _write(evidence, report)
-        if self.state.get("environmentEvidence") != str(evidence):
-            self.update(environmentEvidence=str(evidence))
+        with self.state_lock:
+            report = _read(evidence) or {"schemaVersion": 1, "attempt": self.attempt, "source": self.state["environmentSource"],
+                                         "policy": "inherit", "processes": {}}
+            report["processes"][node] = {"inheritedVariables": sorted(name for name in environment if normalize(name) not in overridden),
+                                         **configured, "vmOptions": settings.describe()["vmOptions"],
+                                         "managedVariables": ["INJECTOR_SANDBOX_DATA"]}
+            _write(evidence, report)
+            if self.state.get("environmentEvidence") != str(evidence):
+                self.update(environmentEvidence=str(evidence))
         return {**environment, "INJECTOR_SANDBOX_DATA": str(data)}
 
     def collect(self, node, container, settings):
         self.loggers.append(container_logger(self.log_path(node), container, os.environ, self.masks(settings)))
-        anonymous = self.state["anonymousVolumes"]
         for mount in next(runtime._podman_inspect([container])).get("Mounts", []):
             if mount["Type"] == "volume":
                 volume, = json.loads(runtime._podman(["volume", "inspect", mount["Name"]]))
                 if volume.get("Anonymous") and volume.get("CreatedAt"):
-                    anonymous[volume["Name"]] = volume["CreatedAt"]
-                    self.update(anonymousVolumes=anonymous)
+                    with self.state_lock:
+                        self.state["anonymousVolumes"][volume["Name"]] = volume["CreatedAt"]
+                        self.update()
 
 
 def _session(session_id, scope=None):
@@ -423,7 +430,7 @@ def _variant_info(variant):
 
 
 def capabilities(registry=None, project=None, target=None, profile=None, variant=None, compact=False):
-    result = {"variantSyntax": "NODE=VARIANT"}
+    result = {"variantSyntax": "NODE=VARIANT", "launchJobs": {"default": DEFAULT_JOBS, "min": 1, "max": 16}}
     if not compact or registry is None and project is None and target is None:
         result.update(operations=OPERATIONS, remediations=REMEDIATIONS,
                       actionWait={"operations": WAITABLE_ACTIONS, "maxMs": 20000, "defaultMs": 0})
@@ -536,7 +543,14 @@ def _begin(session, mode, launch_source):
     return _status(session)
 
 
-def start(registry, target, profile=None, project=None, request_id=None, scenario=None, variant=None, retry=False, launch_source="cli"):
+def _validate_jobs(jobs):
+    if jobs is not None and (type(jobs) is not int or not 1 <= jobs <= 16):
+        raise SandboxError("invalid_jobs", "choose between 1 and 16 parallel launch jobs")
+
+
+def start(registry, target, profile=None, project=None, request_id=None, scenario=None, variant=None, retry=False,
+          launch_source="cli", jobs=None):
+    _validate_jobs(jobs)
     spec = _inputs(registry, target, profile, project, scenario, variant)
     if retry and not request_id:
         raise SandboxError("request_id_required", "retry requires the original request ID")
@@ -557,16 +571,19 @@ def start(registry, target, profile=None, project=None, request_id=None, scenari
                 raise SandboxError("request_conflict", "request ID already identifies a different sandbox input")
             current = _status(session)
             if retry and current["status"] in ("failed", "cancelled", "interrupted"):
+                if jobs is not None:
+                    session.state["jobs"] = jobs
                 return _begin(session, "full", launch_source)
             return current
         if retry:
             raise SandboxError("unknown_request", "no sandbox exists for this request ID")
         session.state = {"sessionId": session.id, "input": spec, "nodes": {},
-                         "projects": [], "anonymousVolumes": {}, "createdAt": _now()}
+                         "projects": [], "anonymousVolumes": {}, "createdAt": _now(), "jobs": jobs or DEFAULT_JOBS}
         return _begin(session, "full", launch_source)
 
 
-def restart(session, *, target_only=False, scenario=None, launch_source="cli"):
+def restart(session, *, target_only=False, scenario=None, launch_source="cli", jobs=None):
+    _validate_jobs(jobs)
     if session.state["status"] in STARTING and _worker_alive(session.state):
         return _status(session)
     with runtime._lock(session.directory):
@@ -586,6 +603,8 @@ def restart(session, *, target_only=False, scenario=None, launch_source="cli"):
                 raise SandboxError("restart_target_unavailable", "start a full sandbox with a process or Compose target first")
         if scenario is not None:
             session.state["scenario"] = str(Path(scenario).resolve())
+        if jobs is not None:
+            session.state["jobs"] = jobs
         return _begin(session, "target" if target_only else "full", launch_source)
 
 
@@ -1368,6 +1387,7 @@ def argument_parser():
             begin.add_argument(argument)
         begin.add_argument("--variant", action="append")
         if operation == "start":
+            begin.add_argument("--jobs", type=int, help="parallel launch jobs (1–16, default 4)")
             begin.add_argument("--wait-ms", type=int, default=0, help="wait up to 20000 ms and return compact status")
             begin.add_argument("--request-id")
             begin.add_argument("--retry", action="store_true")
@@ -1409,6 +1429,7 @@ def argument_parser():
             command.add_argument("--run")
         elif operation in ("restart", "restart-target"):
             command.add_argument("--scenario")
+            command.add_argument("--jobs", type=int, help="parallel launch jobs for this attempt")
         elif operation == "stop":
             command.add_argument("--abandon", action="store_true", help="archive the session and retain its resource ownership")
         elif operation == "reset":

@@ -192,6 +192,8 @@ def broker_health():
 def mcp_launch(operation, scope, **options):
     if options.get("wait_ms") == 0:
         options.pop("wait_ms")  # Keep immediate launches compatible with older brokers.
+    if options.get("jobs") is None:
+        options.pop("jobs", None)
     record = None
     try:
         if operation in ("list", "doctor"):

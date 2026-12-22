@@ -71,7 +71,7 @@ def _dependency_path(nodes, target, focus):
 
 def _compact_status(result):
     keys = ("sessionId", "status", "attempt", "runtimeAttempt", "launchMode", "updatedAt", "waitingForPort",
-            "recordedStatus", "archivedAt",
+            "recordedStatus", "archivedAt", "jobs",
             "healthProbeDeferred", "diagnostics", "environmentEvidence", "nextAction")
     summary = {key: result[key] for key in keys if key in result}
     inputs = result["input"]

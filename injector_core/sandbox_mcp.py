@@ -142,15 +142,15 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
     @server.tool()
     async def sandbox_start(target: str, profile: str | None = None, request_id: str | None = None,
                             variants: list[str] | None = None, retry: bool = False, scenario: str | None = None,
-                            project: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
-        """Start with optional NODE=VARIANT overrides. Wait 1–20000 ms for compact status. Retry with the original request ID."""
+                            project: str | None = None, wait_ms: int = 0, jobs: int | None = None) -> dict[str, Any]:
+        """Start with optional NODE=VARIANT overrides. Jobs default to 4 (1–16). Wait up to 20000 ms for compact status."""
         return await asyncio.to_thread(call, "start", project=project, scenario=scenario, broker=True, target=target,
-                                       profile=profile, request_id=request_id, variant=variants, retry=retry, wait_ms=wait_ms)
+                                       profile=profile, request_id=request_id, variant=variants, retry=retry, wait_ms=wait_ms, jobs=jobs)
 
     @server.tool()
-    async def sandbox_restart(session: str, scenario: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
+    async def sandbox_restart(session: str, scenario: str | None = None, wait_ms: int = 0, jobs: int | None = None) -> dict[str, Any]:
         """Restart and preserve named volumes, scratch and evidence. Wait 1–20000 ms for compact status."""
-        return await asyncio.to_thread(call, "restart", scenario=scenario, broker=True, session=session, wait_ms=wait_ms)
+        return await asyncio.to_thread(call, "restart", scenario=scenario, broker=True, session=session, wait_ms=wait_ms, jobs=jobs)
 
     @server.tool()
     async def sandbox_restart_target(session: str, scenario: str | None = None, wait_ms: int = 0) -> dict[str, Any]:

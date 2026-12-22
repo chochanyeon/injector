@@ -23,6 +23,60 @@ from test_runtime import fixture, free_port, process_variant, write_registry
 
 
 class SandboxTests(unittest.TestCase):
+    def test_independent_dependencies_launch_together_and_publish_complete_evidence(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            main = data["nodes"][0]["variants"]["local"]
+            main["dependencies"].append("other")
+            other = deepcopy(data["nodes"][1])
+            other["id"] = "other"
+            other["variants"]["local"] = process_variant(free_port())
+            data["nodes"].append(other)
+            data["profiles"]["dummy"]["selections"]["other"] = "local"
+            for node, sibling in (("dependency", "other"), ("other", "dependency")):
+                variant = next(item for item in data["nodes"] if item["id"] == node)["variants"]["local"]
+                command = variant["execution"]["command"]
+                command[-1] = (
+                    "from pathlib import Path; import time\n"
+                    f"Path('{node}.started').touch()\n"
+                    f"while not Path('{sibling}.started').exists(): time.sleep(0.05)\n"
+                    + command[-1]
+                )
+                variant["readiness"]["timeoutSeconds"] = 10
+            write_registry(root, data)
+            result = dispatch("start", registry=str(root / "registry.json"), target="main", jobs=4, wait_ms=15000)
+            session = result["sessionId"]
+            try:
+                self.assertEqual(result["status"], "ready", result)
+                manifest = runtime._session(Session(session).directory)
+                self.assertEqual({item["node"] for item in manifest["resources"]}, {"dependency", "other", "main"})
+                self.assertEqual(manifest["resources"][-1]["node"], "main")
+                evidence = json.loads(Path(result["environmentEvidence"]).read_bytes())
+                self.assertEqual(set(evidence["processes"]), {"dependency", "other", "main"})
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
+    def test_parallel_failure_drains_siblings_and_skips_dependent(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            main = data["nodes"][0]["variants"]["local"]
+            main["dependencies"].append("broken")
+            other = process_variant(free_port())
+            other["execution"]["command"][-1] = "import time; time.sleep(0.5); raise SystemExit(3)"
+            data["nodes"].append({"id": "broken", "kind": "infrastructure", "variants": {"local": other}})
+            data["profiles"]["dummy"]["selections"]["broken"] = "local"
+            write_registry(root, data)
+            result = dispatch("start", registry=str(root / "registry.json"), target="main", jobs=2, wait_ms=15000)
+            session = result["sessionId"]
+            try:
+                self.assertEqual((result["status"], result["error"]["node"]), ("failed", "broken"), result)
+                self.assertFalse(runtime._session(Session(session).directory))
+                self.assertEqual(dispatch("status", session=session)["nodes"]["main"]["phase"], "pending")
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
     def test_action_wait_rejects_invalid_deadline_before_side_effects(self):
         from injector_core import sandbox
         for operation in sandbox.WAITABLE_ACTIONS:

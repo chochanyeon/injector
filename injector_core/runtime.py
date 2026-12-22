@@ -1,5 +1,5 @@
 """Execute a validated dependency plan. Persist identities, never resolved values."""
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 from copy import deepcopy
 import errno
 from hashlib import sha256
@@ -13,11 +13,11 @@ import signal
 import socket
 import subprocess
 import sys
+from threading import RLock
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, build_opener
 import uuid
-
 import psutil
 import yaml
 
@@ -33,6 +33,7 @@ from .rendering import SPRING_LOCATION, _artifact_path, _replace_file, plan_rend
 from .resolution import MissingEnvironmentReference, resolve_node, selected_variant
 from .strict_json import decode_json
 from .state_io import state_io as _state_io
+from .startup import launch_graph
 
 _processes = {}
 _active_observation_error = "stop the active Injector session before recording an observation"
@@ -720,7 +721,7 @@ def _java_version(tool, *, cwd=None, env=None):
 
 
 def _start_process(directory, session, node, command, working, environment, diagnostics, *,
-                   live_log=None, masks=(), exit_status=None):
+                   live_log=None, masks=(), exit_status=None, state_lock=None):
     runner = f"Injector-{session['id']}-{node}"
     _artifact_path(directory, diagnostics)
     try:
@@ -739,10 +740,11 @@ def _start_process(directory, session, node, command, working, environment, diag
         raise RegistryError("could not start managed process runner") from error
     try:
         created = psutil.Process(process.pid).create_time()
-        session["resources"].append({"node": node, "type": "process", "pid": process.pid,
-                                     "created": created, "runner": runner})
-        _processes[process.pid] = process
-        _save(directory, session)
+        with state_lock or nullcontext():
+            session["resources"].append({"node": node, "type": "process", "pid": process.pid,
+                                         "created": created, "runner": runner})
+            _processes[process.pid] = process
+            _save(directory, session)
         process.stdin.write(b"1" + (json.dumps(masks).encode("utf-8") if live_log is not None else b""))
         process.stdin.flush()
     except (OSError, psutil.NoSuchProcess) as error:
@@ -762,8 +764,10 @@ def _build_boot_jar(directory, session, node, project, boot, java, environment, 
     for path in (jar, status):
         _artifact_path(directory, path)
         path.unlink(missing_ok=True)
-    session.setdefault("bootJars", []).append(node)
-    _save(directory, session)
+    state_lock = sandbox.state_lock if sandbox is not None else nullcontext()
+    with state_lock:
+        session.setdefault("bootJars", []).append(node)
+        _save(directory, session)
     project_path = boot["task"].removesuffix(":bootJar")
     environment = {**environment, "INJECTOR_GRADLE_BOOT_PROJECT": project_path or ":",
                    "INJECTOR_GRADLE_BOOT_OUTPUT": str(jar)}
@@ -773,8 +777,10 @@ def _build_boot_jar(directory, session, node, project, boot, java, environment, 
     log = directory / f"build-{node}.log"
     process = _start_process(directory, session, node, command, build, environment, log, exit_status=status,
                              live_log=sandbox.log_path(node) if sandbox is not None else None,
-                             masks=sandbox.masks(settings, environment) if sandbox is not None else ())
-    resource = session["resources"][-1]
+                             masks=sandbox.masks(settings, environment) if sandbox is not None else (),
+                             state_lock=state_lock)
+    with state_lock:
+        resource = next(item for item in session["resources"] if item["node"] == node and item["pid"] == process.pid)
     try:
         timeout = boot.get("timeoutSeconds", 600)
         deadline = time.monotonic() + timeout
@@ -792,8 +798,9 @@ def _build_boot_jar(directory, session, node, project, boot, java, environment, 
         return jar
     finally:
         _stop_process(resource)
-        session["resources"].remove(resource)
-        _save(directory, session)
+        with state_lock:
+            session["resources"].remove(resource)
+            _save(directory, session)
         status.unlink(missing_ok=True)
 
 
@@ -1329,17 +1336,22 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         if sandbox is not None:
             session["attempt"] = sandbox.attempt
         _save(directory, session)
-        try:
-            for node, variant, settings, command, working, environment in prepared:
+        state_lock = sandbox.state_lock if sandbox is not None else RLock()
+        mutation_lock = RLock()
+
+        def launch(item, cancel):
+            node, variant, settings, command, working, environment = item
+            execution = variant["execution"]
+            kind = execution["type"]
+            # Compose may share project networks/images and Gradle may share build outputs.
+            with mutation_lock if kind == "compose" or execution.get("gradleBootJar") else nullcontext():
                 cancel()
-                execution = variant["execution"]
-                kind = execution["type"]
                 emit({"node": node, "phase": "starting"})
                 if kind == "intellij":
                     if before_launch is None:
                         write_config()
                     emit({"node": node, "phase": "debug-ready"})
-                    continue
+                    return
                 if kind in ("process", "compose"):
                     for endpoint in variant["endpoints"].values():
                         address = endpoint["addresses"].get("host")
@@ -1378,7 +1390,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     process = _start_process(directory, session, node,
                         [command[0], *arguments, *command[1:]], working, environment, diagnostics,
                         live_log=sandbox.log_path(node) if sandbox is not None else None,
-                        masks=sandbox.masks(settings, environment) if sandbox is not None else ())
+                        masks=sandbox.masks(settings, environment) if sandbox is not None else (), state_lock=state_lock)
                     inspect = lambda: (process.poll() is None, None)
                 elif kind == "compose":
                     name, service = execution["projectName"], execution["service"]
@@ -1398,8 +1410,9 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                         entries = "".join(f"      {json.dumps(key)}: !reset null\n" for key in reset_keys)
                         reset.write_text(f"services:\n  {json.dumps(service)}:\n    environment:\n{entries}", encoding="utf-8")
                         files.extend(["-f", str(reset)])
-                    session["resources"].append({"node": node, "type": kind})
-                    _save(directory, session)
+                    with state_lock:
+                        session["resources"].append({"node": node, "type": kind})
+                        _save(directory, session)
                     try:
                         _podman([*command, *files, "-f", str(override), "up", "-d", "--build", "--no-deps", service],
                                 env=environment, cwd=working)
@@ -1414,13 +1427,16 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                     inspect = lambda: _container_readiness(ids[0])
                 else:
                     inspect = lambda: (True, None)
-                emit({"node": node, "phase": "waiting"})
-                try:
-                    _wait(variant, inspect, cancel)
-                except RegistryError as error:
-                    log = f"; local diagnostics: {diagnostics}" if diagnostics and diagnostics.is_file() else ""
-                    raise ExecutionRequirementError(node, f"{error}{log}", code="readiness_failed") from error
-                emit({"node": node, "phase": "ready"})
+            emit({"node": node, "phase": "waiting"})
+            try:
+                _wait(variant, inspect, cancel)
+            except RegistryError as error:
+                log = f"; local diagnostics: {diagnostics}" if diagnostics and diagnostics.is_file() else ""
+                raise ExecutionRequirementError(node, f"{error}{log}", code="readiness_failed") from error
+            emit({"node": node, "phase": "ready"})
+
+        try:
+            launch_graph(prepared, launch, cancel, sandbox.state.get("jobs", 4) if sandbox is not None else 1)
             cancel()
             if observation is not None:
                 emit({"phase": "observing"})
