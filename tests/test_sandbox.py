@@ -81,7 +81,7 @@ class SandboxTests(unittest.TestCase):
         from injector_core import sandbox
         for operation in sandbox.WAITABLE_ACTIONS:
             with self.subTest(operation=operation), patch.object(sandbox, "start") as start, patch.object(sandbox, "_session") as lookup:
-                args = ["--registry", "unused", "--target", "main"] if operation == "start" else ["--session", "a" * 32]
+                args = ["--registry", "unused", "--target", "main"] if operation in ("start", "reuse") else ["--session", "a" * 32]
                 options = vars(sandbox.argument_parser().parse_args([operation, *args, "--wait-ms", "20001"]))
                 self.assertEqual(dispatch(**options)["error"]["code"], "invalid_wait")
                 start.assert_not_called()
@@ -95,6 +95,39 @@ class SandboxTests(unittest.TestCase):
             reply = dispatch("verify", session="a" * 32, wait_ms=10)
         self.assertEqual(reply["nextAction"], {"tool": "sandbox_verifications", "arguments": {
             "session": "a" * 32, "run": run["runId"], "wait_ms": 10}})
+
+    def test_reuse_refreshes_changed_target_but_rejects_changed_dependencies(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            inputs = {"registry": str(root / "registry.json"), "target": "main", "wait_ms": 15000}
+            started = dispatch("reuse", **inputs)
+            session = started["sessionId"]
+            directory = Session(session).directory
+            try:
+                self.assertEqual((started["status"], started["reuseDecision"]), ("ready", "new"), started)
+                resources = lambda: {item["node"]: item for item in runtime._session(directory)["resources"]}
+                original = resources()
+                data["nodes"][0]["variants"]["local"]["env"]["PROBE_VALUE"] = "new target value"
+                write_registry(root, data)
+                refreshed = dispatch("reuse", **inputs)
+                self.assertEqual((refreshed["status"], refreshed["reuseDecision"], refreshed["sessionId"]),
+                                 ("ready", "target-restart", session), refreshed)
+                current = resources()
+                self.assertEqual(original["dependency"], current["dependency"])
+                self.assertNotEqual(original["main"]["created"], current["main"]["created"])
+                data["nodes"][1]["variants"]["local"]["env"] = {"PROBE_VALUE": "changed dependency"}
+                write_registry(root, data)
+                rejected = dispatch("reuse", **inputs)
+                self.assertEqual((rejected["status"], rejected["error"]["code"], rejected["runtimeAttempt"]),
+                                 ("failed", "dependency_settings_changed", 2), rejected)
+                self.assertEqual(resources(), current)
+                self.assertEqual(dispatch("stop", session=session)["status"], "stopped")
+                resumed = dispatch("reuse", **inputs)
+                self.assertEqual((resumed["status"], resumed["reuseDecision"], resumed["sessionId"]),
+                                 ("ready", "resume", session), resumed)
+            finally:
+                dispatch("reset", session=session, confirm=True)
 
     def test_abandon_archives_the_session_and_retains_ownership_for_cleanup(self):
         with TemporaryDirectory() as folder:

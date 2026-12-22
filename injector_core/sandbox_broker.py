@@ -276,14 +276,14 @@ def _serve_locked(owner):
                 result = {"status": "stopped"}
             elif self.path == "/health":
                 result = _public_status("running", record)
-            elif self.path in ("/start", "/check", "/restart", "/restart-target", "/list", "/doctor",
+            elif self.path in ("/start", "/reuse", "/check", "/restart", "/restart-target", "/list", "/doctor",
                                "/change-start", "/change-plan", "/change-doctor", "/change-status", "/change-gate"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 0 < size <= 16384:
                         raise ValueError
                     data = json.loads(self.rfile.read(size))
-                    if self.path in ("/start", "/restart", "/restart-target"):
+                    if self.path in ("/start", "/reuse", "/restart", "/restart-target"):
                         data["launch_source"] = "broker"
                     if self.path.startswith("/change-"):
                         from verifier.change_verification import (blocked_result, describe, doctor, gate_run, get_run,

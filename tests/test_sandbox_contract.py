@@ -40,7 +40,7 @@ class MCPConfigurationTests(unittest.IsolatedAsyncioTestCase):
                 expected = default
                 with (patch.object(sandbox_mcp, "mcp_launch", return_value={"status": "ready"}) as launch,
                       patch.object(sandbox_mcp, "dispatch", return_value={"status": "ready"})):
-                    for tool in ("sandbox_check", "sandbox_start", "sandbox_doctor"):
+                    for tool in ("sandbox_check", "sandbox_start", "sandbox_reuse", "sandbox_doctor"):
                         await server.call_tool(tool, {"target": "main"})
                         self.assertEqual(launch.call_args.kwargs["scenario"], expected)
                     discovery = (await server.call_tool("sandbox_capabilities", {})).structured_content

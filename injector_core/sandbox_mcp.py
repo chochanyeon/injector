@@ -91,7 +91,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
                     chosen = str(Path(chosen).resolve())
                     if chosen not in approved:
                         raise SandboxError("scenario_not_approved", "select one of the configured MCP scenarios")
-                elif operation in ("check", "start", "doctor") and options.get("target"):
+                elif operation in ("check", "start", "reuse", "doctor") and options.get("target"):
                     chosen = default_scenario
                 options["scenario"] = chosen
             if operation == "verify":
@@ -146,6 +146,14 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         """Start with optional NODE=VARIANT overrides. Jobs default to 4 (1–16). Wait up to 20000 ms for compact status."""
         return await asyncio.to_thread(call, "start", project=project, scenario=scenario, broker=True, target=target,
                                        profile=profile, request_id=request_id, variant=variants, retry=retry, wait_ms=wait_ms, jobs=jobs)
+
+    @server.tool()
+    async def sandbox_reuse(target: str, profile: str | None = None, variants: list[str] | None = None,
+                            scenario: str | None = None, project: str | None = None, wait_ms: int = 0,
+                            jobs: int | None = None) -> dict[str, Any]:
+        """Refresh a target after target-only code changes. Reuse a matching session's ready dependencies or start a new session."""
+        return await asyncio.to_thread(call, "reuse", project=project, scenario=scenario, broker=True, target=target,
+                                       profile=profile, variant=variants, wait_ms=wait_ms, jobs=jobs)
 
     @server.tool()
     async def sandbox_restart(session: str, scenario: str | None = None, wait_ms: int = 0, jobs: int | None = None) -> dict[str, Any]:

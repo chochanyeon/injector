@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack, contextmanager, nullcontext
 from hashlib import sha256
+import hmac
 import json
 import os
 from pathlib import Path
@@ -29,9 +30,9 @@ from .strict_json import decode_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OPERATIONS = ("capabilities", "check", "start", "restart", "restart-target", "cancel", "list", "doctor",
+OPERATIONS = ("capabilities", "check", "start", "reuse", "restart", "restart-target", "cancel", "list", "doctor",
               "status", "logs", "verify", "verifications", "stop", "reset", "spring-values")
-WAITABLE_ACTIONS = ("start", "restart", "restart-target", "verify")
+WAITABLE_ACTIONS = ("start", "reuse", "restart", "restart-target", "verify")
 DEFAULT_JOBS = 4
 
 
@@ -209,6 +210,24 @@ class Session:
                 raise RegistryError("sandbox requires a disposable volume or a read-only bind mount")
             if fixture_directory is not None and (not source or not (fixture_directory / source).exists()):
                 raise SandboxError("fixture_path", "a declared Compose read-only bind source is missing")
+
+    def dependency_signatures(self, dependencies, plan, compose_configs):
+        key_path = self.directory / "reuse.key"
+        runtime._artifact_path(self.directory, key_path)
+        if not key_path.exists():
+            with open(key_path, "xb", opener=_private_file) as stream:
+                stream.write(os.urandom(32))
+        key = key_path.read_bytes()
+        if len(key) != 32:
+            raise SandboxError("reuse_metadata_missing", "invalid dependency fingerprint key")
+        choices = {step["node"]: step["variant"] for step in plan["steps"]}
+        result = {}
+        for node, variant, settings, command, working, environment in dependencies:
+            resolved = None if settings is None else [settings.env, settings.jvm_arguments(), settings.spring_properties]
+            value = [choices[node], variant, command, str(working), environment if command else None,
+                     resolved, compose_configs.get(node)]
+            result[node] = hmac.digest(key, json.dumps(value, sort_keys=True).encode(), "sha256").hex()
+        return result
 
     @staticmethod
     def masks(settings, environment=None):
@@ -608,6 +627,43 @@ def restart(session, *, target_only=False, scenario=None, launch_source="cli", j
         return _begin(session, "target" if target_only else "full", launch_source)
 
 
+def reuse(registry, target, profile=None, project=None, scenario=None, variant=None, launch_source="cli", jobs=None):
+    """Find a warm session for this exact selection, or create a new one."""
+    _validate_jobs(jobs)
+    spec = _inputs(registry, target, profile, project, scenario, variant)
+    key = sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+    lock = ROOT / ".local" / "sandboxes" / ".reuse" / key
+    runtime._artifact_path(ROOT, lock)
+    lock.mkdir(parents=True, exist_ok=True)
+    with _launch_lock(lock, timeout=5):
+        matches = []
+        active = []
+        for session in _inventory_sessions({"registry": spec["registry"], "project": spec["project"]}, None):
+            state = session.state
+            selection = state["input"]
+            if ({**selection, "scenario": state.get("scenario", selection.get("scenario"))} != spec
+                    or state["status"] == "reset" or state.get("archivedAt") is not None):
+                continue
+            matches.append(session)
+            if state["status"] in STARTING or runtime._session(session.directory):
+                active.append(session)
+        candidates = active or matches
+        if len(candidates) > 1:
+            return {"status": "blocked", "error": {"code": "reuse_ambiguous",
+                    "message": "select a session explicitly"}, "reuseCandidates": [item.id for item in candidates]}
+        if not candidates:
+            result = start(registry, target, profile, project, scenario=scenario, variant=variant,
+                           launch_source=launch_source, jobs=jobs)
+            return {**result, "reuseDecision": "new"}
+        session = candidates[0]
+        if session.state["status"] in STARTING and _worker_alive(session.state):
+            return {**_status(session), "reuseDecision": "pending"}
+        manifest = runtime._session(session.directory)
+        target_only = bool(manifest and manifest.get("resources"))
+        result = restart(session, target_only=target_only, launch_source=launch_source, jobs=jobs)
+        return {**result, "reuseDecision": "target-restart" if target_only else "resume"}
+
+
 def cancel(session):
     with session.control():
         current = _session(session.id)
@@ -642,8 +698,10 @@ def _worker(session_id):
             if manifest is None or manifest["id"] != session.id:
                 raise SandboxError("restart_target_unavailable", "start a full sandbox first")
             graph = _runtime_graph(session, manifest)
-            if graph.get("planFingerprint") != fingerprint:
-                raise SandboxError("plan_changed", "selected registry or plan changed; use a full restart")
+            if nodes[restart_node]["runner"] not in ("process", "compose"):
+                raise SandboxError("restart_target_unavailable", "target reuse requires a managed process or Compose target")
+            if set(graph["nodes"]) - {restart_node} != nodes.keys() - {restart_node}:
+                raise SandboxError("dependency_settings_changed", "dependency graph changed; use a full restart")
             for node in nodes.keys() - {restart_node}:
                 nodes[node]["phase"] = graph["nodes"][node]["phase"]
         session.update(nodes=nodes, projects=sorted(set(session.state["projects"]) | set(projects)), order=plan["order"],
@@ -1314,8 +1372,8 @@ def dispatch(operation, *, scope=None, **options):
             result = capabilities(**{**options, **(scope or {})})
         elif operation == "check":
             result = check(**{**options, **(scope or {})}, owner_scope=scope)
-        elif operation == "start":
-            result = start(**{**options, **(scope or {})})
+        elif operation in ("start", "reuse"):
+            result = (start if operation == "start" else reuse)(**{**options, **(scope or {})})
         elif operation == "list":
             result = inventory(doctor=False, scope=scope, session_id=session_id, **options)
         elif operation == "doctor":
@@ -1345,7 +1403,7 @@ def dispatch(operation, *, scope=None, **options):
                 result = cancel(session)
             else:
                 raise SandboxError("unknown_operation", "unknown sandbox operation")
-        if wait_ms:
+        if wait_ms and result.get("status") != "blocked":
             if operation == "verify":
                 reply["runId"] = result["runId"]
                 if result["status"] in PENDING_RUN:
@@ -1355,6 +1413,8 @@ def dispatch(operation, *, scope=None, **options):
                         "session": session_id, "run": result["runId"], "wait_ms": wait_ms}}
             else:
                 reply["sessionId"] = result["sessionId"]
+                if "reuseDecision" in result:
+                    reply["reuseDecision"] = result["reuseDecision"]
                 current = status(_session(result["sessionId"], scope), wait_ms, compact=True)
                 if current["attempt"] != result["attempt"]:
                     raise SandboxError("attempt_changed", "another attempt started while waiting; read sandbox status")
@@ -1379,19 +1439,20 @@ def argument_parser():
     spring = sub.add_parser("spring-values")
     spring.add_argument("--project", required=True)
     spring.add_argument("--spring-source", action="append", required=True)
-    for operation in ("check", "start"):
+    for operation in ("check", "start", "reuse"):
         begin = sub.add_parser(operation)
         begin.add_argument("--registry", required=True)
         begin.add_argument("--target", required=True)
         for argument in ("--project", "--profile", "--scenario"):
             begin.add_argument(argument)
         begin.add_argument("--variant", action="append")
-        if operation == "start":
+        if operation in ("start", "reuse"):
             begin.add_argument("--jobs", type=int, help="parallel launch jobs (1–16, default 4)")
             begin.add_argument("--wait-ms", type=int, default=0, help="wait up to 20000 ms and return compact status")
+        if operation == "start":
             begin.add_argument("--request-id")
             begin.add_argument("--retry", action="store_true")
-        else:
+        elif operation == "check":
             begin.add_argument("--spring-source", action="append", help="scan a checkout-relative Java or Kotlin source path")
     for operation in ("list", "doctor"):
         command = sub.add_parser(operation)

@@ -931,7 +931,8 @@ def _node_project(root, data, node, node_projects):
 
 
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
-               injection_urls=None, run_config_path=None, sandbox=None, java_runtimes=None, node_projects=None):
+               injection_urls=None, run_config_path=None, sandbox=None, java_runtimes=None, node_projects=None,
+               reuse_configs=None):
     profile = plan["profile"]
     nodes = {node["id"]: node for node in data["nodes"]}
     selected = [(step["node"], selected_variant(nodes, data["profiles"][profile], step["node"])[1])
@@ -1076,6 +1077,9 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                     service = services.get(execution["service"])
                     if service is None:
                         raise RegistryError("selected Compose service does not exist")
+                    if reuse_configs is not None:
+                        reuse_configs[node] = {"service": service, "volumes": config.get("volumes"),
+                                               "networks": config.get("networks")}
                     if boot and not isinstance(service.get("build"), (dict, str)):
                         raise RegistryError("gradleBootJar requires a Compose service with a build configuration")
                     if sandbox is not None:
@@ -1242,6 +1246,21 @@ def _runtime_ready(session, prepared):
     return True
 
 
+def _sandbox_dependencies_ready(session, prepared, sandbox):
+    from .sandbox_inventory import inspect, probe_health
+
+    nodes = {node: sandbox.state["nodes"][node] for node, *_ in prepared}
+    if not nodes:
+        return True
+    resources, issues, _ = inspect(session["id"], session, include_children=False)
+    if any(issue["code"] in ("engine_changed", "engine_unavailable", "untracked_container") for issue in issues):
+        return False
+    if any(resource["node"] in nodes and nodes[resource["node"]]["runner"] != resource["type"] for resource in resources):
+        return False
+    health = probe_health(nodes, resources)
+    return all(probe["status"] == "ready" for probe in health.values())
+
+
 def ide_tool(project, target, profile, *, variants=None, registry=None):
     root = Path(project).resolve()
     data, plan = select_plan(root, target, profile, variants=variants, registry=registry)
@@ -1291,17 +1310,29 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             injection_urls = stack.enter_context(observation.proxy(data, plan))
         _verify_session_engine(previous)
         compose_fingerprints = {} if before_launch is not None else None
+        reuse_configs = {} if sandbox is not None else None
         prepared, artifact, write_config, compose_environment_resets = _preflight(
             data, plan, root, target, registry, check_hosts=True, compose_fingerprints=compose_fingerprints,
-            injection_urls=injection_urls, run_config_path=run_config_path, sandbox=sandbox, node_projects=node_projects)
+            injection_urls=injection_urls, run_config_path=run_config_path, sandbox=sandbox, node_projects=node_projects,
+            reuse_configs=reuse_configs)
         daemon = _compose_conflicts(prepared, previous, root)
         cancel = sandbox.check_cancel if sandbox is not None else lambda: None
         restart_node = target if sandbox is not None and sandbox.state.get("launchMode") == "target" else None
         if sandbox is not None:
             sandbox.set_engine(daemon)
-        if restart_node is not None and (not previous or not _runtime_ready(previous, prepared[:-1])):
-            raise ExecutionRequirementError(target, "restart requires ready dependencies; use a full restart",
-                                            code="dependencies_not_ready")
+            signatures = sandbox.dependency_signatures(prepared[:-1], plan, reuse_configs)
+        if restart_node is not None:
+            if not previous or previous.get("dependencySignatures") is None:
+                raise ExecutionRequirementError(target, "full restart required to record dependency configuration",
+                                                code="reuse_metadata_missing")
+            old = previous["dependencySignatures"]
+            changed = sorted(node for node in old.keys() | signatures.keys() if old.get(node) != signatures.get(node))
+            if changed:
+                raise ExecutionRequirementError(changed[0], "dependency configuration changed; use a full restart",
+                                                code="dependency_settings_changed")
+            if not _sandbox_dependencies_ready(previous, prepared[:-1], sandbox):
+                raise ExecutionRequirementError(target, "restart requires ready dependencies; use a full restart",
+                                                code="dependencies_not_ready")
         ide_key = None
         if before_launch is not None:
             if artifact is None or artifact.fingerprint != before_launch:
@@ -1335,6 +1366,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             session["containerEngine"] = "podman"
         if sandbox is not None:
             session["attempt"] = sandbox.attempt
+            session["dependencySignatures"] = signatures
         _save(directory, session)
         state_lock = sandbox.state_lock if sandbox is not None else RLock()
         mutation_lock = RLock()
