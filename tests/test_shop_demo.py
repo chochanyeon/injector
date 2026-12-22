@@ -27,6 +27,17 @@ SERVICES = {"storefront", "orders", "catalog", "pricing", "inventory", "notifica
 
 
 class ShopPlanTests(unittest.TestCase):
+    def test_isolation_only_remaps_published_kafka_listener(self):
+        with TemporaryDirectory() as temporary:
+            project = Path(temporary) / "shop"
+            ports = copy_with_isolated_ports(project, "isolated-shop")
+            kafka = json.loads((project / "registry/nodes/kafka.json").read_bytes())
+            endpoints = kafka["variants"]["local"]["endpoints"]
+            self.assertEqual(endpoints["tcp"]["addresses"]["host"]["port"], ports[19762])
+            self.assertEqual(endpoints["tcp"]["bind"]["port"], 19762)
+            self.assertEqual(endpoints["internal-tcp"]["addresses"], {"container": {"host": "kafka", "port": 9092}})
+            self.assertNotIn(9092, ports)
+
     def test_profiles_preserve_shared_dependencies_and_switch_pricing(self):
         tail = ["catalog", "postgres", "inventory", "kafka", "orders", "notifications", "storefront"]
         for profile, prefix in (("real", ["pricing-db", "loki", "vault-mock", "pricing", "redis"]),
@@ -67,7 +78,9 @@ def copy_with_isolated_ports(project, compose_name):
         node = json.loads(path.read_bytes())
         for variant in node["variants"].values():
             for endpoint in variant["endpoints"].values():
-                address = endpoint["addresses"]["host"]
+                address = endpoint["addresses"].get("host")
+                if address is None:
+                    continue
                 address["port"] = allocate(address["port"])
                 if variant["execution"]["type"] == "process":
                     endpoint["bind"]["port"] = address["port"]
