@@ -261,7 +261,7 @@ class RuntimeTests(unittest.TestCase):
         }
         for node in self.data['nodes']:
             port = node['variants']['local']['endpoints']['http']['addresses']['host']['port']
-            services[node['id']]['ports'] = [{'published': str(port), 'target': 8080}]
+            services[node['id']]['ports'] = [{'published': str(port), 'target': port}]
         with patch('injector_core.runtime._podman', return_value=json.dumps({'services': services})) as docker:
             with self.assertRaisesRegex(RegistryError, 'main: required Compose service database'):
                 check_requirements(self.root, 'main', 'dummy')
@@ -386,7 +386,7 @@ class RuntimeTests(unittest.TestCase):
         write_registry(self.root, self.data)
         port = node['endpoints']['http']['addresses']['host']['port']
         config = json.dumps({'services': {'dependency': {'healthcheck': {'test': ['CMD', 'true']},
-                                                        'ports': [{'published': str(port), 'target': 8080}]}}})
+                                                        'ports': [{'published': str(port), 'target': port}]}}})
         env = {**os.environ, 'COMPOSE_ENV_FILES': '', 'COMPOSE_DISABLE_ENV_FILE': ''}
         with patch.object(os, 'environ', env), \
                 patch('injector_core.runtime._podman', return_value=config) as docker:
@@ -421,6 +421,8 @@ class RuntimeTests(unittest.TestCase):
         port = node['endpoints']['http']['addresses']['host']['port']
         service = {'healthcheck': {'test': ['CMD', 'true']}}
         for binding in ({'published': '80', 'target': 8080},
+                        {'published': str(port), 'target': port + 1},
+                        {'published': str(port), 'target': port, 'host_ip': '127.0.0.2'},
                         {'published': str(port), 'target': 8080, 'protocol': 'udp'}):
             service['ports'] = [binding]
             with patch('injector_core.runtime._podman',
@@ -434,8 +436,12 @@ class RuntimeTests(unittest.TestCase):
         with patch('injector_core.runtime._podman', return_value=json.dumps({'services': {'dependency': service}})):
             self.assertEqual(check_requirements(self.root, 'main', 'dummy')['order'], ['dependency', 'main'])
 
+        node['endpoints']['http']['bind']['port'] = 8080
+        write_registry(self.root, self.data)
         for binding, valid in ((f'{port}:8080/tcp', True),
                                (f'{port - 1}-{port}:8079-8080', True),
+                               (f'{port}:9090/tcp', False),
+                               (f'{port - 1}-{port}:8080-8081', False),
                                (f'{port + 1}-{port + 2}:8080-8081', False),
                                (f'{port - 1}-{port}:8080', False),
                                (f'{port - 1}-{port}:8079-8080/udp', False)):
@@ -448,6 +454,19 @@ class RuntimeTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(RegistryError, f'does not publish registry host port {port}/tcp'):
                             check_requirements(self.root, 'main', 'dummy')
+
+    def test_duplicate_host_claims_resolve_loopback_aliases(self):
+        from injector_core.sandbox import dispatch
+
+        main, dep = [node['variants']['local'] for node in self.data['nodes']]
+        port = dep['endpoints']['http']['addresses']['host']['port']
+        main['endpoints']['http']['addresses']['host'].update(host='localhost', port=port)
+        main['endpoints']['http']['bind']['port'] = port
+        write_registry(self.root, self.data)
+        response = dispatch('check', registry=str(self.root / 'registry.json'), target='main')
+        self.assertEqual(response['error']['code'], 'duplicate_host_port', response)
+        with self.assertRaisesRegex(RegistryError, 'registered host port also belongs to dependency'):
+            check_requirements(self.root, 'main', 'dummy')
 
     def test_podman_error_reports_stage_without_including_stderr(self):
         result = subprocess.CompletedProcess([], 1, '', 'required variable PRIVATE_VALUE is missing; secret value here')

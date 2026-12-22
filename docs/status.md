@@ -89,6 +89,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Parcel first run | Implemented | The [parcel demo](../examples/demo/parcel-quote/README.md) runs JDK detection, HTTP observation, session reset and regression verification with `seed.py --verify`. | [T-1060](work-items/T-1060.md) |
 | Gradle Boot build before Compose | Implemented | Runs the reviewed host Gradle task before image building and validates the archive. | [T-1070](work-items/T-1070.md) |
 | Agent discovery and diagnosis | Implemented | Target-specific variants, compact status, next actions, recent logs and selected check evidence. | [T-1080](work-items/T-1080.md) |
+| Port validation | Implemented | Validate Compose host and target port pairs and detect overlapping host claims. | [T-1120](work-items/T-1120.md) |
 | Restart recovery | Implemented | Use the active graph for recovery after a failed launch attempt. | [T-1110](work-items/T-1110.md) |
 | JUnit execution evidence | Implemented | Validate reported totals and disabled or skipped test cases. Reject incomplete evidence. | [T-1100](work-items/T-1100.md) |
 | Verification checkout consistency | Implemented | Imported services use the matching snapshot and out-of-scope projects block the comparison. | [T-1090](work-items/T-1090.md) |

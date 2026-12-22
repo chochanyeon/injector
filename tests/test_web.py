@@ -228,7 +228,7 @@ class WebTests(unittest.TestCase):
         self.assertIn('dependency: process command', json.loads(response)['error'])
 
         port = dependency['compose']['endpoints']['http']['addresses']['host']['port']
-        config = json.dumps({'services': {'dependency': {'ports': [{'published': str(port), 'target': 8080}]}}})
+        config = json.dumps({'services': {'dependency': {'ports': [{'published': str(port), 'target': port}]}}})
         with patch('injector_core.runtime._podman', return_value=config) as docker:
             status, response = self.request(endpoint, {**body, 'variants': {'dependency': 'compose'}}, headers)
             self.assertEqual(status, 400)

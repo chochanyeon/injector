@@ -25,6 +25,7 @@ from .container_cli import compose_environment
 from .federation import expand_registry
 from .hostnames import check_resolution
 from .planning import build_plan
+from .ports import duplicate_claim, publishes_host_port
 from .process_runner import terminate_job
 from .registry import (RegistryError, _project_path, _validate_references, load_registry,
                        partitioned_runtime_directory, registry_path, registry_profile, runtime_directory, source_project)
@@ -915,30 +916,6 @@ def _wait(variant, inspect, cancel):
     raise RegistryError("readiness timed out")
 
 
-def _publishes_host_port(service, expected, protocol):
-    for port in service.get("ports", []):
-        if isinstance(port, dict):
-            if str(port.get("published")) == str(expected) and port.get("protocol", "tcp") == protocol:
-                return True
-            continue
-        mapping, _, transport = str(port).partition("/")
-        pieces = mapping.rsplit(":", 2)
-        if len(pieces) < 2 or (transport or "tcp") != protocol:
-            continue
-        published, target = pieces[-2:]
-        if published == str(expected):
-            return True
-        # Equal-sized short-syntax ranges map each host port to a container port.
-        host_range = re.fullmatch(r"([0-9]{1,5})-([0-9]{1,5})", published)
-        container_range = re.fullmatch(r"([0-9]{1,5})-([0-9]{1,5})", target)
-        if host_range and container_range:
-            first, last = map(int, host_range.groups())
-            target_first, target_last = map(int, container_range.groups())
-            if first <= expected <= last and last - first == target_last - target_first:
-                return True
-    return False
-
-
 def _node_project(root, data, node, node_projects):
     if node_projects and node in node_projects:
         return node_projects[node]
@@ -952,6 +929,10 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
     nodes = {node["id"]: node for node in data["nodes"]}
     selected = [(step["node"], selected_variant(nodes, data["profiles"][profile], step["node"])[1])
                 for step in plan["steps"]]
+    if conflict := duplicate_claim(selected):
+        node, owner, port = conflict
+        raise ExecutionRequirementError(node, f"registered host port also belongs to {owner}",
+                                        code="duplicate_host_port", port=port)
     if run_config_path is not None and plan["steps"][-1]["runner"] != "intellij":
         raise RegistryError("a configuration output path requires an IntelliJ target")
     contexts = data.get("_nodeContexts", {})
@@ -1108,9 +1089,9 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                         if service.get("network_mode") == "host":
                             if port != endpoint["bind"]["port"]:
                                 raise RegistryError(f"{name}: registry host port {port} differs from bind port in host networking")
-                        elif not _publishes_host_port(service, port, transport):
+                        elif not publishes_host_port(service, address, endpoint["bind"], transport):
                             raise RegistryError(f"{name}: Compose service {execution['service']} does not publish "
-                                                f"registry host port {port}/{transport}")
+                                                f"registry host port {port}/{transport} to container port {endpoint['bind']['port']}")
                     dependencies_on = service.get("depends_on") or {}
                     required = (service_name for service_name in dependencies_on
                                 if not isinstance(dependencies_on, dict)
@@ -1218,18 +1199,6 @@ def _check_host_ports(prepared, previous, *, sandbox=False):
 
 
 def _check_launch_ports(prepared, previous, sandbox):
-    if sandbox is not None:
-        claims = {}
-        for node, variant, _, _, _, _ in prepared:
-            if variant["execution"]["type"] not in ("process", "compose"):
-                continue
-            for endpoint in variant["endpoints"].values():
-                if address := endpoint["addresses"].get("host"):
-                    key = (address["host"].rstrip(".").lower(), address["port"], endpoint["protocol"] == "udp")
-                    owner = claims.setdefault(key, node)
-                    if owner != node:
-                        raise ExecutionRequirementError(node, f"registered host port also belongs to {owner}",
-                                                        code="duplicate_host_port", port=address["port"])
     _check_host_ports(prepared, previous, sandbox=sandbox is not None)
 
 
@@ -1238,7 +1207,7 @@ def check_recording_requirements(project, target, data, plan, *, registry=None, 
     root = Path(project).resolve()
     prepared, _, _, _ = _preflight(data, plan, root, target, registry, check_hosts=True, node_projects=node_projects)
     _compose_conflicts(prepared, None, root)
-    _check_host_ports(prepared, None)
+    _check_launch_ports(prepared, None, None)
 
 
 def _ide_session_ready(session, prepared, key):

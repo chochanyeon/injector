@@ -187,18 +187,11 @@ def convert_draft(data, project, destination):
         raise RegistryError("startupOrder does not match the selected dependency plan")
     if set(plan["order"]) != nodes.keys():
         raise RegistryError("draft contains nodes outside the selected dependency graph")
-    ports = {}
-    for name in plan["order"]:
-        variant = nodes[name]["variants"]["local"]
-        if variant["execution"]["type"] == "external":
-            continue
-        for endpoint in variant["endpoints"].values():
-            address = endpoint["addresses"].get("host")
-            if address:
-                key = (address["host"].rstrip(".").lower(), address["port"])
-                if key in ports and ports[key] != name:
-                    raise RegistryError(f"{name}: host port conflicts with {ports[key]}")
-                ports[key] = name
+    from .ports import duplicate_claim
+
+    if conflict := duplicate_claim(((name, nodes[name]["variants"]["local"]) for name in plan["order"]), resolve=False):
+        node, owner, _ = conflict
+        raise RegistryError(f"{node}: host port conflicts with {owner}")
     return registry, plan
 
 

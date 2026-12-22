@@ -122,7 +122,7 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
                                                           "interval": "1s", "timeout": "1s", "retries": 1}}},
                    "volumes": {"data": {}}, "networks": {"probe": {}}}
         (self.project / "compose.json").write_text(json.dumps(compose), encoding="utf-8")
-        endpoint = {"protocol": "http", "bind": {"host": "127.0.0.1", "port": port},
+        endpoint = {"protocol": "http", "bind": {"host": "0.0.0.0", "port": 8080},
                     "addresses": {"host": {"scheme": "http", "host": "127.0.0.1", "port": port}}}
         self.write_nodes(
             probe={"execution": {"type": "compose", "file": "compose.json", "service": "probe",
