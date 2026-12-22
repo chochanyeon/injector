@@ -133,6 +133,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1170](work-items/T-1170.md) | Single-call startup and verification | Complete | Complete | [Verification](work-items/T-1170.md#verification) |
 | [T-1180](work-items/T-1180.md) | Faster masked log search | Complete | Complete | [Verification](work-items/T-1180.md#verification) |
 | [T-1190](work-items/T-1190.md) | Dependency diagnosis and startup timings | Complete | Complete | [Verification](work-items/T-1190.md#verification) |
+| [T-1200](work-items/T-1200.md) | Independent sandbox integration checks | Complete | Complete | [Verification](work-items/T-1200.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -149,7 +150,7 @@ Keep decisions and evidence under the same T-ID. Link larger supporting document
 
 ## 3. Resume development
 
-Resume the reliability review using [T-1090 through T-1160](work-items/T-1090.md). Review each work item's acceptance and verification evidence. The broader agent verification roadmap is [T-850](work-items/T-850.md).
+Resume sandbox work with [T-1200](work-items/T-1200.md). Run the live subset and check the [agent workflow](agent-runtime.md) for bounded waits, filtered logs, timing and dependency diagnostics. See [T-1090 through T-1160](work-items/T-1090.md) for the reliability review and [T-850](work-items/T-850.md) for the broader verification roadmap.
 
 Verify the local agent workflow on macOS. Exercise start, restart, cancel, diagnostics, Verifier and RESET in a registered work monorepo. [T-630](work-items/T-630.md) · [Existing agent workflow](work-items/T-380.md)
 

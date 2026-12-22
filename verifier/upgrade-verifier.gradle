@@ -1,4 +1,5 @@
 import groovy.json.JsonOutput
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.gradle.api.tasks.testing.Test
 
 def applicationRuntime = configurations.runtimeClasspath
@@ -26,10 +27,15 @@ dependencies {
     add(verifierImplementation, 'io.github.classgraph:classgraph:4.8.179')
     // Resolve lazily so other projects finish registering their dependencies first.
     addProvider(verifierImplementation, providers.provider {
-        def spring = applicationRuntime.incoming.resolutionResult.allComponents
+        def graph = applicationRuntime.incoming.resolutionResult
+        def spring = graph.allComponents
                 .collect { it.moduleVersion }
                 .find { it?.group == 'org.springframework' && it.name == 'spring-core' }
-        if (spring == null) throw new GradleException('The selected module must contain Spring MVC / Spring Boot')
+        if (spring == null) {
+            def missing = graph.allDependencies.find { it instanceof UnresolvedDependencyResult }
+            if (missing) throw missing.failure
+            throw new GradleException('The selected module must contain Spring MVC / Spring Boot')
+        }
         "org.springframework:spring-test:${spring.version}".toString()
     })
 }

@@ -117,7 +117,8 @@ When developing Injector itself, start with the [work index](docs/index.md). The
 
 ```sh
 python verifier/verify_environment.py check
+python verifier/verify_environment.py sandbox
 python verifier/verify_environment.py verify
 ```
 
-Both commands save `report.json` and stage logs under `.local/`. [Design](docs/design.md) · [Verification history](docs/validation-history.md)
+Use `sandbox` for live Podman, Gradle and MCP coverage independently of the demo builds. Install `requirements-mcp.txt` first. All three commands save `report.json` and stage logs under `.local/`. [Design](docs/design.md) · [Verification history](docs/validation-history.md)

@@ -35,7 +35,7 @@ class SandboxFixture:
         shutil.copyfile(ROOT / "injector.py", self.entry)
         for directory in ("injector_core", "schemas", "verifier"):
             shutil.copytree(ROOT / directory, self.checkout / directory,
-                            ignore=shutil.ignore_patterns("__pycache__"))
+                            ignore=shutil.ignore_patterns("__pycache__", ".gradle", "build"))
         plugin = Path("plugins/injector-sandbox/plugin.json")
         (self.checkout / plugin).parent.mkdir(parents=True)
         shutil.copyfile(ROOT / plugin, self.checkout / plugin)

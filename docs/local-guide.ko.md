@@ -206,16 +206,19 @@ python injector.py up --profile mock --main-container
 
 ## 저장소 check와 verify
 
-저장소 루트에서 가상 환경의 Python으로 실행한다. 두 명령 모두 `requirements.txt`를 설치한다. 빠른 검사는 Python 3.10 이상과 `node --test`를 지원하는 Node.js가 필요하다. 실제 의존성 통합을 끈 Python 스위트와 웹 테스트, macOS에서는 런처도 검사한다.
+저장소 루트에서 가상 환경의 Python으로 실행한다. check와 verify에는 `requirements.txt`를 설치한다. 빠른 검사는 Python 3.10 이상과 `node --test`를 지원하는 Node.js가 필요하다. 실제 의존성 통합을 끈 Python 스위트와 웹 테스트, macOS에서는 런처도 검사한다.
 
 ```text
 python verifier/verify_environment.py check
+python verifier/verify_environment.py sandbox
 python verifier/verify_environment.py verify
 ```
 
+`sandbox`는 Python 3.11 이상에 `requirements-mcp.txt`를 설치하고 `JAVA_HOME`을 JDK 17 이상으로 지정한 뒤 Compose가 있는 Linux Podman 백엔드를 시작해 실행한다. Spring과 쇼핑몰 빌드를 생략하고 실제 Podman, Gradle 이미지 재빌드, STDIO MCP를 포함한 샌드박스 테스트를 수행한다. 최초 실행 시 Gradle 배포본과 컨테이너 이미지를 다운로드할 수 있다. 전체 검증에서도 예제 빌드 또는 WireMock 기동이 실패하고 Python 의존성이 준비된 경우 샌드박스를 별도로 검사한다. 전체 판정은 실패로 유지한다.
+
 전체 검증에는 MCP용 Python 3.11 이상, JDK 17 이상, Linux Podman 백엔드, Bash와 Git이 추가로 필요하다. Windows에서는 Git Bash가 포함된 Git for Windows를 사용한다. 명령은 새 Python 환경을 만들고 Spring Boot와 쇼핑몰을 빌드한다. 격리된 WireMock Vault를 기동하고 Podman·STDIO MCP를 포함한 실제 Python 통합 검사를 활성화한다. 웹 테스트, JVM 기준 기록과 비교, Verifier의 Git 워크트리 검사도 실행한다. 쇼핑몰 스위트는 PostgreSQL, Redis, Kafka, WireMock, Loki를 사용한다. Maven은 `PATH`의 실행 파일 또는 체크섬을 확인한 배포본을 사용하고, Gradle은 저장소 Wrapper를 사용한다.
 
-두 명령 모두 JSON 판정을 출력하고 `.local/check-tests-*` 또는 `.local/full-tests-*`에 `report.json`과 단계별 로그를 저장한다. 실패하면 첫 실패 단계의 로그를 읽는다. `--output`으로 새 증거 폴더를 지정할 수 있다. 전체 검증에서는 현재와 다른 OS 전용 검사만 건너뛸 수 있다. CI도 같은 명령을 호출하고 증거를 첨부한다. Injector에 등록한 앱을 검사하려면 검토한 시나리오와 함께 `check-suite`, `verify-suite`를 사용한다. [프로젝트 check와 verify](work-items/T-720.ko.md) · [Verifier 스위트 명령](../verifier/README.ko.md)
+각 명령은 JSON 판정을 출력하고 `.local/check-tests-*`, `.local/sandbox-tests-*` 또는 `.local/full-tests-*`에 `report.json`과 단계별 로그를 저장한다. 실패하면 첫 실패 단계의 로그를 읽는다. `--output`으로 새 증거 폴더를 지정할 수 있다. 전체 검증에서는 현재와 다른 OS 전용 검사만 건너뛸 수 있다. CI도 같은 명령을 호출하고 증거를 첨부한다. Injector에 등록한 앱을 검사하려면 검토한 시나리오와 함께 `check-suite`, `verify-suite`를 사용한다. [프로젝트 check와 verify](work-items/T-720.ko.md) · [Verifier 스위트 명령](../verifier/README.ko.md)
 
 ## 설정과 명령
 

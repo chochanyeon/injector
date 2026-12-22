@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 from hashlib import sha512
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ import os
 import sys
 import unittest
 
-tests = unittest.defaultTestLoader.discover('tests')
+tests = unittest.defaultTestLoader.discover('tests', pattern=sys.argv[1])
 result = unittest.TextTestRunner(verbosity=2).run(tests)
 platform_skips = set()
 if os.name != "nt":
@@ -42,7 +43,7 @@ if os.name != "nt" and sys.platform != "darwin":
 unexpected = [test.id() for test, _ in result.skipped if test.id() not in platform_skips]
 for name in unexpected:
     print(f'Full verification requires this test: {name}', file=sys.stderr)
-raise SystemExit(not result.wasSuccessful() or bool(unexpected))
+raise SystemExit(not result.testsRun or not result.wasSuccessful() or bool(unexpected))
 """
 
 
@@ -102,10 +103,7 @@ class Verification:
         print(_capture([self.node, "--version"]), file=log)
 
     def preflight(self, log):
-        if sys.version_info < (3, 11):
-            raise RuntimeError("Full verification requires Python 3.11 or newer for STDIO MCP.")
         self.check_prerequisites(log)
-        self.container_cli = _tool("podman")
         git = _tool("git")
         if os.name == "nt":
             git_root = Path(_capture([git, "--exec-path"])).parents[2]
@@ -114,6 +112,12 @@ class Verification:
                 raise RuntimeError("Install Git for Windows with Git Bash.")
         else:
             self.bash = _tool("bash")
+        self.sandbox_preflight(log)
+
+    def sandbox_preflight(self, log):
+        if sys.version_info < (3, 11):
+            raise RuntimeError("Use Python 3.11 or newer for STDIO MCP.")
+        self.container_cli = _tool("podman")
         java_home = self.env.get("JAVA_HOME")
         if not java_home:
             settings = _capture([_tool("java"), "-XshowSettings:properties", "-version"])
@@ -138,6 +142,11 @@ class Verification:
         if _capture([self.container_cli, "info", "--format", "{{.Host.OS}}"], self.env) != "linux":
             raise RuntimeError("Start Podman with a Linux machine.")
 
+    def local_sandbox_preflight(self, log):
+        if find_spec("mcp") is None:
+            raise RuntimeError("Install requirements-mcp.txt into this Python environment.")
+        self.sandbox_preflight(log)
+
     def maven(self, log):
         self.mvn = shutil.which("mvn")
         if self.mvn:
@@ -159,6 +168,10 @@ class Verification:
         if os.name != "nt":
             self.mvn.chmod(0o755)
         print(f"Verified and extracted {file}", file=log)
+
+    def sandbox_tests(self, python):
+        env = dict(self.env, INJECTOR_TEST_JAVA=str(self.java), INJECTOR_TEST_PODMAN="1", INJECTOR_TEST_MCP="1")
+        self.command("sandbox-tests", [python, "-c", PYTHON_TESTS, "test_sandbox*.py"], env=env)
 
     def python_tests(self, python):
         project = f"injector-test-{uuid4().hex[:12]}"
@@ -190,9 +203,10 @@ class Verification:
                 self.env.update(INJECTOR_TEST_SHOP="1", INJECTOR_TEST_JAVA=str(self.java),
                                 INJECTOR_TEST_SPRING_JAR=str(SPRING_JAR), INJECTOR_TEST_REPORTS=str(self.output),
                                 INJECTOR_TEST_PODMAN="1", INJECTOR_TEST_MCP="1")
-                self.command("python-tests", [python, "-c", PYTHON_TESTS])
+                self.command("python-tests", [python, "-c", PYTHON_TESTS, "test*.py"])
             else:
                 self.blocked("python-tests", "WireMock Vault did not start")
+                self.sandbox_tests(python)
         finally:
             self.command("vault-cleanup", [*compose, "down", "--remove-orphans"], env=compose_env)
 
@@ -224,8 +238,13 @@ class Verification:
             self.python_tests(python)
         else:
             self.blocked("python-tests", "Python dependencies, Spring build, or shop build failed")
+            if python_ready:
+                self.sandbox_tests(python)
 
         baseline = "-Pbaseline.path=" + (self.output / "jvm-baseline.json").as_posix()
+        if os.name == "nt" and not str(VERIFIER).isascii():
+            # The Windows Java launcher reads Gradle worker argument files in the native code page.
+            gradle.append("-Dfile.encoding=COMPAT")
         if self.command("jvm-record", [*gradle, "test", "-Pverify.mode=record", baseline], cwd=VERIFIER):
             self.command("jvm-verify", [*gradle, "test", "--rerun-tasks", "-Pverify.mode=verify", baseline], cwd=VERIFIER)
         else:
@@ -235,12 +254,12 @@ class Verification:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", nargs="?", choices=("check", "verify"), default="verify",
-                        help="check for quick tests or verify for the full environment")
+    parser.add_argument("mode", nargs="?", choices=("check", "sandbox", "verify"), default="verify",
+                        help="check for quick tests, sandbox for live Podman and MCP, or verify for the full environment")
     parser.add_argument("--output", type=Path, help="new directory for logs and evidence")
     args = parser.parse_args()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    prefix = "full-tests" if args.mode == "verify" else "check-tests"
+    prefix = "full-tests" if args.mode == "verify" else args.mode + "-tests"
     output = (args.output or ROOT / ".local" / f"{prefix}-{stamp}-{uuid4().hex[:6]}").resolve()
     try:
         output.mkdir(parents=True)
@@ -252,6 +271,9 @@ def main():
     try:
         if args.mode == "check":
             verification.check()
+        elif args.mode == "sandbox":
+            if verification.stage("preflight", verification.local_sandbox_preflight):
+                verification.sandbox_tests(sys.executable)
         else:
             verification.run()
         exit_code = int(any(stage["status"] != "PASS" for stage in verification.stages))

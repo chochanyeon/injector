@@ -117,7 +117,8 @@ Injector 자체를 개발할 때는 [작업 인덱스](docs/index.ko.md)부터 �
 
 ```sh
 python verifier/verify_environment.py check
+python verifier/verify_environment.py sandbox
 python verifier/verify_environment.py verify
 ```
 
-두 명령 모두 `.local/` 아래에 `report.json`과 단계별 로그를 남긴다. [설계](docs/design.ko.md) · [검증 이력](docs/validation-history.ko.md)
+`requirements-mcp.txt`를 설치하고 `sandbox`로 예제 빌드와 독립적으로 실제 Podman, Gradle, MCP를 검사한다. 세 명령 모두 `.local/` 아래에 `report.json`과 단계별 로그를 남긴다. [설계](docs/design.ko.md) · [검증 이력](docs/validation-history.ko.md)

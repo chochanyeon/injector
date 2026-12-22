@@ -56,6 +56,14 @@ jobs:
           path: ~/.m2/repository
           key: ${{ runner.os }}-spring-probe-maven-${{ hashFiles('examples/spring-config/pom.xml') }}
           restore-keys: ${{ runner.os }}-spring-probe-maven-
+      - name: Cache Gradle wrapper and resolved dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+          key: ${{ runner.os }}-sandbox-gradle-${{ hashFiles('verifier/gradle-wrapper.properties', 'verifier/*.gradle', 'examples/demo/monorepo/**/*.gradle') }}
+          restore-keys: ${{ runner.os }}-sandbox-gradle-
       - run: python verifier/verify_environment.py verify --output .local/ci-verify
       - name: Save verification evidence
         if: always()

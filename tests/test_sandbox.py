@@ -112,7 +112,9 @@ class SandboxTests(unittest.TestCase):
             directory = Session(session).directory
             try:
                 self.assertEqual(self.wait_for_start(session)["status"], "ready")
-                previous = runtime._session(directory)
+                # Retain process identities before restart. Windows can reuse their PIDs immediately.
+                previous = [runtime._live_owned_process(item) for item in runtime._session(directory)["resources"]]
+                self.assertTrue(all(previous))
                 removed_port = data["nodes"][1]["variants"]["local"]["endpoints"]["http"]["addresses"]["host"]["port"]
                 data["nodes"].pop()
                 data["nodes"][0]["variants"]["local"]["dependencies"] = []
@@ -122,7 +124,7 @@ class SandboxTests(unittest.TestCase):
                 status = self.wait_for_start(session)
                 self.assertEqual(status["status"], "ready", status)
                 self.assertEqual(status["order"], ["main"])
-                self.assertTrue(all(runtime._live_owned_process(item) is None for item in previous["resources"]))
+                self.assertTrue(all(not process.is_running() for process in previous))
                 with socket.socket() as client:
                     client.settimeout(1)
                     self.assertNotEqual(client.connect_ex(("127.0.0.1", removed_port)), 0)

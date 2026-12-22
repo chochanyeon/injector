@@ -202,16 +202,19 @@ python injector.py up --profile mock --main-container
 
 ## Check and verify the repository
 
-Run from the repository root with the virtual environment's Python. Install `requirements.txt` for both commands. The quick check needs Python 3.10+ and Node.js with `node --test`. It runs the Python suite with live integrations disabled, the web tests, and the launcher check on macOS.
+Run from the repository root with the virtual environment's Python. Install `requirements.txt` for check and verify. The quick check needs Python 3.10+ and Node.js with `node --test`. It runs the Python suite with live integrations disabled, the web tests, and the launcher check on macOS.
 
 ```text
 python verifier/verify_environment.py check
+python verifier/verify_environment.py sandbox
 python verifier/verify_environment.py verify
 ```
 
+For `sandbox`, install `requirements-mcp.txt` into Python 3.11+, set `JAVA_HOME` to JDK 17+ and start the Linux Podman backend with Compose. It runs the sandbox tests including live Podman, Gradle image rebuild and STDIO MCP. It skips the Spring and shop builds. The first run may download the Gradle distribution and container images. Full verification also runs these sandbox tests separately when a demo build or WireMock startup fails and its Python dependencies are available. The full verdict remains failed.
+
 Full verification also needs Python 3.11+ for MCP, JDK 17+, a working Linux Podman backend, and Git with Bash. On Windows use Git for Windows with Git Bash. The runner creates a fresh Python environment, builds Spring Boot and the shop, starts an isolated WireMock Vault, and enables all applicable Python integrations, including Podman and STDIO MCP. It runs the Node.js tests, the JVM baseline record and comparison, and the Verifier Git worktree cases. The shop suite exercises PostgreSQL, Redis, Kafka, WireMock, and Loki. Maven comes from `PATH` or a checksum-verified distribution. Gradle uses the repository wrapper.
 
-Both commands print a JSON verdict and save `report.json` and stage logs under `.local/check-tests-*` or `.local/full-tests-*`. Read the first failed stage and its log. Use `--output` to choose a new evidence directory. Full verification allows only checks for a different OS to be skipped. CI runs the same entry points and uploads their evidence. For an application registered with Injector, use `check-suite` and `verify-suite` with its reviewed scenarios. [Project check and verify](work-items/T-720.md) · [Verifier suite commands](../verifier/README.md#run-a-suite)
+Each command prints a JSON verdict and saves `report.json` and stage logs under `.local/check-tests-*`, `.local/sandbox-tests-*` or `.local/full-tests-*`. Read the first failed stage and its log. Use `--output` to choose a new evidence directory. Full verification allows only checks for a different OS to be skipped. CI runs the same entry points and uploads their evidence. For an application registered with Injector, use `check-suite` and `verify-suite` with its reviewed scenarios. [Project check and verify](work-items/T-720.md) · [Verifier suite commands](../verifier/README.md#run-a-suite)
 
 ## Legacy configuration and commands
 

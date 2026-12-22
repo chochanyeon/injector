@@ -39,6 +39,24 @@ run_case() {
     [[ $(cat "$repo/${module_prefix}build.gradle") == *commons-codec:1.19.0* ]]
 }
 
+# Missing artifacts must preserve the resolver error instead of suggesting a different module.
+unresolved="$sandbox/unresolved"
+mkdir "$unresolved"
+cp "$tool/upgrade-verifier.gradle" "$tool/settings.gradle" "$unresolved/"
+cat > "$unresolved/build.gradle" <<'GRADLE'
+plugins { id 'java' }
+repositories { mavenCentral() }
+dependencies { implementation 'fixture:unavailable:1' }
+apply from: 'upgrade-verifier.gradle'
+GRADLE
+if bash "$tool/gradlew" --offline -p "$unresolved" test --dry-run >"$sandbox/unresolved.log" 2>&1; then
+    exit 1
+fi
+grep -q 'Could not resolve fixture:unavailable:1' "$sandbox/unresolved.log" || {
+    cat "$sandbox/unresolved.log" >&2
+    exit 1
+}
+
 # Upgrade a library used by the GET endpoint without changing its behavior.
 sed 's/commons-codec:1.18.0/commons-codec:1.19.0/' "$repo/build.gradle" > "$sandbox/build.gradle"
 cp "$sandbox/build.gradle" "$repo/build.gradle"
