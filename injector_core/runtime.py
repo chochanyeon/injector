@@ -680,13 +680,13 @@ def check_plan_launch_paths(project, data, plan):
                 working = _process_working_directory(root, execution)
             except RegistryError as error:
                 raise ExecutionRequirementError(node, str(error), code="project_path") from error
-        elif not execution.get("gradleBootJar"):
-            continue
         else:
             compose = _project_path(root, execution["file"], "Compose file")
             if not compose.is_file():
                 raise ExecutionRequirementError(node, f"Compose file does not exist: {compose}", code="project_path")
             yield node, compose
+            if not execution.get("gradleBootJar"):
+                continue
         if boot := execution.get("gradleBootJar"):
             try:
                 _, wrapper = _gradle_wrapper(root, boot)
@@ -929,10 +929,6 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
     nodes = {node["id"]: node for node in data["nodes"]}
     selected = [(step["node"], selected_variant(nodes, data["profiles"][profile], step["node"])[1])
                 for step in plan["steps"]]
-    if conflict := duplicate_claim(selected):
-        node, owner, port = conflict
-        raise ExecutionRequirementError(node, f"registered host port also belongs to {owner}",
-                                        code="duplicate_host_port", port=port)
     if run_config_path is not None and plan["steps"][-1]["runner"] != "intellij":
         raise RegistryError("a configuration output path requires an IntelliJ target")
     contexts = data.get("_nodeContexts", {})
@@ -947,6 +943,10 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                 check_resolution(context, choices, Path(context["project"]))
         else:
             check_resolution(data, (variant for _, variant in selected), root)
+    if conflict := duplicate_claim(selected):
+        node, owner, port = conflict
+        raise ExecutionRequirementError(node, f"registered host port also belongs to {owner}",
+                                        code="duplicate_host_port", port=port)
     prepared = []
     compose_keys = set()
     compose_dependencies = {}
@@ -1173,7 +1173,7 @@ def _matches_listener(listeners, host, port, transport, process_ids=None):
             and _owns_ipv4_probe_on_ipv6_wildcard(host, port, transport, process_ids))
 
 
-def _check_host_ports(prepared, previous, *, sandbox=False):
+def _check_host_ports(prepared, previous):
     occupied = {"tcp": {}, "udp": {}}
     for node, variant, _, _, _, _ in prepared:
         if variant["execution"]["type"] not in ("process", "compose"):
@@ -1182,7 +1182,7 @@ def _check_host_ports(prepared, previous, *, sandbox=False):
             address = endpoint["addresses"].get("host")
             if not address:
                 continue
-            transport = "udp" if sandbox and endpoint["protocol"] == "udp" else "tcp"
+            transport = "udp" if endpoint["protocol"] == "udp" else "tcp"
             peer = _sandbox_udp_occupied(address) if transport == "udp" else _occupied(address)
             if peer is not None:
                 occupied[transport][peer] = node
@@ -1198,16 +1198,12 @@ def _check_host_ports(prepared, previous, *, sandbox=False):
                                             code="port_in_use", port=port, address=_listener_host(host), transport=transport)
 
 
-def _check_launch_ports(prepared, previous, sandbox):
-    _check_host_ports(prepared, previous, sandbox=sandbox is not None)
-
-
 def check_recording_requirements(project, target, data, plan, *, registry=None, node_projects=None):
     """Check the launch conditions used by a recording without creating a session."""
     root = Path(project).resolve()
     prepared, _, _, _ = _preflight(data, plan, root, target, registry, check_hosts=True, node_projects=node_projects)
     _compose_conflicts(prepared, None, root)
-    _check_launch_ports(prepared, None, None)
+    _check_host_ports(prepared, None)
 
 
 def _ide_session_ready(session, prepared, key):
@@ -1317,7 +1313,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                 if _ide_session_ready(previous, prepared, ide_key):
                     emit({"phase": "reused", "order": plan["order"]})
                     return {"status": "ready", "profile": profile, "target": target, "order": plan["order"], "reused": True}
-        _check_launch_ports(prepared, previous, sandbox)
+        _check_host_ports(prepared, previous)
         cancel()
         emit({"phase": "planned", "order": plan["order"]})
         _stop(directory, emit, node=restart_node)
@@ -1347,7 +1343,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                 if kind in ("process", "compose"):
                     for endpoint in variant["endpoints"].values():
                         address = endpoint["addresses"].get("host")
-                        if address and (_sandbox_udp_occupied(address) if sandbox is not None and endpoint["protocol"] == "udp"
+                        if address and (_sandbox_udp_occupied(address) if endpoint["protocol"] == "udp"
                                         else _occupied(address)):
                             port = address["port"]
                             raise ExecutionRequirementError(node, f"registered host port is already in use ({port})",

@@ -225,8 +225,11 @@ def select_check_evidence(report, check_id):
         raise InvalidEvidence("Unknown selected check. Use change_plan or change_status to inspect available checks.")
     keys = ("schemaVersion", "runId", "project", "policy", "base", "head", "state", "verdict",
             "currentness", "currentnessReason", "recordedVerdict", "evidencePath")
-    return {**{key: report[key] for key in keys if key in report}, "check": check,
-            "result": next((item for item in report.get("results", ()) if item["id"] == check_id), None)}
+    evidence = {**{key: report[key] for key in keys if key in report}, "check": check,
+                "result": next((item for item in report.get("results", ()) if item["id"] == check_id), None)}
+    if projects := report.get("sourceProjects", {}).get(check_id):
+        evidence["sourceProjects"] = projects
+    return evidence
 
 
 def _compact_check(result):

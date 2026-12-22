@@ -629,10 +629,26 @@ class ChangeVerificationTest(unittest.TestCase):
         code, report = self.run_cli()
         self.assertEqual((code, report["verdict"], report["results"][0]["verdict"]),
                          (1, "needs_attention", "failed"), report)
+        self.assertEqual(report["sourceProjects"]["orders"], {"catalog": "catalog", "orders": "."})
+        from verifier.change_evidence import select_check_evidence
+
+        self.assertEqual(select_check_evidence(report, "orders")["sourceProjects"], report["sourceProjects"]["orders"])
         evidence = Path(report["evidencePath"]) / "orders/suite/01"
         before, after = (json.loads((evidence / f"{side}.json").read_bytes()) for side in ("baseline", "candidate"))
         self.assertEqual([document["calls"][0]["responseFields"]["/available"] for document in (before, after)],
                          [True, False])
+        original = self.project
+        alternate = self.root / "alternate-worktree"
+        self.git("worktree", "add", "--detach", str(alternate), self.base)
+        self.project = alternate
+        try:
+            shutil.copyfile(script, alternate / "catalog/service.py")
+            code, report = self.run_cli()
+            self.assertEqual((code, report["verdict"], report["results"][0]["verdict"]),
+                             (1, "needs_attention", "failed"), report)
+        finally:
+            self.project = original
+            self.git("worktree", "remove", "--force", str(alternate))
         external = self.root / "external"
         external.mkdir()
         write_registry(self.root / "catalog.json", external, "catalog", [catalog])
@@ -823,6 +839,11 @@ class ChangeVerificationTest(unittest.TestCase):
 
         demo = ROOT / "examples/demo/monorepo"
         suite = demo / "scenarios/checkout-fix-suite.json"
+        (self.project / "infra").mkdir()
+        shutil.copyfile(demo / "infra/compose.yaml", self.project / "infra/compose.yaml")
+        self.git("add", "infra/compose.yaml")
+        self.git("commit", "-qm", "Reviewed Compose fixture")
+        self.base = self.git("rev-parse", "HEAD").strip()
         cases = json.loads(suite.read_bytes())["cases"]
         names = [json.loads((suite.parent / item["scenario"]).read_bytes())["name"] for item in cases]
         self.configure({"kind": "scenario", "id": "checkout", "registry": str(demo / "registry.json"),
@@ -1262,15 +1283,15 @@ class ChangeVerificationTest(unittest.TestCase):
         self.assertEqual((code, report["issues"][0]["code"]), (2, "unreviewed_gitlink"))
 
     def test_sparse_requires_supported_git_in_doctor_plan_and_worker(self):
-        from verifier import change_verification as verification
+        from verifier import change_checkout, change_verification as verification
 
         scope = self.project / "service"
         scope.mkdir()
         (scope / "input.txt").touch()
         self.configure(self.check("sparse", "test", "dummy", sparseCheckout=["service"]),
                        self.check("full", "test", "dummy"))
-        git = verification.git
-        with patch.object(verification, "git", side_effect=lambda project, *args: (
+        git = change_checkout.git
+        with patch.object(change_checkout, "git", side_effect=lambda project, *args: (
                 b"git version 2.35.0\n" if args == ("--version",) else git(project, *args))):
             plan = verification.describe(self.project, self.policy, selected=["sparse"])
         run = verification.prepare_run(self.root / "queued", plan)
@@ -1281,7 +1302,7 @@ class ChangeVerificationTest(unittest.TestCase):
             self.assertNotIn("sparse-checkout", args)
             return git(project, *args)
 
-        with patch.object(verification, "git", git_233):
+        with patch.object(change_checkout, "git", git_233):
             doctor = verification.doctor(self.project, self.policy)
             self.assertEqual(doctor["state"], "blocked")
             issue = doctor["issues"][0]
@@ -1298,7 +1319,7 @@ class ChangeVerificationTest(unittest.TestCase):
                          ("blocked", "sparse_git_unsupported", []))
 
     def test_sparse_never_executes_with_inactive_cone_or_missing_root_file(self):
-        from verifier import change_verification as verification
+        from verifier import change_checkout, change_verification as verification
 
         if not sparse_git_available(self.project):
             self.skipTest("Successful cone setup requires Git 2.35 or newer")
@@ -1307,7 +1328,7 @@ class ChangeVerificationTest(unittest.TestCase):
         (scope / "input.txt").touch()
         self.configure(self.check("sparse", "test", "dummy", sparseCheckout=["service"]))
         plan = verification.describe(self.project, self.policy)
-        git = verification.git
+        git = change_checkout.git
         for cone_enabled, expected in ((False, "sparse_cone_inactive"), (True, "sparse_root_file_missing")):
             with self.subTest(cone_enabled=cone_enabled):
                 run = verification.prepare_run(self.root / "queued", plan)
@@ -1320,7 +1341,7 @@ class ChangeVerificationTest(unittest.TestCase):
                         (project / "runner.py").unlink()
                     return output
 
-                with (patch.object(verification, "git", incomplete_checkout),
+                with (patch.object(change_checkout, "git", incomplete_checkout),
                       patch.object(verification, "_observe") as observe):
                     report = verification.run_checks(run)
                 observe.assert_not_called()
@@ -1398,6 +1419,14 @@ class ChangeVerificationTest(unittest.TestCase):
         self.configure({**check, "registry": str(registry), "sparseCheckout": ["server"]})
         self.assertEqual(doctor(self.project, self.policy)["state"], "ready")
 
+        execution = data["nodes"][0]["variants"]["local"]["execution"]
+        execution.pop("gradleBootJar")
+        execution["file"] = "selected/compose.yaml"
+        registry.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(doctor(self.project, self.policy)["issues"][0]["code"], "project_path")
+        (self.project / execution["file"]).touch()
+        self.assertEqual(doctor(self.project, self.policy)["issues"][0]["code"], "input_outside_sparse_checkout")
+
     def test_verifier_compact_failure_and_selected_evidence(self):
         from verifier.change_evidence import compact_status, select_check_evidence
         self.configure(self.check("orders", "test", "dummy"), self.check("payments", "test", "crash"))
@@ -1426,12 +1455,12 @@ class ChangeVerificationTest(unittest.TestCase):
             select_check_evidence(report, "unknown")
 
     def test_repeats_reuse_git_metadata_and_keep_each_checkout_fresh(self):
-        from verifier import change_verification
+        from verifier import change_checkout, change_verification
 
         self.configure(self.regression())
         plan = change_verification.describe(self.project, self.policy, base=self.base)
         run = change_verification.prepare_run(self.root / "runs", plan)
-        with patch.object(change_verification, "git", wraps=change_verification.git) as git:
+        with patch.object(change_checkout, "git", wraps=change_checkout.git) as git:
             result = change_verification.run_checks(run)
         self.assertEqual(result["verdict"], "supported", result)
         calls = [call.args for call in git.call_args_list]

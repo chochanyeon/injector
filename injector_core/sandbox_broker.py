@@ -20,7 +20,8 @@ import psutil
 from . import runtime
 from .loopback import LoopbackHTTPServer
 from .registry import RegistryError
-from .sandbox import ROOT, SandboxError, _diagnostic, _launch_lock, _private_file, _read, _worker_alive, _write, dispatch
+from .sandbox import ROOT, SandboxError, _launch_lock, _private_file, _read, _worker_alive, _write, dispatch
+from .sandbox_diagnostics import _diagnostic
 
 
 DIRECTORY = ROOT / ".local" / "sandbox-broker"

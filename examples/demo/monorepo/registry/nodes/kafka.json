@@ -15,13 +15,22 @@
           "protocol": "tcp",
           "bind": {
             "host": "0.0.0.0",
-            "port": 9092
+            "port": 19762
           },
           "addresses": {
             "host": {
               "host": "127.0.0.1",
               "port": 19762
-            },
+            }
+          }
+        },
+        "internal-tcp": {
+          "protocol": "tcp",
+          "bind": {
+            "host": "0.0.0.0",
+            "port": 9092
+          },
+          "addresses": {
             "container": {
               "host": "kafka",
               "port": 9092

@@ -468,6 +468,39 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(RegistryError, 'registered host port also belongs to dependency'):
             check_requirements(self.root, 'main', 'dummy')
 
+    def test_demo_registry_bind_ports_match_compose_targets(self):
+        from injector_core.ports import publishes_host_port
+        from injector_core.registry import load_registry
+
+        demo = Path(__file__).resolve().parents[1] / 'examples/demo'
+        for project in (demo, demo / 'monorepo'):
+            data = load_registry(project)
+            for node in data['nodes']:
+                for name, variant in node['variants'].items():
+                    execution = variant['execution']
+                    if execution['type'] != 'compose':
+                        continue
+                    config = runtime.yaml.safe_load((project / execution['file']).read_bytes())
+                    service = config['services'][execution['service']]
+                    for endpoint in variant['endpoints'].values():
+                        if address := endpoint['addresses'].get('host'):
+                            with self.subTest(project=project.name, node=node['id'], variant=name):
+                                transport = 'udp' if endpoint['protocol'] == 'udp' else 'tcp'
+                                self.assertTrue(publishes_host_port(service, address, endpoint['bind'], transport))
+
+    def test_regular_prepare_detects_occupied_udp_port(self):
+        with socket.socket(type=socket.SOCK_DGRAM) as listener:
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+            variant = self.data['nodes'][0]['variants']['local']
+            address = {'host': '127.0.0.1', 'port': port}
+            variant['endpoints']['udp'] = {'protocol': 'udp', 'bind': address, 'addresses': {'host': address}}
+            write_registry(self.root, self.data)
+            with self.assertRaises(runtime.ExecutionRequirementError) as error:
+                prepare(self.root, 'main', 'dummy')
+            self.assertEqual((error.exception.code, error.exception.transport), ('port_in_use', 'udp'))
+            self.assertFalse((runtime_directory(self.root) / 'session.json').exists())
+
     def test_podman_error_reports_stage_without_including_stderr(self):
         result = subprocess.CompletedProcess([], 1, '', 'required variable PRIVATE_VALUE is missing; secret value here')
         with patch('injector_core.runtime.subprocess.run', return_value=result):

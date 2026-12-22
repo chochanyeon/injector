@@ -23,6 +23,7 @@ from .observation_contract import MAX_OBSERVATION_BYTES, decode_document, read_d
 from .registry import (RegistryError, SourceProjectError, load_registry, partitioned_runtime_directory, registry_path,
                        runtime_directory, source_project)
 from .resolution import _SECRET_NAME
+from .sandbox_diagnostics import PENDING_RUN, REMEDIATIONS, STARTING, _compact_status, _diagnostic
 from .sandbox_logs import container_logger, read as read_logs
 from .strict_json import decode_json
 
@@ -30,35 +31,6 @@ from .strict_json import decode_json
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "restart", "restart-target", "cancel", "list", "doctor",
               "status", "logs", "verify", "verifications", "stop", "reset", "spring-values")
-STARTING = ("queued", "starting")
-PENDING_RUN = ("queued", "running")
-REMEDIATIONS = {
-    "project_path": "Select an existing checkout and verify the working directory.",
-    "invalid_plan": "Review the registry, schema version, profile, target and selected variants.",
-    "unmanaged_external": "Select an owned process, Compose, alias or group variant.",
-    "missing_environment": "Supply the named variable to the same shell or broker that will launch.",
-    "executable_unavailable": "Install the tool or use a correct executable path in the selected checkout.",
-    "java_executable_required": "Use a direct Java executable for a process that declares javaMajor.",
-    "java_version_unavailable": "Check that the selected executable can report its Java version.",
-    "java_version_mismatch": "Select a Java executable that matches the declared javaMajor.",
-    "launch_artifact_missing": "Build the selected checkout and check the JAR path.",
-    "launch_script_missing": "Check the entry file and workingDirectory relative to the selected checkout.",
-    "gradle_wrapper_missing": "Check the Gradle build root and restore its wrapper JAR and properties in this checkout.",
-    "gradle_build_failed": "Read this node's logs and check its bootJar task and Gradle dependencies.",
-    "gradle_build_timeout": "Read this node's logs and review the declared Gradle build timeout.",
-    "fixture_path": "Restore the declared fixture or correct its path in the selected checkout.",
-    "compose_configuration": "Check the Podman Compose provider and the declared service configuration.",
-    "compose_start_failed": "Inspect the Compose error and the session's owned resources before retrying.",
-    "readiness_failed": "Read this node's latest logs and verify its readiness endpoint and startup timeout.",
-    "compose_ownership": "Use project-owned resources and read-only host bind mounts.",
-    "port_in_use": "Inspect any attributed sandbox and reuse it when it matches the task. Otherwise select another port.",
-    "duplicate_host_port": "Assign separate ports to the managed nodes.",
-    "invalid_wait": "Use wait_ms between 0 and 20000. Verification waits also need a run ID.",
-    "scenario_rewire_required": "Restart the target with the intended HTTP observation scenario.",
-    "broker_unavailable": "Read the broker diagnostic log and refresh the broker from the intended shell.",
-    "invalid_session_record": "Inspect status.json and the worker log. Restore the saved state before retrying.",
-    "invalid_manifest": "Reconcile session.json with the running workloads before restoring the ownership record.",
-}
 
 
 def _now():
@@ -93,22 +65,6 @@ class SandboxError(RegistryError):
 
 class StartupCancelled(Exception):
     pass
-
-
-def _diagnostic(error, default):
-    result = {"code": getattr(error, "code", default), "message": str(error)}
-    if isinstance(error, runtime.ExecutionRequirementError):
-        if error.node is not None:
-            result["node"] = error.node
-        if error.port is not None:
-            result["port"] = error.port
-        if error.transport is not None:
-            result.update(address=error.address, transport=error.transport)
-        if ownership := getattr(error, "port_ownership", None):
-            result["portOwnership"] = ownership
-    if result["code"] in REMEDIATIONS:
-        result["remediation"] = REMEDIATIONS[result["code"]]
-    return result
 
 
 class Session:
@@ -439,7 +395,7 @@ def check(registry, target, profile=None, project=None, scenario=None, variant=N
                                            sandbox=session, java_runtimes=java_runtimes)
     engine = runtime._compose_conflicts(prepared, None, root)
     try:
-        runtime._check_launch_ports(prepared, None, session)
+        runtime._check_host_ports(prepared, None)
     except runtime.ExecutionRequirementError as error:
         if error.code == "port_in_use" and error.transport:
             error.port_ownership = _port_ownership(error, owner_scope, engine)
@@ -822,84 +778,6 @@ def _latest_verification(session):
         if records:
             return records[0]
     return None
-
-
-def _compact_status(result):
-    keys = ("sessionId", "status", "attempt", "runtimeAttempt", "launchMode", "updatedAt", "waitingForPort",
-            "recordedStatus", "archivedAt",
-            "healthProbeDeferred", "diagnostics", "environmentEvidence", "nextAction")
-    summary = {key: result[key] for key in keys if key in result}
-    inputs = result["input"]
-    summary.update({key: inputs[key] for key in ("registry", "project", "target", "profile", "variants", "scenario")
-                    if key in inputs})
-    if result.get("scenario"):
-        summary["scenario"] = result["scenario"]
-    if (target_result := result.get("result")) and "profile" in target_result:
-        summary["profile"] = target_result["profile"]
-    nodes = result["nodes"]
-    phases = {}
-    active = []
-    for node, info in nodes.items():
-        phase = info.get("phase", "unknown")
-        if not isinstance(phase, str):
-            phase = "unknown"
-        phases[phase] = phases.get(phase, 0) + 1
-        if phase in ("starting", "building", "waiting", "stopping"):
-            active.append({"node": node, "phase": phase, "runner": info["runner"]})
-    summary["progress"] = {"totalNodes": len(nodes), "phases": phases,
-                           "activeNodeCount": len(active), "activeNodes": active[:10]}
-    if graph := result.get("runtimeGraph"):
-        summary["runtimeNodeCount"] = len(graph["nodes"])
-        summary["runtimeNodes"] = graph["order"][:10]
-    if endpoints := nodes.get(inputs.get("target"), {}).get("endpoints"):
-        summary["targetEndpoints"] = {name: {key: value for key, value in address.items()
-                                              if key != "path" or not any(char in value for char in "?#")}
-                                      for name, address in endpoints.items()}
-    if health := result.get("health"):
-        counts = {}
-        for observation in health.values():
-            state = observation.get("status", "unknown")
-            counts[state] = counts.get(state, 0) + 1
-        summary["healthCounts"] = counts
-        if inputs.get("target") in health:
-            summary["targetHealth"] = health[inputs["target"]]
-    if event := result.get("lastEvent"):
-        summary["lastEvent"] = {key: event[key] for key in ("node", "phase") if key in event}
-    if issues := result.get("issues"):
-        summary.update(issues=issues[:10], issueCount=len(issues))
-    if affected := result.get("affectedNodes"):
-        summary.update(affectedNodes=affected[:10], affectedNodeCount=len(affected))
-    if verification := result.get("verification"):
-        summary["verification"] = {key: verification[key] for key in
-                                   ("runId", "attempt", "status", "verdict", "scenario", "report", "observation", "error")
-                                   if key in verification}
-    if error := result.get("error"):
-        summary["error"] = dict(error)
-        if error.get("code") in REMEDIATIONS:
-            summary["error"]["remediation"] = REMEDIATIONS[error["code"]]
-    arguments = {"session": result["sessionId"]}
-    if result["status"] in (*STARTING, "cancelling"):
-        summary["nextAction"] = {"tool": "sandbox_status", "arguments": {**arguments, "wait_ms": 10000, "compact": True}}
-    elif result["status"] in ("failed", "degraded", "interrupted", "cleanup_failed"):
-        error = result.get("error") or {}
-        node = error.get("node") or next(iter(result.get("affectedNodes", ())), None)
-        if error.get("code") in {"project_path", "launch_script_missing", "launch_artifact_missing", "gradle_wrapper_missing",
-                                 "missing_environment", "executable_unavailable", "java_version_mismatch", "compose_configuration",
-                                 "port_in_use", "invalid_plan"} and inputs.get("target"):
-            preflight = {key: inputs[key] for key in ("project", "target", "profile", "scenario") if inputs.get(key) is not None}
-            if result.get("scenario"):
-                preflight["scenario"] = result["scenario"]
-            preflight["variants"] = [f"{node}={choice}" for node, choice in inputs.get("variants", {}).items()]
-            summary["nextAction"] = {"tool": "sandbox_doctor", "arguments": preflight}
-        elif node in nodes and error.get("code") != "compose_start_failed":
-            summary["nextAction"] = {"tool": "sandbox_logs",
-                                     "arguments": {**arguments, "node": node, "tail": True, "limit": 30}}
-        else:
-            summary["nextAction"] = {"tool": "sandbox_doctor", "arguments": arguments}
-    elif result["status"] == "ready" and (verification := summary.get("verification")) and verification.get("status") in PENDING_RUN:
-        summary["nextAction"] = {"tool": "sandbox_verifications", "arguments": {
-            **arguments, "run": verification["runId"], "wait_ms": 10000}}
-    return summary
 
 
 def status(session, wait_ms=0, compact=False):

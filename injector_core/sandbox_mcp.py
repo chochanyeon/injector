@@ -5,8 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from .registry import registry_path, source_project
-from .sandbox import SandboxError, _diagnostic, _session, dispatch
+from .sandbox import SandboxError, _session, dispatch
 from .sandbox_broker import mcp_launch
+from .sandbox_diagnostics import _diagnostic
 
 
 def _paths(entries):
@@ -49,6 +50,8 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         "Injector Sandbox",
         instructions=(
             "Discover targets with sandbox_capabilities(compact=true), then call sandbox_start when authorized. "
+            "Review approvedScenarios and approvedBaselines and select the inputs explicitly when needed. "
+            "Only defaultScenario and defaultBaseline are selected automatically. "
             "Start includes preflight. Use sandbox_check for a dry run. Retain the session ID and request ID. "
             "Call sandbox_status with compact=true and wait_ms=10000 to wait "
             "for startup. If verification is needed, call sandbox_verify, then sandbox_verifications with its "

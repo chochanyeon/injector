@@ -6,7 +6,8 @@ import shutil
 
 from injector_core.runtime import _java_version
 
-from .change_verification import VerificationError, _git_toplevel, _paths, _relative, git
+from .change_budget import VerificationError
+from .change_checkout import _git_toplevel, _paths, _relative, git
 
 
 def _gradle_runtime(build):

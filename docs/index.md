@@ -129,7 +129,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1130](work-items/T-1130.md) | MCP input and worker health | Verified | Resolve default inputs consistently and detect loss of the verification worker. | [Verification](work-items/T-1130.md#verification) |
 | [T-1140](work-items/T-1140.md) | Verification scope evidence | Verified | Expose excluded changes in compact and gate responses. | [Verification](work-items/T-1140.md#verification) |
 | [T-1150](work-items/T-1150.md) | Registration and skill synchronization | Verified | Keep the source root in generated registries and refresh the installed registration guide. | [Verification](work-items/T-1150.md#verification) |
-| [T-1160](work-items/T-1160.md) | Runtime module responsibilities | Planned | Separate tested cohesive responsibilities while keeping existing entry points usable. | [Verification](work-items/T-1160.md#verification) |
+| [T-1160](work-items/T-1160.md) | Runtime module responsibilities | Verified | Separate tested cohesive responsibilities while keeping existing entry points usable. | [Verification](work-items/T-1160.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -146,7 +146,7 @@ Keep decisions and evidence under the same T-ID. Link larger supporting document
 
 ## 3. Resume development
 
-Resume agent verification development using [T-850](work-items/T-850.md).
+Resume the reliability review using [T-1090 through T-1160](work-items/T-1090.md). Review each work item's acceptance and verification evidence. The broader agent verification roadmap is [T-850](work-items/T-850.md).
 
 Verify the local agent workflow on macOS. Exercise start, restart, cancel, diagnostics, Verifier and RESET in a registered work monorepo. [T-630](work-items/T-630.md) · [Existing agent workflow](work-items/T-380.md)
 

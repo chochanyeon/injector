@@ -40,6 +40,15 @@ def overlaps(left, right):
 def duplicate_claim(nodes, *, resolve=True):
     claims = {}
     addresses = {}
+
+    def resolved(hosts):
+        result = set()
+        for host in hosts:
+            if host not in addresses:
+                addresses[host] = host_addresses(host, resolve=resolve)
+            result.update(addresses[host])
+        return result
+
     for node, variant in nodes:
         kind = variant["execution"]["type"]
         if kind not in ("process", "compose", "intellij"):
@@ -48,19 +57,13 @@ def duplicate_claim(nodes, *, resolve=True):
             address = endpoint["addresses"].get("host")
             if not address:
                 continue
-            host = address["host"]
-            if host not in addresses:
-                addresses[host] = host_addresses(host, resolve=resolve)
-            hosts = addresses[host]
+            hosts = {address["host"]}
             if kind in ("process", "intellij"):
-                bind = endpoint["bind"]["host"]
-                if bind not in addresses:
-                    addresses[bind] = host_addresses(bind, resolve=resolve)
-                hosts = hosts | addresses[bind]
+                hosts.add(endpoint["bind"]["host"])
             key = (address["port"], endpoint["protocol"] == "udp")
             owners = claims.setdefault(key, [])
             for owner, other_hosts in owners:
-                if owner != node and overlaps(hosts, other_hosts):
+                if owner != node and overlaps(resolved(hosts), resolved(other_hosts)):
                     return node, owner, address["port"]
             owners.append((node, hosts))
     return None

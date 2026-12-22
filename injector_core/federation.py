@@ -2,7 +2,9 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
+import subprocess
 
 from .registry import (RegistryError, _validate_references, imported_registry_path, load_registry,
                        registry_profile, source_project)
@@ -20,6 +22,20 @@ class _Registry:
         self.nodes = {node["id"]: node for node in self.data["nodes"]}
 
 
+def _worktree_identity(project):
+    """Match the same repository and relative source root across Git worktrees."""
+    try:
+        result = subprocess.run(["git", "-C", str(project), "rev-parse", "--path-format=absolute",
+                                 "--show-toplevel", "--git-common-dir"], capture_output=True, timeout=5,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        if result.returncode == 0:
+            root, common = (Path(os.fsdecode(line)).resolve() for line in result.stdout.splitlines())
+            return common, project.relative_to(root)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def expand_registry(data, profile, *, extra_nodes=(), checkout_source=None):
     if not data.get("imports"):
         return data
@@ -29,8 +45,11 @@ def expand_registry(data, profile, *, extra_nodes=(), checkout_source=None):
     registries = {root.path: root}
     nodes, selections, contexts = {}, {}, {}
     visited, active = {}, {}
+    registered_source = None
+    checked_registered_source = False
 
     def load_import(owner, alias, definition):
+        nonlocal registered_source, checked_registered_source
         path = imported_registry_path(owner.path, alias, definition)
         if path not in registries:
             project = source_project(registry=path)
@@ -40,8 +59,17 @@ def expand_registry(data, profile, *, extra_nodes=(), checkout_source=None):
                 elif project.is_relative_to(checkout_source):
                     project = root.project / project.relative_to(checkout_source)
                 else:
-                    raise RegistryError(f"import {alias}: source project {project} is outside the verification checkout; "
-                                        "verify this repository separately")
+                    if not checked_registered_source:
+                        checked_registered_source = True
+                        if data.get("projectRoot"):
+                            configured = source_project(registry=root.path)
+                            identity = _worktree_identity(checkout_source)
+                            if identity is not None and identity == _worktree_identity(configured):
+                                registered_source = configured
+                    if registered_source is None or not project.is_relative_to(registered_source):
+                        raise RegistryError(f"import {alias}: source project {project} is outside the verification checkout; "
+                                            "verify this repository separately")
+                    project = root.project / project.relative_to(registered_source)
                 if not project.is_dir() or not project.resolve().is_relative_to(root.project):
                     raise RegistryError(f"import {alias}: source project is missing from the verification checkout: {project}")
             registries[path] = _Registry(path, project, load_registry(project, registry=path))
