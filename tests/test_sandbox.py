@@ -71,7 +71,8 @@ class SandboxTests(unittest.TestCase):
             result = dispatch("start", registry=str(root / "registry.json"), target="main", jobs=2, wait_ms=15000)
             session = result["sessionId"]
             try:
-                self.assertEqual((result["status"], result["error"]["node"]), ("failed", "broken"), result)
+                self.assertEqual(result["status"], "failed", result)
+                self.assertEqual(result.get("error", {}).get("node"), "broken", result)
                 self.assertFalse(runtime._session(Session(session).directory))
                 self.assertEqual(dispatch("status", session=session)["nodes"]["main"]["phase"], "pending")
             finally:

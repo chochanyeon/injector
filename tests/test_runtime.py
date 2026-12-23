@@ -697,6 +697,19 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(any(e.get('node') == 'main' for e in events))
         self.assertFalse((self.root / '.local/injector/session.json').exists())
 
+    def test_launch_and_rollback_failure_preserve_originating_node(self):
+        with patch.object(runtime, "_start_process", side_effect=RegistryError("runner admission failed")):
+            with self.assertRaises(runtime.ExecutionRequirementError) as failure:
+                prepare(self.root, "main", mode="dummy")
+            self.assertEqual((failure.exception.node, failure.exception.code), ("dependency", "node_launch_failed"))
+            self.assertIn("runner admission failed", str(failure.exception))
+            with patch.object(runtime, "_stop", side_effect=[None, RegistryError("rollback blocked")]):
+                with self.assertRaises(runtime.ExecutionRequirementError) as failure:
+                    prepare(self.root, "main", mode="dummy")
+            self.assertEqual((failure.exception.node, failure.exception.code), ("dependency", "rollback_failed"))
+            self.assertIn("runner admission failed", str(failure.exception))
+            self.assertIn("rollback blocked", str(failure.exception))
+
     def test_early_exit_is_failure(self):
         script = 'import sys; sys.stderr.buffer.write(b"A"*100000 + b"\\nmissing required setting\\n"); raise SystemExit(3)'
         self.data['nodes'][1]['variants']['local']['execution']['command'] = [sys.executable, '-c', script]

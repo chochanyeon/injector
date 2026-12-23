@@ -1390,7 +1390,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         node_keys = mutation_keys(prepared, reuse_configs)
         mutation_locks = {key: RLock() for keys in node_keys.values() for key in keys}
 
-        def launch(item, cancel):
+        def launch_node(item, cancel):
             node, variant, settings, command, working, environment = item
             execution = variant["execution"]
             kind = execution["type"]
@@ -1488,6 +1488,16 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                 raise ExecutionRequirementError(node, f"{error}{log}", code="readiness_failed") from error
             emit({"node": node, "phase": "ready"})
 
+        def launch(item, cancel):
+            try:
+                launch_node(item, cancel)
+            except ExecutionRequirementError:
+                raise
+            except (RegistryError, OSError, ValueError, psutil.Error, subprocess.SubprocessError) as error:
+                # Child commands can contain credentials. Retain the exception type for subprocess errors.
+                message = type(error).__name__ if isinstance(error, subprocess.SubprocessError) else str(error)
+                raise ExecutionRequirementError(item[0], message, code=getattr(error, "code", "node_launch_failed")) from error
+
         try:
             launch_graph(prepared, launch, cancel, sandbox.state.get("jobs", 4) if sandbox is not None else 1)
             cancel()
@@ -1517,6 +1527,10 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                 _stop(directory, emit, node=restart_node)
             except Exception as cleanup:
                 message = str(error) if isinstance(error, RegistryError) else "preparation did not complete"
-                raise ExecutionRequirementError(restart_node, f"{message}; cleanup incomplete, run stop to retry",
+                failed_node = getattr(error, "node", None) or restart_node
+                if failed_node:
+                    message = message.removeprefix(f"{failed_node}: ")
+                cleanup_message = str(cleanup) if isinstance(cleanup, (RegistryError, OSError, psutil.Error)) else type(cleanup).__name__
+                raise ExecutionRequirementError(failed_node, f"{message}; cleanup incomplete ({cleanup_message}), run stop to retry",
                                                 code="rollback_failed") from cleanup
             raise

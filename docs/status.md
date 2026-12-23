@@ -110,6 +110,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Resilient log collection | Implemented | Bound pathological lines, retain masked ordinary output and report independent capture failures. | [T-1270](work-items/T-1270.md) |
 | Sandbox storage inventory | Implemented | Measure scoped local file usage and explicitly prune stopped-session node logs using a fresh preview token. | [T-1280](work-items/T-1280.md) |
 | Durable sandbox cleanup | Implemented | Track STOP and confirmed RESET across client disconnects, report progress and require recovery of interrupted cleanup. | [T-1290](work-items/T-1290.md) |
+| Launch and rollback attribution | Implemented | Preserve the failing node and cleanup diagnostic when preparation fails. | [T-1300](work-items/T-1300.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |

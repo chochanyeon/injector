@@ -24,6 +24,8 @@ REMEDIATIONS = {
     "compose_configuration": "Check the Podman Compose provider and the declared service configuration.",
     "compose_start_failed": "Inspect the Compose error and the session's owned resources before retrying.",
     "readiness_failed": "Read this node's latest logs and verify its readiness endpoint and startup timeout.",
+    "node_launch_failed": "Read the affected node's logs and worker diagnostics before retrying.",
+    "rollback_failed": "Inspect the affected node and ownership records, then stop the session to finish rollback.",
     "compose_ownership": "Use project-owned resources and read-only host bind mounts.",
     "port_in_use": "Inspect any attributed sandbox and reuse it when it matches the task. Otherwise select another port.",
     "duplicate_host_port": "Assign separate ports to the managed nodes.",
