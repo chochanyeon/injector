@@ -122,6 +122,16 @@ Compose 매핑이 `127.0.0.1:18080:8080`이면 엔드포인트의 `bind.port`는
 
 `sandbox logs`는 크기가 제한된 실시간 커서와 마스킹된 UTF-8 전체 로그의 로컬 경로 `artifacts`를 반환한다. 전체 파일에는 회전된 줄과 길이 때문에 커서에서 생략한 일반 줄도 남는다. `stop`, 재시작, RESET 후에도 파일을 보존하므로 앱이 로그를 남기는 만큼 용량이 늘어난다. `expiredNodes`가 표시되면 전체 파일을 확인한다. 완전성을 판단하기 전에 `captureIssues`를 확인한다. 원본 또는 마스킹된 줄이 1 MiB를 초과하면 생략 이벤트를 남긴다. 전체 파일이나 커서 저장 오류를 개별 보고하며 프로세스 출력 소비는 계속한다. 두 출력 모두 터미널 제어 문자를 제거하고 같은 마스킹을 적용한다.
 
+`sandbox_storage`로 승인된 체크아웃 범위 내 세션의 로컬 파일 용량을 분류별로 측정한다. 단일 세션은 ID로 지정하고 CLI에서는 레지스트리와 프로젝트 필터도 사용할 수 있다. 전체 용량은 일치하는 모든 세션을 포함하며 `limit`은 용량이 큰 세션의 상세 응답 수를 제한한다. `partial`은 생략하거나 읽지 못한 항목을 알린다. 로컬 파일의 논리적 크기를 측정하며 Podman VM의 이미지와 볼륨 용량은 별도다.
+
+중지 또는 RESET 후 `sandbox_prune_logs(session)`으로 노드 로그 삭제를 미리 본다. 확인 시 `confirm=true`와 응답의 `previewToken`을 `token`으로 전달한다. 파일이 바뀌면 미리보기를 다시 요청한다. 삭제 후 기존 로그 커서는 만료된다. 저장된 스냅샷, 검증 보고서, 작업 공간 및 워커 진단은 보존한다. 로그 정리는 필요한 경우 명시적으로 수행한다.
+
+```text
+python <injector>/injector.py sandbox storage --registry <registry> --project <checkout>
+python <injector>/injector.py sandbox prune-logs --session <id>
+python <injector>/injector.py sandbox prune-logs --session <id> --confirm --token <preview-token>
+```
+
 `status.environmentEvidence`는 현재 시도에서 실행한 프로세스의 환경 증거 파일을 가리킨다. CLI와 브로커 중 어느 경로인지, 상속 변수의 이름과 선택된 환경·VM·Spring 설정의 출처를 값 없이 저장한다. 대상만 재시작하면 그때 다시 실행한 앱이 기록되고 이전 시도의 증거도 보존된다. 실행을 재현할 때는 해당 셸이나 브로커에 같은 값을 공급한다.
 
 Registry 1.1 variant에서 `"secretKeys": {"env": ["SDK_CONFIG"], "springProperties": ["client.auth.payload"]}`처럼 명시할 수 있다. Spring은 중첩 경로나 하위 트리의 부모도 지정할 수 있다. JVM 속성은 `vmProperties`로 표시한다. 앱이 파일에서 값을 읽는 경우 `"logSecrets": [{"fromFile": "fixtures/client.yml", "pointer": "/client/payload"}]`을 사용한다. 파일은 소스 체크아웃 내부에 둔다. 일반 텍스트 비밀 파일은 `pointer`를 생략하고, YAML·JSON에서 값 하나를 고를 때는 JSON Pointer를 쓴다. 해석된 참조와 명시한 마스킹 값은 메모리로 로그 기록기에 전달한다. 실시간·전체 로그에서 알려진 문자열을 가리며, 인코딩하거나 변형한 문자열은 별도로 지정해야 한다.

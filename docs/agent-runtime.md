@@ -122,6 +122,16 @@ For a Compose mapping such as `127.0.0.1:18080:8080`, declare endpoint `bind.por
 
 `sandbox logs` returns a bounded live cursor plus `artifacts` with local paths to masked UTF-8 output. The files retain rotated lines and ordinary lines omitted from the cursor for length. They survive stop, restart and RESET, and grow as applications log. Use `expiredNodes` to decide when to read the archive. Check `captureIssues` before relying on completeness. Raw or masked lines exceeding 1 MiB are discarded with a marker. A failed archive or cursor sink is reported independently while the collector keeps draining output. The archives strip terminal controls and use the same masking rules as the live view.
 
+Use `sandbox_storage` to measure local session files by category within the approved checkout. Pass a session ID for a single session, or use the registry and project filters in the CLI. The totals cover all matching sessions, while `limit` controls how many of the largest sessions are returned. `partial` identifies skipped or unreadable entries. This measures logical local file sizes; Podman VM image and volume sizes are outside that measurement.
+
+Use `sandbox_prune_logs(session)` to preview node log deletion after stop or RESET. Pass `confirm=true` and the returned `previewToken` as `token` to apply the exact preview. If files changed, obtain a new preview. The deletion expires existing log cursors. It preserves saved snapshots, verification reports, scratch and worker diagnostics. Log retention is explicit and optional.
+
+```text
+python <injector>/injector.py sandbox storage --registry <registry> --project <checkout>
+python <injector>/injector.py sandbox prune-logs --session <id>
+python <injector>/injector.py sandbox prune-logs --session <id> --confirm --token <preview-token>
+```
+
 `status.environmentEvidence` points to the current attempt's process-environment evidence. It identifies the CLI or broker, names the inherited variables, and records the provenance of selected environment, VM and Spring settings without storing their values. A target-only restart records the app it launches. Earlier evidence remains in the earlier attempt. Supply matching values to the intended shell or broker when reproducing a launch.
 
 Registry 1.1 variants can explicitly mark values using `"secretKeys": {"env": ["SDK_CONFIG"], "springProperties": ["client.auth.payload"]}`. A Spring entry may select a nested path or the parent of a subtree. JVM properties use `vmProperties`. For secrets read by the app from files, declare `"logSecrets": [{"fromFile": "fixtures/client.yml", "pointer": "/client/payload"}]`. The file lives inside the source checkout. Omit `pointer` for a plain text secret file. A JSON Pointer selects a scalar in YAML or JSON. Resolved references and explicit masks are passed in memory to the log readers. Masking covers the known text of these secrets in live and archived logs. Encoded or transformed forms need their own explicit inputs.

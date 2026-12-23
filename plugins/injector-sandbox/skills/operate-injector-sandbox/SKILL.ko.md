@@ -14,6 +14,8 @@ Devin 세션이 실행되는 머신의 Injector 체크아웃, 레지스트리, �
 
 최근 로그 검색에는 `sandbox_logs(session, contains="exception", tail=true)` 또는 CLI `sandbox logs --session ID --contains exception --tail`을 사용한다. 커서를 이어받을 때 검색어를 유지한다. 가장 오래된 보관 항목부터 확인하려면 tail을 생략하고 `hasMore`를 따른다. 이전 로그나 긴 줄은 마스킹된 전체 파일에서 확인한다. 로그를 근거로 판단하기 전에 `captureIssues`에서 저장 실패 또는 1 MiB 초과 줄의 생략 여부를 확인한다.
 
+정리 전 `sandbox_storage`로 로컬 용량을 확인한다. 현재 작업에 필요한 증거를 보존한다. 노드 로그를 삭제하려면 세션을 정지하고 `sandbox_prune_logs(session)`과 명시적인 확인 및 응답의 `previewToken`을 사용한다. 정리 후 새 커서를 사용한다. 로컬 측정에는 Podman VM 저장 공간이 포함되지 않는다.
+
 간결 상태의 `focusNode`, `dependencyPath`, `focusHealth`로 먼저 확인할 의존성을 고른다. `slowestNodes`에서 빌드와 준비 확인 중 어느 단계가 길었는지 확인한다.
 
 독립 의존성은 기본 4개까지 기동한다. 순차 실행은 `jobs=1`을 지정한다. 대상만 변경한 경우 같은 실행 선택과 `wait_ms=10000`으로 `sandbox_reuse`를 호출한다. 의존성 설정 또는 상태가 바뀌면 전체 재시작이 필요하다. `reuseCandidates`에 후보가 여러 개면 명시적 세션 ID로 실행한다.

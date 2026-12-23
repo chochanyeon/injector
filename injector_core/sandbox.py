@@ -32,7 +32,7 @@ from .strict_json import decode_json
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "reuse", "restart", "restart-target", "cancel", "list", "doctor",
               "status", "logs", "verify", "verifications", "stop", "reset", "spring-values",
-              "snapshot", "snapshots", "restore", "snapshot-delete", "data-status")
+              "snapshot", "snapshots", "restore", "snapshot-delete", "data-status", "storage", "prune-logs")
 WAITABLE_ACTIONS = ("start", "reuse", "restart", "restart-target", "verify")
 DEFAULT_JOBS = 4
 
@@ -97,6 +97,7 @@ class Session:
                 or not isinstance(state.get("status"), str) or not isinstance(state.get("input"), dict)
                 or not all(isinstance(state["input"].get(key), str) for key in ("project", "registry"))
                 or type(state.get("attempt", 1)) is not int or state.get("attempt", 1) < 1
+                or type(state.get("logEpoch", 0)) is not int or state.get("logEpoch", 0) < 0
                 or type(state.get("jobs", 4)) is not int or not 1 <= state.get("jobs", 4) <= 16
                 or not isinstance(state.get("nodes"), dict)
                 or any(not isinstance(info, dict) or not isinstance(info.get("runner"), str)
@@ -479,6 +480,8 @@ def _variant_info(variant):
 def capabilities(registry=None, project=None, target=None, profile=None, variant=None, compact=False):
     result = {"variantSyntax": "NODE=VARIANT", "launchJobs": {"default": DEFAULT_JOBS, "min": 1, "max": 16},
               "reuse": {"operation": "reuse", "scope": "target-only"},
+              "storage": {"measurement": "logical-local-file-bytes", "pruneOperation": "prune-logs",
+                          "pruneRequiresStop": True, "pruneRequiresPreviewToken": True},
               "dataSnapshots": {"capture": "stopped", "restore": ["stopped", "reset"],
                                 "storage": ["named-local-volumes", "scratch"], "restoreRequiresConfirmation": True,
                                 "backgroundWaitMaxMs": 20000, "statusOperation": "data-status",
@@ -1066,6 +1069,9 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False, cont
     if contains is not None and (not isinstance(contains, str) or not 1 <= len(contains) <= 256):
         raise SandboxError("invalid_log_query", "use a literal log search of 1–256 characters")
     selection = {"session": session.id}
+    epoch = session.state.get("logEpoch", 0)
+    if epoch:
+        selection["epoch"] = epoch
     if contains:
         selection["filter"] = sha256(contains.casefold().encode()).hexdigest()
     nodes = list(session.state["nodes"]) if node is None else [node]
@@ -1075,7 +1081,7 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False, cont
     try:
         decoded = json.loads(cursor) if cursor else {**selection, "offsets": {}}
         if (not isinstance(decoded, dict) or decoded.get("session") != session.id
-                or decoded.get("filter") != selection.get("filter")):
+                or decoded.get("filter") != selection.get("filter") or decoded.get("epoch", 0) != epoch):
             raise ValueError
         offsets = decoded.get("offsets")
         if (not isinstance(offsets, dict) or any(key not in nodes or type(value) is not int or value < 0
@@ -1482,12 +1488,20 @@ def dispatch(operation, *, scope=None, **options):
             result = inventory(doctor=False, scope=scope, session_id=session_id, **options)
         elif operation == "doctor":
             result = doctor(scope=scope, session_id=session_id, **options)
+        elif operation == "storage":
+            from . import sandbox_storage
+
+            result = sandbox_storage.storage(scope=scope, session_id=session_id, **options)
         else:
             session = _session(session_id, scope)
             if operation == "status":
                 result = status(session, **options)
             elif operation == "logs":
                 result = logs(session, **options)
+            elif operation == "prune-logs":
+                from . import sandbox_storage
+
+                result = sandbox_storage.prune_logs(session, **options)
             elif operation == "verify":
                 result = verify(session, **options)
             elif operation == "verifications":
@@ -1581,8 +1595,12 @@ def argument_parser():
                 command.add_argument("--" + flag, action="append")
             for flag in ("target", "profile", "scenario"):
                 command.add_argument("--" + flag)
+    storage = sub.add_parser("storage")
+    for flag in ("registry", "project", "session"):
+        storage.add_argument("--" + flag)
+    storage.add_argument("--limit", type=int, default=20)
     for operation in ("status", "logs", "verify", "verifications", "stop", "reset", "cancel", "restart", "restart-target",
-                      "snapshot", "snapshots", "restore", "snapshot-delete", "data-status"):
+                      "snapshot", "snapshots", "restore", "snapshot-delete", "data-status", "prune-logs"):
         command = sub.add_parser(operation)
         command.add_argument("--session", required=True)
         if operation in ("status", "verifications", "data-status", *WAITABLE_ACTIONS):
@@ -1600,6 +1618,9 @@ def argument_parser():
             command.add_argument("--baseline")
             command.add_argument("--scenario")
             command.add_argument("--request-id")
+        elif operation == "prune-logs":
+            command.add_argument("--confirm", action="store_true", help="delete the exact previewed node logs")
+            command.add_argument("--token", help="previewToken from the previous prune-logs result")
         elif operation == "verifications":
             command.add_argument("--run")
         elif operation in ("restart", "restart-target"):

@@ -425,6 +425,7 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertIn("sandbox_capabilities(compact=true)", initialized.instructions)
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             self.assertTrue(tools["sandbox_status"].annotations.read_only_hint)
+            self.assertTrue(tools["sandbox_storage"].annotations.read_only_hint)
             self.assertIsNone(tools["sandbox_reset"].annotations)
             catalog = await call(client, "capabilities", compact=True)
             self.assertEqual(catalog["profiles"], {"local": {"targets": ["main"]}})
@@ -464,6 +465,9 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             page = await call(client, "logs", session=session, node="main", tail=True, limit=10, contains="PROBE")
             self.assertIn("probe starting after release", [event["text"] for event in page["events"]])
             self.assertTrue(all("probe" in event["text"].lower() for event in page["events"]))
+            continued = await call(client, "logs", session=session, node="main", cursor=page["cursor"], contains="PROBE")
+            self.assertIn("cursor", continued, continued)
+            self.assertEqual(continued["events"], [])
             status = await call(client, "status", session=session)
             self.assertEqual(status["health"]["main"]["status"], "ready", status)
             blocked = await call(client, "check", target="main", spring_sources=["Probe.java"])
@@ -502,4 +506,23 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(archived["sessions"][0]["sessionId"], session)
             self.assertEqual((await call(client, "reset", session=session))["status"], "preview")
             self.assertEqual((await call(client, "reset", session=session, confirm=True))["status"], "reset")
+            usage = await call(client, "storage", session=session)
+            self.assertEqual(usage["sessionCount"], 1, usage)
+            self.assertGreater(usage["categories"]["nodeLogs"], 0)
+            self.assertGreater(usage["categories"]["snapshots"], 0)
+            deadline = time.monotonic() + 10
+            while True:
+                preview = await call(client, "prune_logs", session=session)
+                if preview["status"] == "preview" or time.monotonic() >= deadline:
+                    break
+                self.assertEqual(preview["error"]["code"], "log_prune_requires_stop", preview)
+                await asyncio.sleep(0.1)
+            self.assertEqual(preview["status"], "preview", preview)
+            pruned = await call(client, "prune_logs", session=session, confirm=True, token=preview["previewToken"])
+            self.assertEqual(pruned["status"], "pruned", pruned)
+            stale = await call(client, "logs", session=session, node="main", cursor=page["cursor"], contains="PROBE")
+            self.assertEqual(stale["error"]["code"], "invalid_cursor", stale)
+            retained = await call(client, "storage", session=session)
+            self.assertEqual(retained["categories"]["nodeLogs"], 0)
+            self.assertEqual(retained["categories"]["snapshots"], usage["categories"]["snapshots"])
         self.assertEqual((await asyncio.to_thread(self.cli, "broker", "status"))["pid"], broker["pid"])

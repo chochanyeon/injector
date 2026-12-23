@@ -19,6 +19,8 @@ Use `wait_ms=10000` on start, restart, restart_target and verify (CLI `--wait-ms
 
 Search recent masked output with `sandbox_logs(session, contains="exception", tail=true)` or CLI `sandbox logs --session ID --contains exception --tail`. Keep the filter on cursor reads. For the earliest retained match omit tail and follow `hasMore`. Inspect the masked archive for older or long lines. Check `captureIssues` for incomplete sinks or discarded lines over 1 MiB before drawing conclusions from the logs.
 
+Check local usage with `sandbox_storage` before cleanup. Preserve evidence needed for the current task. To remove node logs, stop the session, call `sandbox_prune_logs(session)`, and apply only with explicit confirmation and its `previewToken`. Begin a fresh cursor after pruning. The local measurement excludes Podman VM storage.
+
 Use compact status fields `focusNode`, `dependencyPath` and `focusHealth` to choose the first dependency to inspect. Check `slowestNodes` to distinguish a build delay from a readiness delay.
 
 Independent dependencies start with four launch jobs by default. Set `jobs=1` for serial execution. After target-only changes, call `sandbox_reuse` with the same selection and `wait_ms=10000`. Changed dependency configuration or unhealthy dependencies require a full restart. Use explicit session IDs when `reuseCandidates` contains multiple matches.
