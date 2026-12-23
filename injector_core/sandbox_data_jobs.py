@@ -1,4 +1,4 @@
-"""Durable background operations for potentially large sandbox snapshots."""
+"""Durable background operations for sandbox snapshots and cleanup."""
 from hashlib import sha256
 import os
 import re
@@ -15,7 +15,8 @@ from . import runtime, sandbox
 from .registry import RegistryError
 
 
-OPERATIONS = ("snapshot", "restore", "snapshot-delete")
+OPERATIONS = ("snapshot", "restore", "snapshot-delete", "stop", "reset")
+CLEANUP = ("stop", "reset")
 PENDING = ("queued", "running")
 
 
@@ -69,8 +70,11 @@ def _view(session, record):
         result["nextAction"] = {"tool": "sandbox_data_status", "arguments": {
             "session": session.id, "job": record["jobId"], "wait_ms": 10000}}
     elif state == "interrupted":
-        result["error"] = {"code": "data_worker_exited", "message": "inspect snapshots and any pending restore before retrying"}
-        result["nextAction"] = {"tool": "sandbox_snapshots", "arguments": {"session": session.id}}
+        cleanup = record["operation"] in CLEANUP
+        result["error"] = {"code": "data_worker_exited", "message": "inspect session ownership before retrying cleanup"
+                           if cleanup else "inspect snapshots and any pending restore before retrying"}
+        result["nextAction"] = {"tool": "sandbox_status" if cleanup else "sandbox_snapshots",
+                                "arguments": {"session": session.id}}
     return result
 
 
@@ -101,6 +105,11 @@ def require_idle(session):
         raise error
 
 
+def require_cleanup_resolved(session):
+    if session.state.get("dataJobOperation") in CLEANUP and status(session)["jobStatus"] in ("failed", "interrupted"):
+        raise sandbox.SandboxError("cleanup_pending", "finish the interrupted cleanup before changing saved data or launching")
+
+
 def submit(session, operation, options, *, request_id=None, wait_ms=0):
     sandbox._validate_wait(wait_ms)
     if request_id is not None and (not isinstance(request_id, str) or not request_id):
@@ -123,6 +132,10 @@ def submit(session, operation, options, *, request_id=None, wait_ms=0):
             match(record)
         else:
             require_idle(session)
+            if operation not in CLEANUP:
+                require_cleanup_resolved(session)
+            if operation in CLEANUP and session.state["status"] in sandbox.STARTING and sandbox._worker_alive(session.state):
+                raise sandbox.SandboxError("busy", "cancel startup and wait for rollback before stopping or resetting")
             if ((operation == "snapshot" and session.state["status"] != "stopped")
                     or (operation == "restore" and session.state["status"] not in ("stopped", "reset"))):
                 raise sandbox.SandboxError("snapshot_requires_stop", "stop the sandbox before capturing or restoring data")
@@ -142,7 +155,7 @@ def submit(session, operation, options, *, request_id=None, wait_ms=0):
                 with worker.stdin:
                     record["worker"] = {"pid": worker.pid, "createdAt": psutil.Process(worker.pid).create_time()}
                     _write(session, record)
-                    session.update(dataJob=job)
+                    session.update(dataJob=job, dataJobOperation=operation)
                     worker.stdin.write(b"1")
             except (OSError, psutil.Error):
                 record.update(status="failed", result={"status": "error", "error": {
@@ -168,8 +181,11 @@ def worker(session_id, job):
                 record["progress"] = event
                 _write(session, record)
 
-            result = sandbox._execute_snapshot_action(session, record["operation"], progress=progress, **record["options"])
-            record.update(status="failed" if result["status"] in ("error", "restore_failed") else "complete",
+            if record["operation"] in CLEANUP:
+                result = sandbox._cleanup_locked(session, reset=record["operation"] == "reset", progress=progress)
+            else:
+                result = sandbox._execute_snapshot_action(session, record["operation"], progress=progress, **record["options"])
+            record.update(status="failed" if result["status"] in ("error", "restore_failed", "cleanup_failed") else "complete",
                           result=result, finishedAt=time.time())
             _write(session, record)
     except (OSError, RegistryError, ValueError, psutil.Error) as error:

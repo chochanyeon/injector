@@ -63,8 +63,28 @@ class SandboxFixture:
         if state in ACTIVE_START:
             self.cli("cancel", "--session", session)
             self.finished(session)
-        result = self.cli("reset", "--session", session, "--confirm")
+        result = self.cli("reset", "--session", session, "--confirm", "--wait-ms", "0")
+        deadline = time.monotonic() + 180
+        while result.get("jobStatus") in ("queued", "running") and time.monotonic() < deadline:
+            result = self.cli("data-status", "--session", session, "--job", result["jobId"], "--wait-ms", "20000")
         self.assertEqual(result["status"], "reset", result)
+        # The sandbox and job record are finalized just before their workers exit.
+        # Wait for the identified processes before deleting their temporary checkout.
+        import psutil
+
+        directory = self.checkout / ".local" / "sandboxes" / session
+        state = json.loads((directory / "status.json").read_bytes())
+        job = json.loads((directory / "data-jobs" / result["jobId"] / "job.json").read_bytes())
+        for identity in (state.get("worker"), job.get("worker")):
+            if identity:
+                try:
+                    process = psutil.Process(identity["pid"])
+                    deadline = time.monotonic() + 10
+                    while process.create_time() == identity["createdAt"] and process.status() != psutil.STATUS_ZOMBIE:
+                        self.assertLess(time.monotonic(), deadline, "cleanup worker did not exit")
+                        time.sleep(0.05)
+                except psutil.NoSuchProcess:
+                    pass
 
     def write_nodes(self, **variants):
         write_registry(self.project, {"schemaVersion": "1.1",
@@ -462,7 +482,7 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
                              (session, started["attempt"], "ready"), status)
             self.assertEqual(status["targetEndpoints"]["http"]["port"], port)
             self.assertNotIn("nodes", status)
-            page = await call(client, "logs", session=session, node="main", tail=True, limit=10, contains="PROBE")
+            page = await call(client, "logs", session=session, node="main", tail=True, limit=10, contains="PROBE", wait_ms=5000)
             self.assertIn("probe starting after release", [event["text"] for event in page["events"]])
             self.assertTrue(all("probe" in event["text"].lower() for event in page["events"]))
             continued = await call(client, "logs", session=session, node="main", cursor=page["cursor"], contains="PROBE")
@@ -487,7 +507,9 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             reused = await call(client, "reuse", target="main", wait_ms=10000)
             self.assertEqual((reused["status"], reused["sessionId"], reused["reuseDecision"]),
                              ("ready", session, "target-restart"), reused)
-            self.assertEqual((await call(client, "stop", session=session))["status"], "stopped")
+            stopped = await call(client, "stop", session=session, wait_ms=0, request_id=uuid4().hex)
+            stopped = await call(client, "data_status", session=session, job=stopped["jobId"], wait_ms=10000)
+            self.assertEqual(stopped["status"], "stopped", stopped)
             submitted = await call(client, "snapshot", session=session, name="mcp-seed", wait_ms=0,
                                    request_id=uuid4().hex)
             job = submitted["jobId"]
@@ -505,7 +527,12 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             archived = await call(client, "list", include_archived=True)
             self.assertEqual(archived["sessions"][0]["sessionId"], session)
             self.assertEqual((await call(client, "reset", session=session))["status"], "preview")
-            self.assertEqual((await call(client, "reset", session=session, confirm=True))["status"], "reset")
+            reset = await call(client, "reset", session=session, confirm=True, wait_ms=0, request_id=uuid4().hex)
+            cleanup_job = reset["jobId"]
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await asyncio.wait_for(client.initialize(), timeout=15)
+            reset = await call(client, "data_status", session=session, job=cleanup_job, wait_ms=10000)
+            self.assertEqual((reset["status"], reset["jobStatus"]), ("reset", "complete"), reset)
             usage = await call(client, "storage", session=session)
             self.assertEqual(usage["sessionCount"], 1, usage)
             self.assertGreater(usage["categories"]["nodeLogs"], 0)

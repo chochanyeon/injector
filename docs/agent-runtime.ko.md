@@ -126,6 +126,14 @@ Compose 매핑이 `127.0.0.1:18080:8080`이면 엔드포인트의 `bind.port`는
 
 중지 또는 RESET 후 `sandbox_prune_logs(session)`으로 노드 로그 삭제를 미리 본다. 확인 시 `confirm=true`와 응답의 `previewToken`을 `token`으로 전달한다. 파일이 바뀌면 미리보기를 다시 요청한다. 삭제 후 기존 로그 커서는 만료된다. 저장된 스냅샷, 검증 보고서, 작업 공간 및 워커 진단은 보존한다. 로그 정리는 필요한 경우 명시적으로 수행한다.
 
+MCP STOP과 확인된 RESET은 영속 정리 작업을 접수한다. 진행 중이면 `nextAction`의 `sandbox_data_status`를 사용하고 재연결할 때도 작업 ID를 유지한다. 워커가 정리 중인 동안 세션 상태는 `stopping` 또는 `resetting`이다. 중단된 작업은 소유권을 확인한 후 새 요청 ID로 재시도한다. CLI는 대기 시간이나 요청 ID를 전달하면 영속 작업을 사용하고 기존 동기 호출도 가능하다. RESET은 기본적으로 미리보기다.
+
+```text
+python <injector>/injector.py sandbox stop --session <id> --wait-ms 10000 --request-id stop-1
+python <injector>/injector.py sandbox reset --session <id> --confirm --wait-ms 10000 --request-id reset-1
+python <injector>/injector.py sandbox data-status --session <id> --job <job-id> --wait-ms 10000
+```
+
 ```text
 python <injector>/injector.py sandbox storage --registry <registry> --project <checkout>
 python <injector>/injector.py sandbox prune-logs --session <id>

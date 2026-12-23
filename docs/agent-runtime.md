@@ -126,6 +126,14 @@ Use `sandbox_storage` to measure local session files by category within the appr
 
 Use `sandbox_prune_logs(session)` to preview node log deletion after stop or RESET. Pass `confirm=true` and the returned `previewToken` as `token` to apply the exact preview. If files changed, obtain a new preview. The deletion expires existing log cursors. It preserves saved snapshots, verification reports, scratch and worker diagnostics. Log retention is explicit and optional.
 
+MCP STOP and confirmed RESET submit durable cleanup jobs. If cleanup is pending, follow `nextAction` with `sandbox_data_status` and retain the job ID across reconnects. The session reports `stopping` or `resetting` while the worker owns cleanup. Use a fresh request ID to retry an interrupted operation after inspecting ownership. CLI cleanup remains synchronous unless a wait or request ID is supplied. RESET still previews by default.
+
+```text
+python <injector>/injector.py sandbox stop --session <id> --wait-ms 10000 --request-id stop-1
+python <injector>/injector.py sandbox reset --session <id> --confirm --wait-ms 10000 --request-id reset-1
+python <injector>/injector.py sandbox data-status --session <id> --job <job-id> --wait-ms 10000
+```
+
 ```text
 python <injector>/injector.py sandbox storage --registry <registry> --project <checkout>
 python <injector>/injector.py sandbox prune-logs --session <id>

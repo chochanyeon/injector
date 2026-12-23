@@ -301,6 +301,35 @@ class SandboxTests(unittest.TestCase):
             finally:
                 dispatch("reset", session=session, confirm=True)
 
+    def test_cleanup_jobs_resume_and_deduplicate_after_submission(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            fixture(root)
+            started = dispatch("start", registry=str(root / "registry.json"), target="main", wait_ms=15000)
+            session = started["sessionId"]
+            scratch = Session(session).directory / "data" / "main"
+            try:
+                self.assertEqual(started["status"], "ready", started)
+                (scratch / "record").write_bytes(b"seed")
+                request = {"session": session, "wait_ms": 0, "request_id": "stop-one"}
+                stopped = dispatch("stop", **request)
+                job = stopped["jobId"]
+                self.assertEqual(dispatch("stop", **request)["jobId"], job)
+                stopped = dispatch("data-status", session=session, job=job, wait_ms=10000)
+                self.assertEqual((stopped["status"], stopped["jobStatus"]), ("stopped", "complete"), stopped)
+                self.assertEqual((scratch / "record").read_bytes(), b"seed")
+                preview = dispatch("reset", session=session, wait_ms=0)
+                self.assertEqual(preview["status"], "preview", preview)
+                self.assertNotIn("jobId", preview)
+                conflict = dispatch("reset", confirm=True, **request)
+                self.assertEqual(conflict["error"]["code"], "request_conflict")
+                reset = dispatch("reset", session=session, confirm=True, wait_ms=0, request_id="reset-one")
+                reset = dispatch("data-status", session=session, job=reset["jobId"], wait_ms=10000)
+                self.assertEqual((reset["status"], reset["jobStatus"]), ("reset", "complete"), reset)
+                self.assertFalse(scratch.exists())
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
     def test_abandon_archives_the_session_and_retains_ownership_for_cleanup(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

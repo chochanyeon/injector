@@ -120,7 +120,8 @@ def _request(operation, body=None, *, record=None):
     if (type(record.get("port")) is not int or not 0 < record["port"] <= 65535
             or not isinstance(record.get("token"), str) or not record["token"]):
         raise SandboxError("broker_unavailable", "the live sandbox broker record has no usable endpoint")
-    url = f"http://127.0.0.1:{record['port']}/{operation}"
+    route = "session-" + operation if operation in ("stop", "reset") and body and "session" in body else operation
+    url = f"http://127.0.0.1:{record['port']}/{route}"
     request = Request(url, json.dumps(body or {}).encode("utf-8"),
                       headers={"Authorization": "Bearer " + record["token"], "Content-Type": "application/json"})
     try:
@@ -128,7 +129,7 @@ def _request(operation, body=None, *, record=None):
             2 if operation == "health" else 6)
         if (body or {}).get("wait_ms"):
             timeout = 40  # Allow for launch, a bounded wait and a final health probe.
-        if operation in ("snapshot", "restore", "snapshot-delete") and (body or {}).get("wait_ms") is None:
+        if (operation in ("snapshot", "restore", "snapshot-delete") or route in ("session-stop", "session-reset")) and (body or {}).get("wait_ms") is None:
             timeout = 3600
         with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             return json.load(response)
@@ -192,7 +193,7 @@ def broker_health():
 
 
 def mcp_launch(operation, scope, **options):
-    if options.get("wait_ms") == 0 and operation not in ("snapshot", "restore", "snapshot-delete"):
+    if options.get("wait_ms") == 0 and operation not in ("snapshot", "restore", "snapshot-delete", "stop", "reset"):
         options.pop("wait_ms")  # Keep immediate launches compatible with older brokers.
     if options.get("jobs") is None:
         options.pop("jobs", None)
@@ -278,7 +279,7 @@ def _serve_locked(owner):
                 result = {"status": "stopped"}
             elif self.path == "/health":
                 result = _public_status("running", record)
-            elif self.path in ("/start", "/reuse", "/check", "/restart", "/restart-target", "/list", "/doctor", "/snapshot", "/restore", "/snapshot-delete",
+            elif self.path in ("/start", "/reuse", "/check", "/restart", "/restart-target", "/list", "/doctor", "/snapshot", "/restore", "/snapshot-delete", "/session-stop", "/session-reset",
                                "/change-start", "/change-plan", "/change-doctor", "/change-status", "/change-gate"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
@@ -308,7 +309,8 @@ def _serve_locked(owner):
                         except (OSError, ValueError, subprocess.SubprocessError) as error:
                             result = blocked_result(error)
                     else:
-                        result = dispatch(self.path[1:], **data)
+                        operation = self.path[1:].removeprefix("session-")
+                        result = dispatch(operation, **data)
                 except (TypeError, ValueError):
                     self.send_error(400)
                     return

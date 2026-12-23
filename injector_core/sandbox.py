@@ -331,6 +331,23 @@ def _status(session, inspection=None, *, probe=False, manifest=None):
     state = {key: value for key, value in session.state.items()
              if key not in ("worker", "engine", "anonymousVolumes", "projects", "planFingerprint")}
     state.setdefault("attempt", 1)
+    if state.get("dataJob") and state.get("dataJobOperation") in ("stop", "reset"):
+        from . import sandbox_data_jobs
+
+        try:
+            job = sandbox_data_jobs.status(session)
+        except (OSError, RegistryError, ValueError) as error:
+            state.setdefault("issues", []).append(_diagnostic(error, "unknown_data_job"))
+        else:
+            state["dataJobStatus"] = job["jobStatus"]
+            if job["jobStatus"] in sandbox_data_jobs.PENDING:
+                state.update(status="stopping" if job["dataOperation"] == "stop" else "resetting",
+                             nextAction=job["nextAction"])
+                return state
+            if job["jobStatus"] in ("interrupted", "failed"):
+                state.update(status="cleanup_failed", error=job.get("error", {"code": "cleanup_failed", "message": "inspect owned resources before retrying cleanup"}),
+                             nextAction={"tool": "sandbox_doctor", "arguments": {"session": session.id}})
+                return state
     if state.get("archivedAt") is not None:
         return {**state, "recordedStatus": state["status"], "status": "archived"}
     if state["status"] in STARTING:
@@ -480,6 +497,8 @@ def _variant_info(variant):
 def capabilities(registry=None, project=None, target=None, profile=None, variant=None, compact=False):
     result = {"variantSyntax": "NODE=VARIANT", "launchJobs": {"default": DEFAULT_JOBS, "min": 1, "max": 16},
               "reuse": {"operation": "reuse", "scope": "target-only"},
+              "cleanupJobs": {"operations": ["stop", "reset"], "backgroundWaitMaxMs": 20000,
+                              "statusOperation": "data-status", "resetRequiresConfirmation": True},
               "storage": {"measurement": "logical-local-file-bytes", "pruneOperation": "prune-logs",
                           "pruneRequiresStop": True, "pruneRequiresPreviewToken": True},
               "dataSnapshots": {"capture": "stopped", "restore": ["stopped", "reset"],
@@ -569,6 +588,10 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
 
 def _begin(session, mode, launch_source):
     _require_idle_data(session)
+    if session.state.get("dataJobOperation") in ("stop", "reset"):
+        from . import sandbox_data_jobs
+
+        sandbox_data_jobs.require_cleanup_resolved(session)
     if session.state.get("restorePending"):
         raise SandboxError("restore_pending", "finish or roll back the pending data restore before launching")
     if "status" in session.state:
@@ -930,7 +953,7 @@ def status(session, wait_ms=0, compact=False):
             result = _status(session, probe=True)
     if latest := _latest_verification(session):
         result["verification"] = latest
-    if session.state.get("dataJob"):
+    if session.state.get("dataJob") and "dataJobStatus" not in result:
         from . import sandbox_data_jobs
 
         try:
@@ -1344,83 +1367,99 @@ def cleanup(session, *, reset=False, preview=False):
         _require_idle_data(session)
         if session.state["status"] in STARTING and _worker_alive(session.state):
             raise SandboxError("busy", "cancel startup and wait for rollback before stopping or resetting")
-        restore_work = sandbox_snapshots.restore_workspace(session)
-        if session.state["status"] == "reset" and not preview and not session.state.get("restorePending") and not restore_work.exists():
-            return {"status": "reset", "errors": []}
-        active = runtime._session(session.directory) or {}
-        if active and active["id"] != session.id:
-            raise SandboxError("manifest_identity_mismatch", "manifest identity does not match this sandbox")
-        engine = session.state.get("engine") or active.get("containerIdentity")
-        if engine is not None and runtime._podman_identity() != engine:
-            raise SandboxError("engine_changed", "select the original Podman connection")
-        objects = _reset_resources(session) if reset and engine else {"volumes": [], "networks": []}
-        storage = session.directory / "data"
-        runtime._artifact_path(session.directory, storage)
-        spring = list(_spring_directories(session)) if reset else []
-        orphans = []
-        if engine:
-            expected = {item["node"] for item in active.get("resources", []) if item["type"] == "compose"}
-            ids = runtime._containers("io.injector.session=" + session.id)
-            orphans = [item["Id"] for item in runtime._podman_inspect(ids)
-                       if item["Config"]["Labels"].get("io.injector.node") not in expected]
-        if preview:
-            return {"status": "preview", "resources": [item["node"] for item in active.get("resources", [])],
-                    "orphanedContainers": orphans, "scratch": str(storage) if storage.is_dir() else None,
-                    "springDirectories": [str(path) for _, path in spring],
-                    "restoreStaging": str(restore_work) if restore_work.exists() else None,
-                    "snapshotsRetained": [item["snapshotId"] for item in sandbox_snapshots.snapshots(session)["snapshots"]],
-                    **objects}
+        result = _cleanup_locked(session, reset=reset, preview=preview)
+        if not preview and result["status"] in ("stopped", "reset") and session.state.get("dataJobOperation") in ("stop", "reset"):
+            # The synchronous retry supersedes the previous cleanup job. Its saved result remains addressable by ID.
+            session.state.pop("dataJob", None)
+            session.state.pop("dataJobOperation", None)
+            session.update()
+        return result
+
+
+def _cleanup_locked(session, *, reset=False, preview=False, progress=lambda event: None):
+    progress({"phase": "inspect-owned-resources"})
+    restore_work = sandbox_snapshots.restore_workspace(session)
+    if session.state["status"] == "reset" and not preview and not session.state.get("restorePending") and not restore_work.exists():
+        return {"status": "reset", "errors": []}
+    active = runtime._session(session.directory) or {}
+    if active and active["id"] != session.id:
+        raise SandboxError("manifest_identity_mismatch", "manifest identity does not match this sandbox")
+    engine = session.state.get("engine") or active.get("containerIdentity")
+    if engine is not None and runtime._podman_identity() != engine:
+        raise SandboxError("engine_changed", "select the original Podman connection")
+    objects = _reset_resources(session) if reset and engine else {"volumes": [], "networks": []}
+    storage = session.directory / "data"
+    runtime._artifact_path(session.directory, storage)
+    spring = list(_spring_directories(session)) if reset else []
+    orphans = []
+    if engine:
+        expected = {item["node"] for item in active.get("resources", []) if item["type"] == "compose"}
+        ids = runtime._containers("io.injector.session=" + session.id)
+        orphans = [item["Id"] for item in runtime._podman_inspect(ids)
+                   if item["Config"]["Labels"].get("io.injector.node") not in expected]
+    if preview:
+        return {"status": "preview", "resources": [item["node"] for item in active.get("resources", [])],
+                "orphanedContainers": orphans, "scratch": str(storage) if storage.is_dir() else None,
+                "springDirectories": [str(path) for _, path in spring],
+                "restoreStaging": str(restore_work) if restore_work.exists() else None,
+                "snapshotsRetained": [item["snapshotId"] for item in sandbox_snapshots.snapshots(session)["snapshots"]],
+                **objects}
+    try:
+        if engine and not session.state.get("engine"):
+            session.set_engine(engine)
+        def stopping(event):
+            session.emit(event)
+            progress(event)
+
+        runtime._stop(session.directory, stopping)
+        if orphans:
+            runtime._podman(["rm", "-f", *orphans])
+    except (RegistryError, OSError, psutil.Error) as error:
+        failures = [{"kind": "workload", "message": str(error)}]
+        session.update(status="cleanup_failed", cleanupErrors=failures)
+        return {"status": "cleanup_failed", "errors": failures}
+    failures = []
+    progress({"phase": "remove-owned-data" if reset else "finalize-stop"})
+    if reset and storage.is_dir():
         try:
-            if engine and not session.state.get("engine"):
-                session.set_engine(engine)
-            runtime._stop(session.directory, session.emit)
-            if orphans:
-                runtime._podman(["rm", "-f", *orphans])
-        except (RegistryError, OSError, psutil.Error) as error:
-            failures = [{"kind": "workload", "message": str(error)}]
-            session.update(status="cleanup_failed", cleanupErrors=failures)
-            return {"status": "cleanup_failed", "errors": failures}
-        failures = []
-        if reset and storage.is_dir():
+            shutil.rmtree(storage)
+        except OSError:
+            failures.append({"resource": str(storage), "kind": "scratch", "message": "scratch removal failed"})
+    if reset and restore_work.is_dir():
+        try:
+            shutil.rmtree(restore_work)
+        except OSError:
+            failures.append({"resource": str(restore_work), "kind": "restore_staging", "message": "restore staging removal failed"})
+    if reset:
+        for attempt, configs in spring:
             try:
-                shutil.rmtree(storage)
+                shutil.rmtree(configs)
             except OSError:
-                failures.append({"resource": str(storage), "kind": "scratch", "message": "scratch removal failed"})
-        if reset and restore_work.is_dir():
+                failures.append({"kind": "spring_config", "attempt": attempt,
+                                 "message": "Spring configuration removal failed"})
+        if not any(item["kind"] == "spring_config" for item in failures):
+            session.state.pop("springConfigs", None)
+    for kind, names in objects.items():
+        command = "volume" if kind == "volumes" else "network"
+        for name in names:
             try:
-                shutil.rmtree(restore_work)
-            except OSError:
-                failures.append({"resource": str(restore_work), "kind": "restore_staging", "message": "restore staging removal failed"})
-        if reset:
-            for attempt, configs in spring:
-                try:
-                    shutil.rmtree(configs)
-                except OSError:
-                    failures.append({"kind": "spring_config", "attempt": attempt,
-                                     "message": "Spring configuration removal failed"})
-            if not any(item["kind"] == "spring_config" for item in failures):
-                session.state.pop("springConfigs", None)
-        for kind, names in objects.items():
-            command = "volume" if kind == "volumes" else "network"
-            for name in names:
-                try:
-                    runtime._podman([command, "rm", name])
-                except RegistryError as error:
-                    failures.append({"resource": name, "kind": kind, "message": str(error)})
-        if reset and engine:
-            remaining = _reset_resources(session)
-            if any(remaining.values()) and not failures:
-                failures.append({"code": "resources_remain", **remaining})
-        state = "cleanup_failed" if failures else "reset" if reset else "stopped"
-        if state == "reset":
-            session.state.pop("restorePending", None)
-        for node in session.state["nodes"].values():
-            if node["runner"] in ("alias", "group"):
-                node["phase"] = "stopped"
-        session.state.pop("error", None)
-        session.state.pop("waitingForPort", None)
-        session.update(status=state, cleanupErrors=failures)
-        return {"status": state, "errors": failures}
+                runtime._podman([command, "rm", name])
+            except RegistryError as error:
+                failures.append({"resource": name, "kind": kind, "message": str(error)})
+    if reset and engine:
+        remaining = _reset_resources(session)
+        if any(remaining.values()) and not failures:
+            failures.append({"code": "resources_remain", **remaining})
+    state = "cleanup_failed" if failures else "reset" if reset else "stopped"
+    if state == "reset":
+        session.state.pop("restorePending", None)
+    for node in session.state["nodes"].values():
+        if node["runner"] in ("alias", "group"):
+            node["phase"] = "stopped"
+    session.state.pop("error", None)
+    session.state.pop("waitingForPort", None)
+    session.update(status=state, cleanupErrors=failures)
+    return {"status": state, "errors": failures}
 
 
 def _require_idle_data(session):
@@ -1428,6 +1467,14 @@ def _require_idle_data(session):
         from . import sandbox_data_jobs
 
         sandbox_data_jobs.require_idle(session)
+
+
+def cleanup_action(session, operation, *, wait_ms=None, request_id=None):
+    if wait_ms is not None or request_id is not None:
+        from . import sandbox_data_jobs
+
+        return sandbox_data_jobs.submit(session, operation, {}, request_id=request_id, wait_ms=wait_ms or 0)
+    return cleanup(session, reset=operation == "reset")
 
 
 def _execute_snapshot_action(session, operation, *, progress=lambda event: None, **options):
@@ -1457,6 +1504,10 @@ def snapshot_action(session, operation, *, wait_ms=None, request_id=None, **opti
     with runtime._lock(session.directory):
         current = _session(session.id)
         _require_idle_data(current)
+        if operation == "snapshot" or options.get("confirm"):
+            from . import sandbox_data_jobs
+
+            sandbox_data_jobs.require_cleanup_resolved(current)
         return _execute_snapshot_action(current, operation, **options)
 
 
@@ -1507,14 +1558,17 @@ def dispatch(operation, *, scope=None, **options):
             elif operation == "verifications":
                 result = verifications(session, **options)
             elif operation == "stop":
-                result = _archive_session(session) if options.get("abandon") else cleanup(session)
+                result = _archive_session(session) if options.pop("abandon", False) else cleanup_action(session, operation, **options)
             elif operation == "reset":
                 confirm, preview = options.get("confirm", False), options.get("preview")
                 if preview is False and confirm is not True:
                     raise SandboxError("confirmation_required", "RESET requires explicit confirmation")
                 if preview is True and confirm is True:
                     raise SandboxError("conflicting_reset_options", "choose preview or confirmation")
-                result = cleanup(session, reset=True, preview=confirm is not True)
+                if confirm is True:
+                    result = cleanup_action(session, operation, wait_ms=options.get("wait_ms"), request_id=options.get("request_id"))
+                else:
+                    result = cleanup(session, reset=True, preview=True)
             elif operation in ("restart", "restart-target"):
                 result = restart(session, target_only=operation == "restart-target", **options)
             elif operation == "cancel":
@@ -1642,6 +1696,9 @@ def argument_parser():
         if operation in ("snapshot", "restore", "snapshot-delete"):
             command.add_argument("--wait-ms", type=int, help="submit a durable job and wait up to 20000 ms")
             command.add_argument("--request-id", help="idempotency key for a durable data operation")
+        if operation in ("stop", "reset"):
+            command.add_argument("--wait-ms", type=int, help="submit durable cleanup and wait up to 20000 ms")
+            command.add_argument("--request-id", help="idempotency key for durable cleanup")
     return parser
 
 

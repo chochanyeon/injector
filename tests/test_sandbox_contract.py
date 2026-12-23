@@ -192,6 +192,39 @@ class SandboxContractTests(unittest.TestCase):
                                                  confirm=True)["status"], "deleted")
                 self.assertFalse(stage.exists())
 
+    def test_pending_and_interrupted_cleanup_status_are_not_reported_ready(self):
+        from injector_core import sandbox_data_jobs
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.directory.mkdir(parents=True)
+            job = "b" * 32
+            session.state = {"sessionId": session.id, "status": "ready", "nodes": {},
+                             "dataJob": job, "dataJobOperation": "reset", "input": {
+                                 "project": folder, "registry": str(Path(folder) / "registry.json"), "target": "main"}}
+            session.update()
+            sandbox_data_jobs._directory(session, job).mkdir(parents=True)
+            sandbox_data_jobs._write(session, {"sessionId": session.id, "jobId": job, "operation": "reset",
+                                               "createdAt": 1, "status": "running", "options": {},
+                                               "worker": {"pid": 123, "createdAt": 1}})
+            with patch.object(sandbox, "_worker_alive", return_value=True):
+                status = sandbox.dispatch("status", session=session.id, compact=True)
+                self.assertEqual(status["status"], "resetting", status)
+                self.assertEqual(status["nextAction"]["arguments"]["job"], job)
+                blocked = sandbox.dispatch("restart", session=session.id)
+                self.assertEqual(blocked["error"]["code"], "data_operation_busy")
+            with patch.object(sandbox, "_worker_alive", return_value=False):
+                status = sandbox.dispatch("status", session=session.id, compact=True)
+                self.assertEqual(status["status"], "cleanup_failed", status)
+                self.assertEqual(status["error"]["code"], "data_worker_exited")
+                blocked = sandbox.dispatch("restart", session=session.id)
+                self.assertEqual(blocked["error"]["code"], "cleanup_pending", blocked)
+                blocked = sandbox.dispatch("snapshot", session=session.id, wait_ms=0)
+                self.assertEqual(blocked["error"]["code"], "cleanup_pending", blocked)
+                recovered = sandbox.dispatch("reset", session=session.id, confirm=True)
+                self.assertEqual(recovered["status"], "reset", recovered)
+                self.assertEqual(sandbox.dispatch("data-status", session=session.id, job=job)["jobStatus"], "interrupted")
+                self.assertEqual(sandbox.dispatch("status", session=session.id, compact=True)["status"], "reset")
+
     def test_documented_sandbox_commands_parse_in_both_languages(self):
         for name in ("agent-runtime.md", "devin.md", "work-items/T-600.md"):
             english = ROOT / "docs" / name

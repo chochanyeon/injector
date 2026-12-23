@@ -228,14 +228,18 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return await asyncio.to_thread(call, "verifications", session=session, run=run, wait_ms=wait_ms)
 
     @server.tool()
-    def sandbox_stop(session: str, abandon: bool = False) -> dict[str, Any]:
-        """Stop workloads, or archive the session with abandon=true and retain resource ownership."""
-        return call("stop", session=session, **({"abandon": True} if abandon else {}))
+    async def sandbox_stop(session: str, abandon: bool = False, wait_ms: int = 10000,
+                           request_id: str | None = None) -> dict[str, Any]:
+        """Stop workloads with a durable job. Follow nextAction while pending, or archive with abandon=true."""
+        return await asyncio.to_thread(call, "stop", session=session, abandon=abandon, broker=not abandon,
+                                       wait_ms=wait_ms, request_id=request_id)
 
     @server.tool()
-    def sandbox_reset(session: str, confirm: bool = False, preview: bool | None = None) -> dict[str, Any]:
-        """Preview session-owned state by default. Use confirm=true to apply the reset."""
-        return call("reset", session=session, confirm=confirm, preview=preview)
+    async def sandbox_reset(session: str, confirm: bool = False, preview: bool | None = None,
+                            wait_ms: int = 10000, request_id: str | None = None) -> dict[str, Any]:
+        """Preview session-owned state by default. Confirm to start a durable reset and follow nextAction."""
+        return await asyncio.to_thread(call, "reset", session=session, confirm=confirm, preview=preview,
+                                       broker=confirm, wait_ms=wait_ms, request_id=request_id)
 
     @server.tool()
     async def sandbox_snapshot(session: str, name: str | None = None, wait_ms: int = 10000,

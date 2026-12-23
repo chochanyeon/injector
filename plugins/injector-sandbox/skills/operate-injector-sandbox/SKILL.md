@@ -21,6 +21,8 @@ Search recent masked output with `sandbox_logs(session, contains="exception", ta
 
 Check local usage with `sandbox_storage` before cleanup. Preserve evidence needed for the current task. To remove node logs, stop the session, call `sandbox_prune_logs(session)`, and apply only with explicit confirmation and its `previewToken`. Begin a fresh cursor after pruning. The local measurement excludes Podman VM storage.
 
+STOP and confirmed RESET are durable MCP jobs. While pending, follow `nextAction` to `sandbox_data_status` using the job ID. Reconnect with the same ID. On interrupted cleanup, inspect ownership and submit a fresh cleanup request before restarting.
+
 Use compact status fields `focusNode`, `dependencyPath` and `focusHealth` to choose the first dependency to inspect. Check `slowestNodes` to distinguish a build delay from a readiness delay.
 
 Independent dependencies start with four launch jobs by default. Set `jobs=1` for serial execution. After target-only changes, call `sandbox_reuse` with the same selection and `wait_ms=10000`. Changed dependency configuration or unhealthy dependencies require a full restart. Use explicit session IDs when `reuseCandidates` contains multiple matches.
