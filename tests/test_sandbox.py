@@ -129,6 +129,42 @@ class SandboxTests(unittest.TestCase):
             finally:
                 dispatch("reset", session=session, confirm=True)
 
+    def test_reuse_allows_target_environment_reference_but_checks_other_inherited_and_declared_values(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            data["nodes"][0]["variants"]["local"]["env"]["PROBE_VALUE"] = {"fromEnv": "FIXTURE_TARGET_VALUE"}
+            write_registry(root, data)
+            inputs = {"registry": str(root / "registry.json"), "target": "main", "wait_ms": 15000}
+            with patch.dict(os.environ, {"FIXTURE_TARGET_VALUE": "initial-private-value", "FIXTURE_AMBIENT": "stable"}):
+                started = dispatch("start", **inputs)
+            session = started["sessionId"]
+            directory = Session(session).directory
+            try:
+                self.assertEqual(started["status"], "ready", started)
+                original = runtime._session(directory)
+                with patch.dict(os.environ, {"FIXTURE_TARGET_VALUE": "updated-private-value", "FIXTURE_AMBIENT": "stable"}):
+                    refreshed = dispatch("restart-target", session=session, wait_ms=15000)
+                self.assertEqual(refreshed["status"], "ready", refreshed)
+                current = runtime._session(directory)
+                self.assertEqual(original["resources"][0], current["resources"][0])
+                self.assertNotIn("updated-private-value", json.dumps(current))
+                with patch.dict(os.environ, {"FIXTURE_TARGET_VALUE": "updated-private-value", "FIXTURE_AMBIENT": "changed"}):
+                    blocked = dispatch("restart-target", session=session, wait_ms=15000)
+                self.assertEqual(blocked["error"]["code"], "dependency_environment_changed", blocked)
+                self.assertEqual(blocked["nextAction"]["tool"], "sandbox_restart")
+                self.assertEqual(runtime._session(directory), current)
+                data["nodes"][1]["variants"]["local"]["env"] = {"PROBE_VALUE": {"fromEnv": "FIXTURE_TARGET_VALUE"}}
+                write_registry(root, data)
+                with patch.dict(os.environ, {"FIXTURE_TARGET_VALUE": "updated-private-value", "FIXTURE_AMBIENT": "stable"}):
+                    restarted = dispatch("restart", session=session, wait_ms=15000)
+                self.assertEqual(restarted["status"], "ready", restarted)
+                with patch.dict(os.environ, {"FIXTURE_TARGET_VALUE": "changed-dependency-value", "FIXTURE_AMBIENT": "stable"}):
+                    blocked = dispatch("restart-target", session=session, wait_ms=15000)
+                self.assertEqual(blocked["error"]["code"], "dependency_settings_changed", blocked)
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
     def test_scratch_snapshot_restores_exact_data_and_recovers_after_reset(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -203,6 +239,40 @@ class SandboxTests(unittest.TestCase):
                 self.assertEqual(dispatch("snapshot-delete", session=session, snapshot=saved)["status"], "preview")
                 self.assertTrue(snapshot_file.exists())
                 self.assertEqual(dispatch("snapshot-delete", session=session, snapshot=saved, confirm=True)["status"], "deleted")
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
+    def test_data_jobs_resume_by_id_and_preserve_request_idempotency(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            fixture(root)
+            started = dispatch("start", registry=str(root / "registry.json"), target="main", wait_ms=15000)
+            session = started["sessionId"]
+            scratch = Session(session).directory / "data" / "main"
+            try:
+                self.assertEqual(started["status"], "ready", started)
+                self.assertEqual(dispatch("stop", session=session)["status"], "stopped")
+                (scratch / "record").write_bytes(b"first")
+                request = {"session": session, "name": "seed", "wait_ms": 0, "request_id": "capture"}
+                submitted = dispatch("snapshot", **request)
+                job = submitted["jobId"]
+                repeated = dispatch("snapshot", **request)
+                self.assertEqual(repeated["jobId"], job)
+                conflict = dispatch("snapshot", **{**request, "name": "other"})
+                self.assertEqual(conflict["error"]["code"], "request_conflict")
+                saved = dispatch("data-status", session=session, job=job, wait_ms=10000)
+                self.assertEqual((saved["status"], saved["jobStatus"]), ("captured", "complete"), saved)
+                self.assertEqual(saved["progress"], {"phase": "capture-scratch"})
+                self.assertGreaterEqual(saved["elapsedMs"], 0)
+                self.assertEqual(dispatch("snapshot", **request)["snapshotId"], saved["snapshotId"])
+                (scratch / "record").write_bytes(b"changed")
+                restoring = dispatch("restore", session=session, snapshot=saved["snapshotId"], confirm=True,
+                                     wait_ms=0, request_id="restore")
+                applied = dispatch("data-status", session=session, job=restoring["jobId"], wait_ms=10000)
+                self.assertEqual((applied["status"], applied["jobStatus"]), ("restored", "complete"), applied)
+                self.assertEqual((scratch / "record").read_bytes(), b"first")
+                self.assertEqual(dispatch("status", session=session, compact=True)["dataJobStatus"], "complete")
+                self.assertEqual(dispatch("restart", session=session, wait_ms=15000)["status"], "ready")
             finally:
                 dispatch("reset", session=session, confirm=True)
 

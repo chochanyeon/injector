@@ -43,6 +43,8 @@ The scheduler starts ready dependency nodes with up to four jobs. Set `--jobs 1`
 
 After target-only edits, use `sandbox reuse` or `sandbox_reuse(target=..., wait_ms=10000)`. The same registry, checkout, target, profile, variants and scenario select the warm session. A stopped match resumes with preserved data. An active match refreshes its target when dependency configuration and live health permit. Use a full restart after changing dependency sources or fixtures, or when the dependency signature is missing. If multiple sessions match, select the intended ID from `reuseCandidates` and use restart-target.
 
+The dependency signature checks declared effective settings and inherited environment changes. A changed environment reference explicitly consumed by the target can be reused when it leaves dependency settings and Compose configuration identical. Protected launch variables such as PATH, JAVA_HOME, Gradle, Spring and Podman settings remain checked. Declare shared environment inputs in every consuming dependency. Sessions recorded by the earlier signature format require one full restart.
+
 ```text
 python <injector>/injector.py sandbox reuse --registry <file> --project <checkout> --target <app> --profile <profile> --jobs 4 --wait-ms 10000
 python <injector>/injector.py sandbox stop --session <id>
@@ -56,6 +58,18 @@ python <injector>/injector.py sandbox snapshot-delete --session <id> --snapshot 
 ```
 
 Stop the session before capturing an offline snapshot of named local volumes and managed scratch. Anonymous volumes, arbitrary host paths, container writable layers and external databases are outside this storage contract. MCP exposes `sandbox_snapshot`, `sandbox_snapshots`, `sandbox_restore` and `sandbox_snapshot_delete`. Confirm a restore preview to validate checksums, save a recovery snapshot and replace current data. If interrupted, list snapshots and restore the pending target or its recovery snapshot before launching again. RESET retains snapshots, and confirmed restore revives a reset session as stopped. Snapshot data can include secrets and consume significant disk space. Keep it local and explicitly delete unwanted snapshots.
+
+MCP data mutations submit a background job and wait up to ten seconds by default. CLI uses synchronous execution when the wait and request ID are omitted. Use `--wait-ms` for a bounded wait on an independent worker. Preserve the job ID and follow `nextAction` with `sandbox_data_status` while queued or running. `progress` identifies the current export, checksum, backup, import or scratch phase. Repeating the same request ID and arguments returns the existing job. An interrupted job requires review of its recorded result and pending restore before submitting a new request ID.
+
+Interrupted captures may leave an incomplete archive. `sandbox snapshots` lists these IDs in `incompleteCaptures`. After the worker exits, preview and confirm snapshot deletion to remove an unwanted incomplete archive.
+
+Podman volume export archives omit the volume root directory metadata. Injector records and restores its numeric owner, group and permissions separately using a short-lived, network-disabled BusyBox helper container. The default image is `docker.io/library/busybox:1.37.0`. For a restricted registry environment, set `INJECTOR_SNAPSHOT_HELPER_IMAGE` to an accessible compatible image in the CLI or broker environment. Earlier snapshot manifests report `rootMetadataComplete: false`. Restore previews identify those volumes under `legacyRootMetadataMissing`. Restoration preserves an available current root record for that legacy volume, otherwise the newly created volume uses its default root metadata.
+
+```text
+python <injector>/injector.py sandbox snapshot --session <id> --name seed --wait-ms 10000 --request-id <request-id>
+python <injector>/injector.py sandbox data-status --session <id> --job <job-id> --wait-ms 10000
+python <injector>/injector.py sandbox restore --session <id> --snapshot <snapshot-id> --confirm --wait-ms 10000 --request-id <restore-request-id>
+```
 
 ## Inspect Spring placeholders before boot
 

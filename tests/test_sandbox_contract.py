@@ -109,6 +109,63 @@ class MCPConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SandboxContractTests(unittest.TestCase):
+    def test_legacy_snapshot_preview_discloses_missing_root_permissions(self):
+        from injector_core import sandbox_snapshots
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"status": "stopped", "projects": ["owned"], "engine": "test-engine"}
+            snapshot = "b" * 32
+            path = sandbox_snapshots._path(session, snapshot)
+            path.mkdir(parents=True)
+            volume = {"name": "owned_data", "labels": {"com.docker.compose.project": "owned"},
+                      "sha256": "0" * 64, "bytes": 0}
+            (path / "snapshot.json").write_text(json.dumps({
+                "schemaVersion": 1, "sessionId": session.id, "snapshotId": snapshot, "engine": "test-engine",
+                "createdAt": 1, "attempt": 1, "volumes": [volume], "scratch": None
+            }), encoding="utf-8")
+            with (patch.object(sandbox_snapshots, "_storage", return_value=[volume]),
+                  patch.object(runtime, "_podman", return_value="owned_data") as podman):
+                preview = sandbox_snapshots.restore(session, None, snapshot)
+                podman.assert_called_once_with(["volume", "ls", "-q"])
+            self.assertEqual(preview["legacyRootMetadataMissing"], ["owned_data"])
+            self.assertFalse(sandbox_snapshots.snapshots(session)["snapshots"][0]["rootMetadataComplete"])
+
+    def test_active_data_job_blocks_lifecycle_mutations_and_reports_recovery(self):
+        from injector_core import sandbox_data_jobs
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.directory.mkdir(parents=True)
+            job = "b" * 32
+            session.state = {"sessionId": session.id, "status": "stopped", "nodes": {},
+                             "dataJob": job, "input": {"project": folder, "registry": str(Path(folder) / "registry.json"),
+                                                       "target": "main"}}
+            session.update()
+            sandbox_data_jobs._directory(session, job).mkdir(parents=True)
+            sandbox_data_jobs._write(session, {"sessionId": session.id, "jobId": job, "operation": "snapshot",
+                                               "createdAt": 1, "status": "running", "options": {},
+                                               "worker": {"pid": 123, "createdAt": 1}})
+            with patch.object(sandbox, "_worker_alive", return_value=True):
+                for operation, options in (("restart", {}), ("reset", {"confirm": True}), ("snapshot", {})):
+                    result = sandbox.dispatch(operation, session=session.id, **options)
+                    self.assertEqual((result["error"]["code"], result["error"]["jobId"]),
+                                     ("data_operation_busy", job))
+                    self.assertEqual(result["nextAction"]["arguments"]["job"], job)
+                status = sandbox.dispatch("status", session=session.id, compact=True)
+                self.assertEqual(status["nextAction"]["arguments"]["job"], job)
+            with patch.object(sandbox, "_worker_alive", return_value=False):
+                self.assertEqual(sandbox_data_jobs.status(session, job)["jobStatus"], "interrupted")
+                sandbox_data_jobs.require_idle(session)
+                incomplete = "c" * 32
+                stage = session.directory / "snapshots" / (".creating-" + incomplete)
+                stage.mkdir(parents=True)
+                (stage / "volume-0.tar").write_bytes(b"incomplete")
+                self.assertEqual(sandbox.dispatch("snapshots", session=session.id)["incompleteCaptures"], [incomplete])
+                self.assertTrue(sandbox.dispatch("snapshot-delete", session=session.id, snapshot=incomplete)["incomplete"])
+                self.assertTrue(stage.exists())
+                self.assertEqual(sandbox.dispatch("snapshot-delete", session=session.id, snapshot=incomplete,
+                                                 confirm=True)["status"], "deleted")
+                self.assertFalse(stage.exists())
+
     def test_documented_sandbox_commands_parse_in_both_languages(self):
         for name in ("agent-runtime.md", "devin.md", "work-items/T-600.md"):
             english = ROOT / "docs" / name

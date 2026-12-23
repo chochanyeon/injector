@@ -28,12 +28,16 @@ REMEDIATIONS = {
     "port_in_use": "Inspect any attributed sandbox and reuse it when it matches the task. Otherwise select another port.",
     "duplicate_host_port": "Assign separate ports to the managed nodes.",
     "dependency_settings_changed": "Use a full restart to apply changed dependency settings.",
+    "dependency_environment_changed": "Use the original inherited environment or perform a full restart.",
     "reuse_metadata_missing": "Use a full restart to record the dependency configuration for reuse.",
     "dependencies_not_ready": "Inspect dependency health and use a full restart if required.",
     "reuse_ambiguous": "Select one of the returned session IDs and restart its target explicitly.",
     "snapshot_requires_stop": "Stop the sandbox and wait for workloads to exit before changing saved data.",
     "snapshot_integrity": "Use an intact snapshot from sandbox_snapshots.",
+    "snapshot_helper_failed": "Check access to the BusyBox helper image or configure INJECTOR_SNAPSHOT_HELPER_IMAGE in the launch environment.",
     "restore_pending": "Read sandbox_snapshots and complete the pending restore or restore its recovery snapshot.",
+    "data_operation_busy": "Wait for the current data job with sandbox_data_status.",
+    "data_worker_start": "Inspect the data worker log and submit a new operation if recovery is required.",
     "invalid_wait": "Use wait_ms between 0 and 20000. Verification waits also need a run ID.",
     "scenario_rewire_required": "Restart the target with the intended HTTP observation scenario.",
     "broker_unavailable": "Read the broker diagnostic log and refresh the broker from the intended shell.",
@@ -44,6 +48,8 @@ REMEDIATIONS = {
 
 def _diagnostic(error, default):
     result = {"code": getattr(error, "code", default), "message": str(error)}
+    if getattr(error, "data_job", None):
+        result.update(jobId=error.data_job, sessionId=error.session_id)
     if isinstance(error, ExecutionRequirementError):
         if error.node is not None:
             result["node"] = error.node
@@ -78,7 +84,7 @@ def _dependency_path(nodes, target, focus):
 
 def _compact_status(result):
     keys = ("sessionId", "status", "attempt", "runtimeAttempt", "launchMode", "updatedAt", "waitingForPort",
-            "recordedStatus", "archivedAt", "jobs", "restorePending", "restoredSnapshot",
+            "recordedStatus", "archivedAt", "jobs", "restorePending", "restoredSnapshot", "dataJob", "dataJobStatus",
             "healthProbeDeferred", "diagnostics", "environmentEvidence", "nextAction")
     summary = {key: result[key] for key in keys if key in result}
     inputs = result["input"]
@@ -134,7 +140,10 @@ def _compact_status(result):
         if error.get("code") in REMEDIATIONS:
             summary["error"]["remediation"] = REMEDIATIONS[error["code"]]
     arguments = {"session": result["sessionId"]}
-    if result.get("restorePending"):
+    if result.get("dataJobStatus") in ("queued", "running"):
+        summary["nextAction"] = {"tool": "sandbox_data_status", "arguments": {
+            **arguments, "job": result["dataJob"], "wait_ms": 10000}}
+    elif result.get("restorePending") or (result.get("dataJobStatus") == "interrupted" and result["status"] in ("stopped", "reset")):
         summary["nextAction"] = {"tool": "sandbox_snapshots", "arguments": arguments}
     elif result["status"] in (*STARTING, "cancelling"):
         summary["nextAction"] = {"tool": "sandbox_status", "arguments": {**arguments, "wait_ms": 10000, "compact": True}}
@@ -152,7 +161,11 @@ def _compact_status(result):
                 summary["dependencyPath"] = path
             if node in health:
                 summary["focusHealth"] = health[node]
-        if error.get("code") in {"project_path", "launch_script_missing", "launch_artifact_missing", "gradle_wrapper_missing",
+        if error.get("code") in ("dependency_settings_changed", "dependency_environment_changed", "reuse_metadata_missing"):
+            summary["nextAction"] = {"tool": "sandbox_restart", "arguments": {**arguments, "wait_ms": 10000}}
+        elif error.get("code") == "dependencies_not_ready":
+            summary["nextAction"] = {"tool": "sandbox_doctor", "arguments": arguments}
+        elif error.get("code") in {"project_path", "launch_script_missing", "launch_artifact_missing", "gradle_wrapper_missing",
                                  "missing_environment", "executable_unavailable", "java_version_mismatch", "compose_configuration",
                                  "port_in_use", "invalid_plan"} and inputs.get("target"):
             preflight = {key: inputs[key] for key in ("project", "target", "profile", "scenario") if inputs.get(key) is not None}

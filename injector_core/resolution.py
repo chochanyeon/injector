@@ -22,6 +22,7 @@ class ResolvedSettings:
     spring_properties: dict = field(default_factory=dict, repr=False)
     secret_values: set = field(default_factory=set, repr=False)
     secret_keys: dict = field(default_factory=dict, repr=False)
+    environment_references: set = field(default_factory=set, repr=False)
 
     def jvm_arguments(self):
         return [*self.vm_options, *(f"-D{key}={value}" for key, value in self.vm_properties.items())]
@@ -251,6 +252,7 @@ def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=Fal
     environment = os.environ if environ is None else environ
     secrets = set()
     secret_keys = {}
+    environment_references = set()
     for channel, values in maps.items():
         explicit = set(variant.get("secretKeys", {}).get(channel, ()))
         marked = set()
@@ -258,6 +260,7 @@ def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=Fal
         for key, value in values.items():
             values[key], references = _resolve_value(value, environment, defer_spring_env and channel == "springProperties", secrets)
             if references:
+                environment_references.update(references)
                 origins[channel][key] += " via " + ", ".join(f"environment/{reference}" for reference in references)
             visited = set()
             masks = set(_marked_values(values[key], key, explicit, visited))
@@ -281,4 +284,4 @@ def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=Fal
             if leaf in maps["vmProperties"] or leaf.replace(".", "_").replace("-", "").upper() in maps["env"]:
                 raise RegistryError("Spring property conflicts with a VM property or environment key")
     return ResolvedSettings(node_id, name, maps["env"], options, maps["vmProperties"], origins, maps["springProperties"],
-                            secrets, secret_keys)
+                            secrets, secret_keys, environment_references)

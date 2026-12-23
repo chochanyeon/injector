@@ -128,7 +128,7 @@ def _request(operation, body=None, *, record=None):
             2 if operation == "health" else 6)
         if (body or {}).get("wait_ms"):
             timeout = 40  # Allow for launch, a bounded wait and a final health probe.
-        if operation in ("snapshot", "restore"):
+        if operation in ("snapshot", "restore", "snapshot-delete") and (body or {}).get("wait_ms") is None:
             timeout = 3600
         with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             return json.load(response)
@@ -192,7 +192,7 @@ def broker_health():
 
 
 def mcp_launch(operation, scope, **options):
-    if options.get("wait_ms") == 0:
+    if options.get("wait_ms") == 0 and operation not in ("snapshot", "restore", "snapshot-delete"):
         options.pop("wait_ms")  # Keep immediate launches compatible with older brokers.
     if options.get("jobs") is None:
         options.pop("jobs", None)
@@ -278,7 +278,7 @@ def _serve_locked(owner):
                 result = {"status": "stopped"}
             elif self.path == "/health":
                 result = _public_status("running", record)
-            elif self.path in ("/start", "/reuse", "/check", "/restart", "/restart-target", "/list", "/doctor", "/snapshot", "/restore",
+            elif self.path in ("/start", "/reuse", "/check", "/restart", "/restart-target", "/list", "/doctor", "/snapshot", "/restore", "/snapshot-delete",
                                "/change-start", "/change-plan", "/change-doctor", "/change-status", "/change-gate"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))

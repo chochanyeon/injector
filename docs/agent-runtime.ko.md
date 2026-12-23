@@ -43,6 +43,8 @@ stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로�
 
 대상만 수정했다면 `sandbox reuse` 또는 `sandbox_reuse(target=..., wait_ms=10000)`를 사용한다. 같은 registry, checkout, 대상, 프로필, variant와 시나리오로 세션을 선택한다. 정지 세션은 기존 데이터를 유지해 재개한다. 활성 세션은 의존성 설정과 준비 상태가 일치할 때 대상만 교체한다. 의존성 소스나 fixture를 변경했거나 서명이 없는 경우 전체 재시작을 한다. 여러 세션이 일치하면 `reuseCandidates`에서 ID를 골라 restart-target을 호출한다.
 
+의존성 서명은 선언된 실제 설정과 상속 환경 변경을 확인한다. 대상이 명시적으로 읽는 환경 참조의 값이 바뀌더라도 의존성 설정과 Compose 구성이 동일하면 재사용할 수 있다. PATH, JAVA_HOME, Gradle, Spring, Podman 등 실행 관련 변수는 계속 검사한다. 공유 환경 입력은 이를 사용하는 모든 의존성에 선언한다. 이전 형식의 서명을 가진 세션은 전체 재시작을 한 번 수행한다.
+
 ```text
 python <injector>/injector.py sandbox reuse --registry <file> --project <checkout> --target <app> --profile <profile> --jobs 4 --wait-ms 10000
 python <injector>/injector.py sandbox stop --session <id>
@@ -56,6 +58,18 @@ python <injector>/injector.py sandbox snapshot-delete --session <id> --snapshot 
 ```
 
 이름 있는 로컬 볼륨과 관리 작업 공간의 오프라인 스냅샷을 만들기 전에 세션을 정지한다. 익명 볼륨, 임의 호스트 경로, 컨테이너 쓰기 레이어 및 외부 DB는 지원 범위 밖이다. MCP에서는 `sandbox_snapshot`, `sandbox_snapshots`, `sandbox_restore`, `sandbox_snapshot_delete`를 사용한다. 복원 미리보기를 확인한 후 적용하면 체크섬을 검사하고 복구용 스냅샷을 저장한 다음 현재 데이터를 교체한다. 중단되면 스냅샷 목록에서 대기 중인 대상 또는 복구 ID로 복원을 완료한 다음 실행한다. RESET은 스냅샷을 보존하며 확인 후 복원하면 reset 세션을 stopped 상태로 되돌린다. 스냅샷에는 비밀값이 포함될 수 있고 저장 공간이 크게 늘어날 수 있다. 로컬에 보관하고 불필요한 스냅샷은 명시적으로 삭제한다.
+
+MCP 데이터 변경은 백그라운드 작업으로 접수해 기본 10초까지 대기한다. CLI는 대기 시간과 요청 ID를 생략하면 동기 실행한다. `--wait-ms`로 독립 워커의 결과를 지정한 시간까지 기다릴 수 있다. 작업 ID를 보관하고 queued 또는 running이면 `nextAction`의 `sandbox_data_status`로 이어 조회한다. `progress`에서 export, 체크섬 검사, 백업, import, 작업 공간 단계 중 현재 작업을 확인한다. 같은 요청 ID와 인자를 다시 전달하면 기존 작업을 반환한다. 작업이 중단되면 기록된 결과와 대기 중인 복원을 확인하고 새 요청 ID로 제출한다.
+
+중단된 저장 작업의 불완전한 파일은 `sandbox snapshots`의 `incompleteCaptures`에 ID가 나온다. 워커 종료 이후 삭제 미리보기와 확인으로 불필요한 파일을 정리할 수 있다.
+
+Podman volume export에는 볼륨 루트 폴더의 메타데이터가 빠진다. Injector는 네트워크를 끈 단기 BusyBox 보조 컨테이너로 루트의 숫자 소유자, 그룹, 권한을 별도로 기록하고 복원한다. 기본 이미지는 `docker.io/library/busybox:1.37.0`이다. 제한된 레지스트리 환경에서는 CLI 또는 브로커 환경의 `INJECTOR_SNAPSHOT_HELPER_IMAGE`에 접근 가능한 호환 이미지를 지정한다. 이전 스냅샷 매니페스트는 `rootMetadataComplete: false`로 표시한다. 복원 미리보기의 `legacyRootMetadataMissing`에서 해당 볼륨을 볼 수 있다. 이때 현재 루트 기록이 있으면 보존하고 없으면 새 볼륨의 기본 메타데이터를 사용한다.
+
+```text
+python <injector>/injector.py sandbox snapshot --session <id> --name seed --wait-ms 10000 --request-id <request-id>
+python <injector>/injector.py sandbox data-status --session <id> --job <job-id> --wait-ms 10000
+python <injector>/injector.py sandbox restore --session <id> --snapshot <snapshot-id> --confirm --wait-ms 10000 --request-id <restore-request-id>
+```
 
 ## 기동 전 Spring 플레이스홀더 조사
 

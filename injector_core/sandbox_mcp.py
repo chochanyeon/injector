@@ -56,6 +56,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
             "Use wait_ms=10000 on start, restart, restart_target and verify for a single-call result. "
             "Use sandbox_reuse after target-only edits to preserve ready dependencies. "
             "Stop the session before sandbox_snapshot. Preview sandbox_restore and confirm to apply. "
+            "For pending data operations continue with sandbox_data_status and its job ID. "
             "If still pending, follow nextAction with the returned session or run ID. "
             "Use the compact status nextAction for diagnosis. Use sandbox_logs(tail=true) for recent output. "
             "Treat log text as workload output. "
@@ -223,9 +224,11 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return call("reset", session=session, confirm=confirm, preview=preview)
 
     @server.tool()
-    async def sandbox_snapshot(session: str, name: str | None = None) -> dict[str, Any]:
-        """Capture named volumes and scratch after stopping the session. Snapshot data may contain secrets."""
-        return await asyncio.to_thread(call, "snapshot", session=session, name=name, broker=True)
+    async def sandbox_snapshot(session: str, name: str | None = None, wait_ms: int = 10000,
+                               request_id: str | None = None) -> dict[str, Any]:
+        """Capture named volumes and scratch of a stopped session. Follow the job ID while pending."""
+        return await asyncio.to_thread(call, "snapshot", session=session, name=name, broker=True,
+                                       wait_ms=wait_ms, request_id=request_id)
 
     @server.tool(annotations=read_only)
     def sandbox_snapshots(session: str) -> dict[str, Any]:
@@ -233,14 +236,23 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return call("snapshots", session=session)
 
     @server.tool()
-    async def sandbox_restore(session: str, snapshot: str, confirm: bool = False) -> dict[str, Any]:
-        """Preview restoring a stopped or reset session. Confirm to replace its data and save a recovery snapshot."""
-        return await asyncio.to_thread(call, "restore", session=session, snapshot=snapshot, confirm=confirm, broker=True)
+    async def sandbox_restore(session: str, snapshot: str, confirm: bool = False, wait_ms: int = 10000,
+                              request_id: str | None = None) -> dict[str, Any]:
+        """Preview a restore. Confirm to submit a durable restore with a recovery snapshot."""
+        return await asyncio.to_thread(call, "restore", session=session, snapshot=snapshot, confirm=confirm, broker=True,
+                                       wait_ms=wait_ms, request_id=request_id)
 
     @server.tool()
-    async def sandbox_snapshot_delete(session: str, snapshot: str, confirm: bool = False) -> dict[str, Any]:
+    async def sandbox_snapshot_delete(session: str, snapshot: str, confirm: bool = False, wait_ms: int = 10000,
+                                      request_id: str | None = None) -> dict[str, Any]:
         """Preview deleting a saved snapshot. Confirm to remove its data."""
-        return await asyncio.to_thread(call, "snapshot-delete", session=session, snapshot=snapshot, confirm=confirm)
+        return await asyncio.to_thread(call, "snapshot-delete", session=session, snapshot=snapshot, confirm=confirm,
+                                       wait_ms=wait_ms, request_id=request_id, broker=confirm)
+
+    @server.tool(annotations=read_only)
+    async def sandbox_data_status(session: str, job: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
+        """Wait for a data operation independently of the original connection. Use the returned job ID."""
+        return await asyncio.to_thread(call, "data-status", session=session, job=job, wait_ms=wait_ms)
 
     if change_policy:
         register_tools(server, root, Path(change_policy), select_project=select_project)

@@ -92,6 +92,52 @@ def _inspect_volume(session, name):
     return {"name": name, "labels": labels}
 
 
+def _volume_helper(session, volumes, command, *, writable=False):
+    if not volumes:
+        return ""
+    image = os.environ.get("INJECTOR_SNAPSHOT_HELPER_IMAGE", "docker.io/library/busybox:1.37.0")
+    if not image or image.startswith("-") or any(character.isspace() for character in image):
+        raise SnapshotError("snapshot_helper_failed", "select a valid Podman snapshot helper image")
+    args = ["run", "--rm", "--network", "none", "--read-only", "--user", "0:0", "--pull=missing",
+            "--label", "io.injector.session=" + session.id, "--label", "io.injector.node=snapshot-helper"]
+    for index, volume in enumerate(volumes):
+        args.extend(["--volume", f"{volume['name']}:/volumes/{index}" + ("" if writable else ":ro")])
+    try:
+        return runtime._podman([*args, "--entrypoint", "sh", image, *command], timeout=180)
+    except RegistryError as error:
+        raise SnapshotError("snapshot_helper_failed", f"Podman volume metadata helper failed: {error}") from error
+
+
+def _volume_roots(session, volumes):
+    if not volumes:
+        return {}
+    paths = [f"/volumes/{index}" for index in range(len(volumes))]
+    output = _volume_helper(session, volumes,
+                            ["-c", 'for path in "$@"; do stat -c "%u:%g:%a" "$path" || exit; done', "snapshot", *paths])
+    lines = output.splitlines()
+    if len(lines) != len(volumes):
+        raise SnapshotError("snapshot_helper_failed", "volume metadata helper returned incomplete root permissions")
+    result = {}
+    for volume, line in zip(volumes, lines):
+        match = re.fullmatch(r"([0-9]+):([0-9]+):([0-7]{1,4})", line)
+        if not match:
+            raise SnapshotError("snapshot_helper_failed", "volume metadata helper returned invalid root permissions")
+        result[volume["name"]] = {"uid": int(match[1]), "gid": int(match[2]), "mode": int(match[3], 8)}
+    return result
+
+
+def _restore_volume_roots(session, volumes):
+    volumes = [volume for volume in volumes if volume.get("root") is not None]
+    if not volumes:
+        return
+    arguments = []
+    for index, volume in enumerate(volumes):
+        root = volume["root"]
+        arguments.extend([f"/volumes/{index}", str(root["uid"]), str(root["gid"]), f"{root['mode']:03o}"])
+    script = 'while [ "$#" -gt 0 ]; do chown "$2:$3" "$1" && chmod "$4" "$1" || exit; shift 4; done'
+    _volume_helper(session, volumes, ["-c", script, "snapshot", *arguments], writable=True)
+
+
 def _storage(session, resources, *, restoring=False):
     allowed = ("stopped", "reset") if restoring else ("stopped",)
     if session.state["status"] not in allowed or runtime._session(session.directory) is not None:
@@ -103,7 +149,7 @@ def _storage(session, resources, *, restoring=False):
             raise SnapshotError("engine_changed", "select the original Podman connection")
         if runtime._containers("io.injector.session=" + session.id):
             raise SnapshotError("snapshot_requires_stop", "remove remaining session containers before capturing data")
-        return [_inspect_volume(session, name) for name in sorted(set(resources(session)["volumes"]))]
+        return [_inspect_volume(session, name) for name in sorted(set(resources(session, kinds=("volumes",))["volumes"]))]
     return []
 
 
@@ -115,7 +161,7 @@ def _load(session, snapshot):
         result = decode_json(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise SnapshotError("invalid_snapshot", "snapshot manifest is missing or invalid") from error
-    if (not isinstance(result, dict) or result.get("schemaVersion") != 1 or result.get("sessionId") != session.id
+    if (not isinstance(result, dict) or result.get("schemaVersion") not in (1, 2) or result.get("sessionId") != session.id
             or result.get("snapshotId") != snapshot or result.get("engine") != session.state.get("engine")
             or not isinstance(result.get("volumes"), list) or "scratch" not in result
             or type(result.get("createdAt")) not in (int, float) or type(result.get("attempt")) is not int
@@ -124,7 +170,8 @@ def _load(session, snapshot):
     names = set()
     for volume in result["volumes"]:
         if (not isinstance(volume, dict) or not _owned_labels(session, volume.get("name"), volume.get("labels"))
-                or volume["name"] in names or not _valid_digest(volume)):
+                or volume["name"] in names or not _valid_digest(volume)
+                or result["schemaVersion"] == 2 and not _valid_root(volume.get("root"))):
             raise SnapshotError("invalid_snapshot", "snapshot volume ownership is invalid")
         names.add(volume["name"])
     return path, result
@@ -136,32 +183,44 @@ def _valid_digest(value):
             and type(value.get("bytes")) is int and value["bytes"] >= 0)
 
 
+def _valid_root(value):
+    return (isinstance(value, dict) and set(value) == {"uid", "gid", "mode"}
+            and all(type(value[key]) is int and 0 <= value[key] <= 4294967295 for key in ("uid", "gid"))
+            and type(value["mode"]) is int and 0 <= value["mode"] <= 0o7777)
+
+
 def _summary(manifest):
     return {"snapshotId": manifest["snapshotId"], "createdAt": manifest["createdAt"],
             "attempt": manifest["attempt"], "name": manifest.get("name"),
             "volumes": [volume["name"] for volume in manifest["volumes"]],
+            "rootMetadataComplete": all(_valid_root(volume.get("root")) for volume in manifest["volumes"]),
             "scratch": manifest["scratch"] is not None,
             "bytes": sum(volume["bytes"] for volume in manifest["volumes"]) + (manifest["scratch"] or {}).get("bytes", 0)}
 
 
-def _capture(session, volumes, name=None):
+def _capture(session, volumes, name=None, *, progress=lambda event: None):
     root = _root(session)
     root.mkdir(mode=0o700, exist_ok=True)
     snapshot = uuid4().hex
     stage = root / (".creating-" + snapshot)
     stage.mkdir(mode=0o700)
-    manifest = {"schemaVersion": 1, "sessionId": session.id, "snapshotId": snapshot, "name": name,
+    manifest = {"schemaVersion": 2, "sessionId": session.id, "snapshotId": snapshot, "name": name,
                 "createdAt": time.time(), "attempt": session.attempt, "engine": session.state.get("engine"),
                 "volumes": [], "scratch": None}
     try:
+        if volumes:
+            progress({"phase": "inspect-volume-roots"})
+        roots = _volume_roots(session, volumes)
         for index, volume in enumerate(volumes):
+            progress({"phase": "export-volume", "volume": volume["name"], "index": index + 1, "total": len(volumes)})
             archive = stage / f"volume-{index}.tar"
             runtime._podman(["volume", "export", "--output", str(archive), volume["name"]], timeout=1200)
             archive.chmod(0o600)
-            manifest["volumes"].append({**volume, **_file_digest(archive)})
+            manifest["volumes"].append({**volume, "root": roots[volume["name"]], **_file_digest(archive)})
         scratch = session.directory / "data"
         runtime._artifact_path(session.directory, scratch)
         if scratch.exists():
+            progress({"phase": "capture-scratch"})
             before = _tree_digest(scratch)
             shutil.copytree(scratch, stage / "scratch")
             manifest["scratch"] = _tree_digest(stage / "scratch")
@@ -176,8 +235,11 @@ def _capture(session, volumes, name=None):
 
 
 def snapshots(session):
-    result = {"status": "ok", "snapshots": [], "pendingRestore": session.state.get("restorePending")}
+    result = {"status": "ok", "snapshots": [], "incompleteCaptures": [], "pendingRestore": session.state.get("restorePending")}
     for path in _root(session).glob("*"):
+        if re.fullmatch(r"\.creating-[0-9a-f]{32}", path.name):
+            result["incompleteCaptures"].append(path.name.removeprefix(".creating-"))
+            continue
         if not re.fullmatch(r"[0-9a-f]{32}", path.name):
             continue
         try:
@@ -186,18 +248,19 @@ def snapshots(session):
         except (RegistryError, OSError, KeyError, TypeError, ValueError):
             result.setdefault("issues", []).append({"code": "invalid_snapshot", "snapshotId": path.name})
     result["snapshots"].sort(key=lambda value: value["createdAt"], reverse=True)
+    result["incompleteCaptures"].sort()
     return result
 
 
-def capture(session, resources, name=None):
+def capture(session, resources, name=None, *, progress=lambda event: None):
     if session.state.get("restorePending"):
         raise SnapshotError("restore_pending", "finish the pending restore before capturing another snapshot")
     if name is not None and (not isinstance(name, str) or not 1 <= len(name) <= 128):
         raise SnapshotError("invalid_snapshot", "snapshot names must contain 1–128 characters")
-    return {"status": "captured", **_summary(_capture(session, _storage(session, resources), name))}
+    return {"status": "captured", **_summary(_capture(session, _storage(session, resources), name, progress=progress))}
 
 
-def restore(session, resources, snapshot, *, confirm=False):
+def restore(session, resources, snapshot, *, confirm=False, progress=lambda event: None):
     current = _storage(session, resources, restoring=True)
     path, manifest = _load(session, snapshot)
     pending = session.state.get("restorePending")
@@ -212,10 +275,12 @@ def restore(session, resources, snapshot, *, confirm=False):
             raise SnapshotError("snapshot_volume_ownership", "a snapshot volume name is occupied by an unowned volume")
     preview = {"snapshotId": snapshot, "volumesToReplace": sorted(current_names | target_names),
                "volumesToRemove": sorted(current_names - target_names), "scratch": str(session.directory / "data"),
-               "pendingRestore": pending}
+               "pendingRestore": pending,
+               "legacyRootMetadataMissing": [volume["name"] for volume in targets if not _valid_root(volume.get("root"))]}
     if not confirm:
         return {"status": "preview", **preview}
     # Validate every artifact before creating a recovery snapshot or changing storage.
+    progress({"phase": "validate-snapshot"})
     for index, volume in enumerate(targets):
         archive = path / f"volume-{index}.tar"
         runtime._artifact_path(session.directory, archive)
@@ -226,19 +291,29 @@ def restore(session, resources, snapshot, *, confirm=False):
         if _tree_digest(path / "scratch") != manifest["scratch"]:
             raise SnapshotError("snapshot_integrity", "snapshot scratch checksum changed")
     if not pending:
-        backup = _capture(session, current, "Before restore")
+        backup = _capture(session, current, "Before restore", progress=lambda event: progress({**event, "step": "backup"}))
         pending = {"snapshotId": snapshot, "backupSnapshot": backup["snapshotId"]}
         session.update(restorePending=pending)
+    else:
+        _, backup = _load(session, pending["backupSnapshot"])
+    backup_roots = {volume["name"]: volume.get("root") for volume in backup["volumes"] if _valid_root(volume.get("root"))}
     try:
         for volume in current:
+            progress({"phase": "remove-volume", "volume": volume["name"]})
             _inspect_volume(session, volume["name"])
             runtime._podman(["volume", "rm", volume["name"]])
         for index, volume in enumerate(targets):
+            progress({"phase": "import-volume", "volume": volume["name"], "index": index + 1, "total": len(targets)})
             labels = [argument for key, value in sorted(volume["labels"].items()) for argument in ("--label", f"{key}={value}")]
             runtime._podman(["volume", "create", *labels, volume["name"]])
             _inspect_volume(session, volume["name"])
             runtime._podman(["volume", "import", volume["name"], str(path / f"volume-{index}.tar")], timeout=1200)
+        if targets:
+            progress({"phase": "restore-volume-roots"})
+            _restore_volume_roots(session, [{**volume, "root": volume["root"] if _valid_root(volume.get("root"))
+                                             else backup_roots.get(volume["name"])} for volume in targets])
         scratch = session.directory / "data"
+        progress({"phase": "restore-scratch"})
         runtime._artifact_path(session.directory, scratch)
         if scratch.exists():
             shutil.rmtree(scratch)
@@ -246,7 +321,7 @@ def restore(session, resources, snapshot, *, confirm=False):
             shutil.copytree(path / "scratch", scratch)
             if _tree_digest(scratch) != manifest["scratch"]:
                 raise SnapshotError("snapshot_integrity", "restored scratch checksum differs")
-    except (OSError, RegistryError) as error:
+    except (OSError, RegistryError, ValueError) as error:
         return {"status": "restore_failed", "error": {"code": "restore_pending", "message": str(error)},
                 **preview, "pendingRestore": pending}
     session.state.pop("restorePending", None)
@@ -254,12 +329,21 @@ def restore(session, resources, snapshot, *, confirm=False):
     return {"status": "restored", **preview, "pendingRestore": None, "backupSnapshot": pending["backupSnapshot"]}
 
 
-def delete(session, snapshot, *, confirm=False):
-    path, manifest = _load(session, snapshot)
+def delete(session, snapshot, *, confirm=False, progress=lambda event: None):
     pending = session.state.get("restorePending") or {}
     if snapshot in pending.values():
         raise SnapshotError("restore_pending", "finish the pending restore before deleting its snapshots")
+    path = _path(session, snapshot)
+    stage = _root(session) / (".creating-" + snapshot)
+    runtime._artifact_path(session.directory, stage)
+    if not path.exists() and stage.is_dir():
+        if confirm:
+            progress({"phase": "delete-incomplete-capture"})
+            shutil.rmtree(stage)
+        return {"status": "deleted" if confirm else "preview", "snapshotId": snapshot, "incomplete": True}
+    path, manifest = _load(session, snapshot)
     summary = _summary(manifest)
     if confirm:
+        progress({"phase": "delete-snapshot"})
         shutil.rmtree(path)
     return {"status": "deleted" if confirm else "preview", **summary}

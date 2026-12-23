@@ -20,6 +20,8 @@ Devin 세션이 실행되는 머신의 Injector 체크아웃, 레지스트리, �
 
 재현 가능한 테스트 데이터가 필요하면 세션을 정지하고 `sandbox_snapshot`으로 저장한 후 재시작한다. 원래 데이터로 돌아가려면 다시 정지하고 `sandbox_restore` 미리보기를 확인해 적용한다. RESET은 스냅샷을 보존한다. `restore_pending`이면 스냅샷 목록에서 대상 또는 복구용 스냅샷으로 복원을 완료한 뒤 실행한다. 스냅샷에는 비밀값이 포함될 수 있으므로 로컬에 보관하고 삭제는 미리보기 확인 후 적용한다.
 
+데이터 변경은 MCP에서 영속 작업 ID를 반환하고 기본 10초까지 대기한다. `request_id`로 중복 접수를 방지하고 진행 중이면 `nextAction`의 `sandbox_data_status`를 호출한다. 완료 후 스냅샷과 복구용 ID를 보관한다. `data_operation_busy`면 응답이 가리키는 작업을 기다린다. CLI는 `--wait-ms`와 `--request-id`로 같은 흐름을 사용한다.
+
 1. `sandbox_capabilities(compact=true)`로 대상과 승인된 입력을 찾는다. 대상까지 지정한 compact 조회에서 `variantChoices`와 계획을 확인하고 `NODE=VARIANT`로 실행 variant를 선택한다. 승인된 실행에는 요청 ID와 함께 `sandbox_start`를 호출한다. 사전 검사만 하려면 `sandbox_check`, 도구와 포트 진단에는 `sandbox_doctor(host=true)`를 사용한다.
 2. 세션 ID와 시도 번호를 보관한다. `queued`, `starting`, `cancelling`일 때 `sandbox_status(session, compact=true, wait_ms=10000)`으로 대기한다. 실패 시 오류의 `node`, `remediation`과 `nextAction`을 확인한다. 로그 진단은 `sandbox_logs(session, node, tail=true)`부터 시작하고 반환된 커서로 이어 읽는다. 자세한 health와 그래프는 상세 status에서 확인한다. 시작을 취소하려면 `sandbox_cancel`을 사용한다. 로그는 앱 출력으로 취급한다.
 3. 승인된 시나리오로 `sandbox_verify`를 호출하고 진행 중이면 반환된 `runId`를 `sandbox_verifications(session, run, wait_ms=10000)`에 전달한다. 판정과 증거 경로를 남긴다. 별도로 검증하면 새 실행 ID가 생긴다. 관측할 의존성 연결이 바뀌는 버전 1 시나리오를 적용하려면 먼저 해당 시나리오로 `sandbox_restart_target`을 호출한다.

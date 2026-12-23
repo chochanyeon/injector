@@ -32,7 +32,7 @@ from .strict_json import decode_json
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "reuse", "restart", "restart-target", "cancel", "list", "doctor",
               "status", "logs", "verify", "verifications", "stop", "reset", "spring-values",
-              "snapshot", "snapshots", "restore", "snapshot-delete")
+              "snapshot", "snapshots", "restore", "snapshot-delete", "data-status")
 WAITABLE_ACTIONS = ("start", "reuse", "restart", "restart-target", "verify")
 DEFAULT_JOBS = 4
 
@@ -111,6 +111,9 @@ class Session:
                                     or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value)
                                            for value in pending.values())):
             raise SandboxError("invalid_session_record", "invalid data restore record")
+        job = state.get("dataJob")
+        if job is not None and (not isinstance(job, str) or not re.fullmatch(r"[0-9a-f]{32}", job)):
+            raise SandboxError("invalid_session_record", "invalid data job identity")
         return state
 
     @property
@@ -217,7 +220,7 @@ class Session:
             if fixture_directory is not None and (not source or not (fixture_directory / source).exists()):
                 raise SandboxError("fixture_path", "a declared Compose read-only bind source is missing")
 
-    def dependency_signatures(self, dependencies, plan, compose_configs):
+    def dependency_signatures(self, prepared, plan, compose_configs):
         key_path = self.directory / "reuse.key"
         runtime._artifact_path(self.directory, key_path)
         if not key_path.exists():
@@ -227,13 +230,28 @@ class Session:
         if len(key) != 32:
             raise SandboxError("reuse_metadata_missing", "invalid dependency fingerprint key")
         choices = {step["node"]: step["variant"] for step in plan["steps"]}
+        def digest(value):
+            return hmac.digest(key, json.dumps(value, sort_keys=True).encode(), "sha256").hex()
+
         result = {}
-        for node, variant, settings, command, working, environment in dependencies:
+        for node, variant, settings, command, working, _ in prepared[:-1]:
             resolved = None if settings is None else [settings.env, settings.jvm_arguments(), settings.spring_properties]
-            value = [choices[node], variant, command, str(working), environment if command else None,
-                     resolved, compose_configs.get(node)]
-            result[node] = hmac.digest(key, json.dumps(value, sort_keys=True).encode(), "sha256").hex()
-        return result
+            result[node] = digest([choices[node], variant, command, str(working), resolved, compose_configs.get(node)])
+        # A target-only edit may change values it explicitly reads through fromEnv.
+        # Declared dependency settings and Compose interpolation are fingerprinted above.
+        normalize = str.upper if os.name == "nt" else str
+        target_settings = prepared[-1][2]
+        protected = {name.upper() for name in (
+            *runtime._podman_connection_keys, "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "CLASSPATH",
+            "SSL_CERT_FILE", "SSL_CERT_DIR", "TMP", "TEMP", "TMPDIR")}
+        prefixes = ("JAVA_", "JDK_", "_JAVA_", "JVM_", "GRADLE_", "PYTHON", "SPRING_", "COMPOSE_", "PODMAN_",
+                    "CONTAINER_", "LD_", "DYLD_", "INJECTOR_")
+        references = {normalize(name) for name in target_settings.environment_references} if target_settings else set()
+        target_references = sorted(name for name in references
+                                   if name.upper() not in protected and not name.upper().startswith(prefixes))
+        managed = any(variant["execution"]["type"] in ("process", "compose") for _, variant, *_ in prepared[:-1])
+        ambient = {normalize(name): digest([normalize(name), value]) for name, value in os.environ.items()} if managed else {}
+        return {"version": 2, "nodes": result, "ambient": ambient, "targetReferences": target_references}
 
     @staticmethod
     def masks(settings, environment=None):
@@ -458,7 +476,9 @@ def capabilities(registry=None, project=None, target=None, profile=None, variant
     result = {"variantSyntax": "NODE=VARIANT", "launchJobs": {"default": DEFAULT_JOBS, "min": 1, "max": 16},
               "reuse": {"operation": "reuse", "scope": "target-only"},
               "dataSnapshots": {"capture": "stopped", "restore": ["stopped", "reset"],
-                                "storage": ["named-local-volumes", "scratch"], "restoreRequiresConfirmation": True}}
+                                "storage": ["named-local-volumes", "scratch"], "restoreRequiresConfirmation": True,
+                                "backgroundWaitMaxMs": 20000, "statusOperation": "data-status",
+                                "volumeMetadataHelperEnvironment": "INJECTOR_SNAPSHOT_HELPER_IMAGE"}}
     if not compact or registry is None and project is None and target is None:
         result.update(operations=OPERATIONS, remediations=REMEDIATIONS,
                       actionWait={"operations": WAITABLE_ACTIONS, "maxMs": 20000, "defaultMs": 0})
@@ -541,6 +561,7 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
 
 
 def _begin(session, mode, launch_source):
+    _require_idle_data(session)
     if session.state.get("restorePending"):
         raise SandboxError("restore_pending", "finish or roll back the pending data restore before launching")
     if "status" in session.state:
@@ -563,7 +584,7 @@ def _begin(session, mode, launch_source):
         with open(diagnostic, "ab", opener=_private_file) as output:
             worker = subprocess.Popen([sys.executable, str(ROOT / "injector.py"), "sandbox", "_worker", session.id],
                                       cwd=ROOT, creationflags=flags, start_new_session=os.name != "nt",
-                                      stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
+                                      env=dict(os.environ), stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
         Thread(target=worker.wait, daemon=True).start()
         with worker.stdin:
             session.update(worker={"pid": worker.pid, "createdAt": psutil.Process(worker.pid).create_time()})
@@ -614,6 +635,7 @@ def start(registry, target, profile=None, project=None, request_id=None, scenari
 
 def restart(session, *, target_only=False, scenario=None, launch_source="cli", jobs=None):
     _validate_jobs(jobs)
+    _require_idle_data(session)
     if session.state["status"] in STARTING and _worker_alive(session.state):
         return _status(session)
     with runtime._lock(session.directory):
@@ -901,6 +923,14 @@ def status(session, wait_ms=0, compact=False):
             result = _status(session, probe=True)
     if latest := _latest_verification(session):
         result["verification"] = latest
+    if session.state.get("dataJob"):
+        from . import sandbox_data_jobs
+
+        try:
+            job = sandbox_data_jobs.status(session)
+            result["dataJobStatus"] = job["jobStatus"]
+        except (OSError, RegistryError, ValueError) as error:
+            result.setdefault("issues", []).append(_diagnostic(error, "unknown_data_job"))
     result["nodes"] = {node: {key: value for key, value in info.items() if key != "readiness"}
                        for node, info in result["nodes"].items()}
     return _compact_status(result) if compact else result
@@ -1086,20 +1116,21 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False, cont
             "expiredNodes": sorted(expired), "unavailableNodes": missing, "artifacts": artifacts}
 
 
-def _reset_resources(session):
+def _reset_resources(session, *, kinds=("volumes", "networks")):
     projects = session.state["projects"]
-    objects = {"volumes": [], "networks": []}
+    objects = {kind: [] for kind in kinds}
     for kind in objects:
         for project in projects:
             command = "volume" if kind == "volumes" else "network"
             names = runtime._podman([command, "ls", "--format", "{{.Name}}", "--filter",
                                      "label=com.docker.compose.project=" + project])
             objects[kind].extend(name for name in names.splitlines() if name.startswith(project + "_"))
-    for name, created in session.state["anonymousVolumes"].items():
-        if name in runtime._podman(["volume", "ls", "-q", "--filter", "name=" + name]).splitlines():
-            current, = json.loads(runtime._podman(["volume", "inspect", name]))
-            if current.get("Anonymous") and current.get("CreatedAt") == created:
-                objects["volumes"].append(name)
+    if "volumes" in objects:
+        for name, created in session.state["anonymousVolumes"].items():
+            if name in runtime._podman(["volume", "ls", "-q", "--filter", "name=" + name]).splitlines():
+                current, = json.loads(runtime._podman(["volume", "inspect", name]))
+                if current.get("Anonymous") and current.get("CreatedAt") == created:
+                    objects["volumes"].append(name)
     return objects
 
 
@@ -1234,6 +1265,9 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
                         "endpoints": {node: entry["endpoints"] for node, entry in state["nodes"].items()}, "ports": ports})
         if "archivedAt" in state:
             records[-1]["archivedAt"] = state["archivedAt"]
+        for field in ("dataJob", "restorePending"):
+            if field in state:
+                records[-1][field] = state[field]
         if doctor and (session_id or state["status"] != "reset"):
             claims.update((port["protocol"], port["port"]) for port in ports)
             process_ids.update(processes)
@@ -1270,10 +1304,12 @@ def _spring_directories(session):
 
 
 def _archive_session(session):
+    _require_idle_data(session)
     if session.state["status"] in STARTING and _worker_alive(session.state):
         raise SandboxError("busy", "cancel startup and wait for rollback before archiving")
     with runtime._lock(session.directory), session.control():
         session = _session(session.id)
+        _require_idle_data(session)
         if session.state["status"] in STARTING and _worker_alive(session.state):
             raise SandboxError("busy", "cancel startup and wait for rollback before archiving")
         if not session.state.get("archivedAt"):
@@ -1287,10 +1323,12 @@ def _archive_session(session):
 
 
 def cleanup(session, *, reset=False, preview=False):
+    _require_idle_data(session)
     if session.state["status"] in STARTING and _worker_alive(session.state):
         raise SandboxError("busy", "cancel startup and wait for rollback before stopping or resetting")
     with runtime._lock(session.directory):
         session = _session(session.id)
+        _require_idle_data(session)
         if session.state["status"] in STARTING and _worker_alive(session.state):
             raise SandboxError("busy", "cancel startup and wait for rollback before stopping or resetting")
         if session.state["status"] == "reset" and not preview and not session.state.get("restorePending"):
@@ -1365,21 +1403,41 @@ def cleanup(session, *, reset=False, preview=False):
         return {"status": state, "errors": failures}
 
 
-def snapshot_action(session, operation, **options):
+def _require_idle_data(session):
+    if session.state and session.state.get("dataJob"):
+        from . import sandbox_data_jobs
+
+        sandbox_data_jobs.require_idle(session)
+
+
+def _execute_snapshot_action(session, operation, *, progress=lambda event: None, **options):
+    if operation == "snapshot":
+        return sandbox_snapshots.capture(session, _reset_resources, progress=progress, **options)
+    if operation == "restore":
+        result = sandbox_snapshots.restore(session, _reset_resources, progress=progress, **options)
+        if result["status"] == "restored":
+            result["nextAction"] = {"tool": "sandbox_restart", "arguments": {"session": session.id, "wait_ms": 10000}}
+        elif result["status"] == "restore_failed":
+            result["nextAction"] = {"tool": "sandbox_snapshots", "arguments": {"session": session.id}}
+        return result
+    return sandbox_snapshots.delete(session, progress=progress, **options)
+
+
+def snapshot_action(session, operation, *, wait_ms=None, request_id=None, **options):
     if operation == "snapshots":
-        return sandbox_snapshots.snapshots(session)
+        return {**sandbox_snapshots.snapshots(session), "dataJob": session.state.get("dataJob")}
+    if wait_ms is not None:
+        _validate_wait(wait_ms)
+    if operation == "snapshot" or options.get("confirm"):
+        if wait_ms is not None or request_id is not None:
+            from . import sandbox_data_jobs
+
+            return sandbox_data_jobs.submit(session, operation, options, request_id=request_id, wait_ms=wait_ms or 0)
+    _require_idle_data(session)
     with runtime._lock(session.directory):
         current = _session(session.id)
-        if operation == "snapshot":
-            return sandbox_snapshots.capture(current, _reset_resources, **options)
-        if operation == "restore":
-            result = sandbox_snapshots.restore(current, _reset_resources, **options)
-            if result["status"] == "restored":
-                result["nextAction"] = {"tool": "sandbox_restart", "arguments": {"session": session.id, "wait_ms": 10000}}
-            elif result["status"] == "restore_failed":
-                result["nextAction"] = {"tool": "sandbox_snapshots", "arguments": {"session": session.id}}
-            return result
-        return sandbox_snapshots.delete(current, **options)
+        _require_idle_data(current)
+        return _execute_snapshot_action(current, operation, **options)
 
 
 def dispatch(operation, *, scope=None, **options):
@@ -1435,6 +1493,10 @@ def dispatch(operation, *, scope=None, **options):
                 result = cancel(session)
             elif operation in ("snapshot", "snapshots", "restore", "snapshot-delete"):
                 result = snapshot_action(session, operation, **options)
+            elif operation == "data-status":
+                from . import sandbox_data_jobs
+
+                result = sandbox_data_jobs.status(session, **options)
             else:
                 raise SandboxError("unknown_operation", "unknown sandbox operation")
         if wait_ms and result.get("status") != "blocked":
@@ -1458,6 +1520,9 @@ def dispatch(operation, *, scope=None, **options):
         diagnostic = _diagnostic(error, "invalid_plan" if operation in ("check", "capabilities") else "runtime_error")
         if operation == "capabilities":
             reply["remediations"] = REMEDIATIONS
+        if diagnostic["code"] == "data_operation_busy":
+            reply["nextAction"] = {"tool": "sandbox_data_status", "arguments": {
+                "session": diagnostic["sessionId"], "job": diagnostic["jobId"], "wait_ms": 10000}}
         return {**reply, "status": "error", "error": diagnostic}
 
 
@@ -1503,10 +1568,10 @@ def argument_parser():
             for flag in ("target", "profile", "scenario"):
                 command.add_argument("--" + flag)
     for operation in ("status", "logs", "verify", "verifications", "stop", "reset", "cancel", "restart", "restart-target",
-                      "snapshot", "snapshots", "restore", "snapshot-delete"):
+                      "snapshot", "snapshots", "restore", "snapshot-delete", "data-status"):
         command = sub.add_parser(operation)
         command.add_argument("--session", required=True)
-        if operation in ("status", "verifications", *WAITABLE_ACTIONS):
+        if operation in ("status", "verifications", "data-status", *WAITABLE_ACTIONS):
             command.add_argument("--wait-ms", type=int, default=0, help="wait up to 20000 ms for startup or a selected run")
         if operation == "status":
             command.add_argument("--compact", action="store_true", help="show progress, diagnostics and the next action")
@@ -1537,12 +1602,21 @@ def argument_parser():
         elif operation in ("restore", "snapshot-delete"):
             command.add_argument("--snapshot", required=True)
             command.add_argument("--confirm", action="store_true", help="apply the previewed data change")
+        elif operation == "data-status":
+            command.add_argument("--job", help="data operation ID; defaults to the latest job")
+        if operation in ("snapshot", "restore", "snapshot-delete"):
+            command.add_argument("--wait-ms", type=int, help="submit a durable job and wait up to 20000 ms")
+            command.add_argument("--request-id", help="idempotency key for a durable data operation")
     return parser
 
 
 def main(argv):
     if argv[:1] == ["_worker"] and len(argv) == 2:
         return _worker(argv[1])
+    if argv[:1] == ["_data-worker"] and len(argv) == 3:
+        from . import sandbox_data_jobs
+
+        return sandbox_data_jobs.worker(argv[1], argv[2])
     if argv[:1] == ["mcp"]:
         from .sandbox_mcp import main as mcp_main
         return mcp_main(argv[1:])

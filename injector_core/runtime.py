@@ -1331,16 +1331,23 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         restart_node = target if sandbox is not None and sandbox.state.get("launchMode") == "target" else None
         if sandbox is not None:
             sandbox.set_engine(daemon)
-            signatures = sandbox.dependency_signatures(prepared[:-1], plan, reuse_configs)
+            signatures = sandbox.dependency_signatures(prepared, plan, reuse_configs)
         if restart_node is not None:
-            if not previous or previous.get("dependencySignatures") is None:
+            old = previous.get("dependencySignatures") if previous else None
+            if (not isinstance(old, dict) or old.get("version") != 2
+                    or not isinstance(old.get("nodes"), dict) or not isinstance(old.get("ambient"), dict)):
                 raise ExecutionRequirementError(target, "full restart required to record dependency configuration",
                                                 code="reuse_metadata_missing")
-            old = previous["dependencySignatures"]
-            changed = sorted(node for node in old.keys() | signatures.keys() if old.get(node) != signatures.get(node))
+            before, after = old["nodes"], signatures["nodes"]
+            changed = sorted(node for node in before.keys() | after.keys() if before.get(node) != after.get(node))
             if changed:
                 raise ExecutionRequirementError(changed[0], "dependency configuration changed; use a full restart",
                                                 code="dependency_settings_changed")
+            before, after = old["ambient"], signatures["ambient"]
+            ambient = (before.keys() | after.keys()) - set(signatures["targetReferences"])
+            if changed_env := sorted(name for name in ambient if before.get(name) != after.get(name)):
+                raise ExecutionRequirementError(target, f"inherited environment variable {changed_env[0]} changed; use a full restart",
+                                                code="dependency_environment_changed")
             if not _sandbox_dependencies_ready(previous, prepared[:-1], sandbox):
                 raise ExecutionRequirementError(target, "restart requires ready dependencies; use a full restart",
                                                 code="dependencies_not_ready")
