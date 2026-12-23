@@ -63,6 +63,8 @@ MCP data mutations submit a background job and wait up to ten seconds by default
 
 Interrupted captures may leave an incomplete archive. `sandbox snapshots` lists these IDs in `incompleteCaptures`. After the worker exits, preview and confirm snapshot deletion to remove an unwanted incomplete archive.
 
+Restore verifies a staged copy of the replacement scratch before changing any storage. Interrupted replacement files appear as `restoreStaging` in snapshot lists and RESET previews. Retry the intended restore or its recovery snapshot after the worker exits. RESET clears the staging directory and retains captured snapshots.
+
 Podman volume export archives omit the volume root directory metadata. Injector records and restores its numeric owner, group and permissions separately using a short-lived, network-disabled BusyBox helper container. The default image is `docker.io/library/busybox:1.37.0`. For a restricted registry environment, set `INJECTOR_SNAPSHOT_HELPER_IMAGE` to an accessible compatible image in the CLI or broker environment. Earlier snapshot manifests report `rootMetadataComplete: false`. Restore previews identify those volumes under `legacyRootMetadataMissing`. Restoration preserves an available current root record for that legacy volume, otherwise the newly created volume uses its default root metadata.
 
 ```text

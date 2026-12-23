@@ -1331,7 +1331,8 @@ def cleanup(session, *, reset=False, preview=False):
         _require_idle_data(session)
         if session.state["status"] in STARTING and _worker_alive(session.state):
             raise SandboxError("busy", "cancel startup and wait for rollback before stopping or resetting")
-        if session.state["status"] == "reset" and not preview and not session.state.get("restorePending"):
+        restore_work = sandbox_snapshots.restore_workspace(session)
+        if session.state["status"] == "reset" and not preview and not session.state.get("restorePending") and not restore_work.exists():
             return {"status": "reset", "errors": []}
         active = runtime._session(session.directory) or {}
         if active and active["id"] != session.id:
@@ -1353,6 +1354,7 @@ def cleanup(session, *, reset=False, preview=False):
             return {"status": "preview", "resources": [item["node"] for item in active.get("resources", [])],
                     "orphanedContainers": orphans, "scratch": str(storage) if storage.is_dir() else None,
                     "springDirectories": [str(path) for _, path in spring],
+                    "restoreStaging": str(restore_work) if restore_work.exists() else None,
                     "snapshotsRetained": [item["snapshotId"] for item in sandbox_snapshots.snapshots(session)["snapshots"]],
                     **objects}
         try:
@@ -1371,6 +1373,11 @@ def cleanup(session, *, reset=False, preview=False):
                 shutil.rmtree(storage)
             except OSError:
                 failures.append({"resource": str(storage), "kind": "scratch", "message": "scratch removal failed"})
+        if reset and restore_work.is_dir():
+            try:
+                shutil.rmtree(restore_work)
+            except OSError:
+                failures.append({"resource": str(restore_work), "kind": "restore_staging", "message": "restore staging removal failed"})
         if reset:
             for attempt, configs in spring:
                 try:

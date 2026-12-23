@@ -63,6 +63,8 @@ MCP 데이터 변경은 백그라운드 작업으로 접수해 기본 10초까�
 
 중단된 저장 작업의 불완전한 파일은 `sandbox snapshots`의 `incompleteCaptures`에 ID가 나온다. 워커 종료 이후 삭제 미리보기와 확인으로 불필요한 파일을 정리할 수 있다.
 
+복원은 저장 공간을 변경하기 전에 교체할 작업 공간의 복사본을 검증한다. 중단된 교체 파일은 스냅샷 목록과 RESET 미리보기의 `restoreStaging`에 표시된다. 워커 종료 후 대상 또는 복구용 스냅샷 복원을 재시도한다. RESET은 준비 폴더를 지우고 기록된 스냅샷을 보존한다.
+
 Podman volume export에는 볼륨 루트 폴더의 메타데이터가 빠진다. Injector는 네트워크를 끈 단기 BusyBox 보조 컨테이너로 루트의 숫자 소유자, 그룹, 권한을 별도로 기록하고 복원한다. 기본 이미지는 `docker.io/library/busybox:1.37.0`이다. 제한된 레지스트리 환경에서는 CLI 또는 브로커 환경의 `INJECTOR_SNAPSHOT_HELPER_IMAGE`에 접근 가능한 호환 이미지를 지정한다. 이전 스냅샷 매니페스트는 `rootMetadataComplete: false`로 표시한다. 복원 미리보기의 `legacyRootMetadataMissing`에서 해당 볼륨을 볼 수 있다. 이때 현재 루트 기록이 있으면 보존하고 없으면 새 볼륨의 기본 메타데이터를 사용한다.
 
 ```text

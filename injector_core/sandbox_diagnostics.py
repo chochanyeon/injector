@@ -34,6 +34,7 @@ REMEDIATIONS = {
     "reuse_ambiguous": "Select one of the returned session IDs and restart its target explicitly.",
     "snapshot_requires_stop": "Stop the sandbox and wait for workloads to exit before changing saved data.",
     "snapshot_integrity": "Use an intact snapshot from sandbox_snapshots.",
+    "snapshot_staging_failed": "Check free disk space and access to the managed storage directory before retrying.",
     "snapshot_helper_failed": "Check access to the BusyBox helper image or configure INJECTOR_SNAPSHOT_HELPER_IMAGE in the launch environment.",
     "restore_pending": "Read sandbox_snapshots and complete the pending restore or restore its recovery snapshot.",
     "data_operation_busy": "Wait for the current data job with sandbox_data_status.",

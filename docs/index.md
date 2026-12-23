@@ -139,6 +139,9 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1230](work-items/T-1230.md) | Offline data snapshots | Complete | Complete | [Verification](work-items/T-1230.md#verification) |
 | [T-1240](work-items/T-1240.md) | Independent Podman projects and launch planning | Complete | Complete | [Verification](work-items/T-1240.md#verification) |
 | [T-1250](work-items/T-1250.md) | Durable snapshot operations | Complete | Complete | [Verification](work-items/T-1250.md#verification) |
+| [T-1260](work-items/T-1260.md) | Safe snapshot admission and scratch replacement | Complete | Complete | [Verification](work-items/T-1260.md#verification) |
+| [T-1270](work-items/T-1270.md) | Resilient log collection | Complete | In progress | Planned |
+| [T-1280](work-items/T-1280.md) | Sandbox storage inventory and log retention | Complete | In progress | Planned |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

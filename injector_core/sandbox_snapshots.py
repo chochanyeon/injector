@@ -93,8 +93,6 @@ def _inspect_volume(session, name):
 
 
 def _volume_helper(session, volumes, command, *, writable=False):
-    if not volumes:
-        return ""
     image = os.environ.get("INJECTOR_SNAPSHOT_HELPER_IMAGE", "docker.io/library/busybox:1.37.0")
     if not image or image.startswith("-") or any(character.isspace() for character in image):
         raise SnapshotError("snapshot_helper_failed", "select a valid Podman snapshot helper image")
@@ -249,6 +247,8 @@ def snapshots(session):
             result.setdefault("issues", []).append({"code": "invalid_snapshot", "snapshotId": path.name})
     result["snapshots"].sort(key=lambda value: value["createdAt"], reverse=True)
     result["incompleteCaptures"].sort()
+    if (work := restore_workspace(session)).exists():
+        result["restoreStaging"] = str(work)
     return result
 
 
@@ -258,6 +258,44 @@ def capture(session, resources, name=None, *, progress=lambda event: None):
     if name is not None and (not isinstance(name, str) or not 1 <= len(name) <= 128):
         raise SnapshotError("invalid_snapshot", "snapshot names must contain 1–128 characters")
     return {"status": "captured", **_summary(_capture(session, _storage(session, resources), name, progress=progress))}
+
+
+def restore_workspace(session):
+    work = session.directory / "restore-work"
+    runtime._artifact_path(session.directory, work)
+    return work
+
+
+def _stage_scratch(session, path, manifest, progress):
+    work = restore_workspace(session)
+    stage = work / uuid4().hex
+    try:
+        work.mkdir(mode=0o700, exist_ok=True)
+        stage.mkdir(mode=0o700)
+        if manifest["scratch"] is not None:
+            progress({"phase": "stage-scratch"})
+            shutil.copytree(path / "scratch", stage / "staged")
+            if _tree_digest(stage / "staged") != manifest["scratch"]:
+                raise SnapshotError("snapshot_integrity", "staged scratch checksum differs")
+    except (OSError, RegistryError) as error:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise SnapshotError("snapshot_staging_failed", f"could not stage scratch data: {error}") from error
+    return stage
+
+
+def _install_scratch(session, stage, manifest):
+    scratch = session.directory / "data"
+    runtime._artifact_path(session.directory, scratch)
+    previous = stage / "previous"
+    if scratch.exists():
+        scratch.rename(previous)
+    try:
+        if manifest["scratch"] is not None:
+            (stage / "staged").rename(scratch)
+    except OSError:
+        if previous.exists() and not scratch.exists():
+            previous.rename(scratch)
+        raise
 
 
 def restore(session, resources, snapshot, *, confirm=False, progress=lambda event: None):
@@ -290,13 +328,27 @@ def restore(session, resources, snapshot, *, confirm=False, progress=lambda even
         runtime._artifact_path(session.directory, path / "scratch")
         if _tree_digest(path / "scratch") != manifest["scratch"]:
             raise SnapshotError("snapshot_integrity", "snapshot scratch checksum changed")
-    if not pending:
-        backup = _capture(session, current, "Before restore", progress=lambda event: progress({**event, "step": "backup"}))
-        pending = {"snapshotId": snapshot, "backupSnapshot": backup["snapshotId"]}
-        session.update(restorePending=pending)
-    else:
-        _, backup = _load(session, pending["backupSnapshot"])
-    backup_roots = {volume["name"]: volume.get("root") for volume in backup["volumes"] if _valid_root(volume.get("root"))}
+    if targets and not current and any(_valid_root(volume.get("root")) for volume in targets):
+        progress({"phase": "check-volume-helper"})
+        _volume_helper(session, [], ["-c", "command -v stat && command -v chown && command -v chmod"])
+    stage = _stage_scratch(session, path, manifest, progress)
+    try:
+        backup = None
+        if not pending:
+            backup = _capture(session, current, "Before restore", progress=lambda event: progress({**event, "step": "backup"}))
+            pending = {"snapshotId": snapshot, "backupSnapshot": backup["snapshotId"]}
+            session.update(restorePending=pending)
+        elif preview["legacyRootMetadataMissing"]:
+            try:
+                _, backup = _load(session, pending["backupSnapshot"])
+            except SnapshotError:
+                # A valid target must remain usable even if its fallback metadata is lost.
+                backup = None
+        backup_roots = {volume["name"]: volume["root"] for volume in (backup or {}).get("volumes", [])
+                        if _valid_root(volume.get("root"))}
+    except (OSError, RegistryError, ValueError):
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
     try:
         for volume in current:
             progress({"phase": "remove-volume", "volume": volume["name"]})
@@ -312,16 +364,12 @@ def restore(session, resources, snapshot, *, confirm=False, progress=lambda even
             progress({"phase": "restore-volume-roots"})
             _restore_volume_roots(session, [{**volume, "root": volume["root"] if _valid_root(volume.get("root"))
                                              else backup_roots.get(volume["name"])} for volume in targets])
-        scratch = session.directory / "data"
         progress({"phase": "restore-scratch"})
-        runtime._artifact_path(session.directory, scratch)
-        if scratch.exists():
-            shutil.rmtree(scratch)
-        if manifest["scratch"] is not None:
-            shutil.copytree(path / "scratch", scratch)
-            if _tree_digest(scratch) != manifest["scratch"]:
-                raise SnapshotError("snapshot_integrity", "restored scratch checksum differs")
+        _install_scratch(session, stage, manifest)
+        shutil.rmtree(restore_workspace(session))
     except (OSError, RegistryError, ValueError) as error:
+        if not (stage / "previous").exists():
+            shutil.rmtree(stage, ignore_errors=True)
         return {"status": "restore_failed", "error": {"code": "restore_pending", "message": str(error)},
                 **preview, "pendingRestore": pending}
     session.state.pop("restorePending", None)

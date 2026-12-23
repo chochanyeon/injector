@@ -194,6 +194,12 @@ class SandboxTests(unittest.TestCase):
                 self.assertEqual((scratch / "new").read_bytes(), b"extra")
                 self.assertEqual(dispatch("reset", session=session, confirm=True)["status"], "reset")
                 self.assertFalse(scratch.exists())
+                stage = Session(session).directory / "restore-work"
+                stage.mkdir()
+                (stage / "interrupted").write_text("temporary copy", encoding="utf-8")
+                self.assertEqual(dispatch("reset", session=session)["restoreStaging"], str(stage))
+                self.assertEqual(dispatch("reset", session=session, confirm=True)["status"], "reset")
+                self.assertFalse(stage.exists())
                 self.assertEqual(dispatch("restore", session=session, snapshot=saved, confirm=True)["status"], "restored")
                 self.assertEqual((scratch / "record").read_bytes(), b"baseline")
                 self.assertEqual(dispatch("restart", session=session, wait_ms=15000)["status"], "ready")
@@ -223,12 +229,23 @@ class SandboxTests(unittest.TestCase):
                 (scratch / "record").write_bytes(b"later")
                 copytree = sandbox_snapshots.shutil.copytree
                 def fail_restore(source, destination, *args, **kwargs):
-                    if destination == directory / "data":
+                    if destination.name == "staged":
                         raise OSError("simulated disk failure")
                     return copytree(source, destination, *args, **kwargs)
                 with patch.object(sandbox_snapshots.shutil, "copytree", side_effect=fail_restore):
+                    blocked = dispatch("restore", session=session, snapshot=saved, confirm=True)
+                self.assertEqual(blocked["error"]["code"], "snapshot_staging_failed", blocked)
+                self.assertEqual((scratch / "record").read_bytes(), b"later")
+                self.assertIsNone(dispatch("snapshots", session=session)["pendingRestore"])
+                rename = Path.rename
+                def fail_install(source, target):
+                    if source.name == "staged" and target == directory / "data":
+                        raise OSError("simulated installation failure")
+                    return rename(source, target)
+                with patch.object(Path, "rename", fail_install):
                     failed = dispatch("restore", session=session, snapshot=saved, confirm=True)
                 self.assertEqual(failed["status"], "restore_failed", failed)
+                self.assertEqual((scratch / "record").read_bytes(), b"later")
                 recovery = failed["pendingRestore"]["backupSnapshot"]
                 self.assertEqual(dispatch("restart", session=session)["error"]["code"], "restore_pending")
                 self.assertEqual(dispatch("snapshot-delete", session=session, snapshot=recovery, confirm=True)["error"]["code"],
@@ -236,6 +253,14 @@ class SandboxTests(unittest.TestCase):
                 self.assertEqual(dispatch("snapshots", session=session)["pendingRestore"], failed["pendingRestore"])
                 self.assertEqual(dispatch("restore", session=session, snapshot=recovery, confirm=True)["status"], "restored")
                 self.assertEqual((scratch / "record").read_bytes(), b"later")
+                self.assertFalse((directory / "restore-work").exists())
+                with patch.object(Path, "rename", fail_install):
+                    failed = dispatch("restore", session=session, snapshot=saved, confirm=True)
+                recovery = failed["pendingRestore"]["backupSnapshot"]
+                (directory / "snapshots" / recovery / "snapshot.json").unlink()
+                self.assertEqual(dispatch("restore", session=session, snapshot=saved, confirm=True)["status"], "restored")
+                self.assertEqual((scratch / "record").read_bytes(), b"before")
+                self.assertFalse((directory / "restore-work").exists())
                 self.assertEqual(dispatch("snapshot-delete", session=session, snapshot=saved)["status"], "preview")
                 self.assertTrue(snapshot_file.exists())
                 self.assertEqual(dispatch("snapshot-delete", session=session, snapshot=saved, confirm=True)["status"], "deleted")

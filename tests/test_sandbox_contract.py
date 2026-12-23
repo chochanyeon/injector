@@ -109,6 +109,32 @@ class MCPConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SandboxContractTests(unittest.TestCase):
+    def test_snapshot_helper_preflight_blocks_restore_before_mutating_volumes(self):
+        from injector_core import sandbox_snapshots
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"status": "reset", "projects": ["owned"], "engine": "test-engine"}
+            snapshot = "b" * 32
+            path = sandbox_snapshots._path(session, snapshot)
+            path.mkdir(parents=True)
+            archive = path / "volume-0.tar"
+            archive.write_bytes(b"archive")
+            volume = {"name": "owned_data", "labels": {"com.docker.compose.project": "owned"},
+                      "root": {"uid": 1, "gid": 2, "mode": 0o750}, **sandbox_snapshots._file_digest(archive)}
+            (path / "snapshot.json").write_text(json.dumps({
+                "schemaVersion": 2, "sessionId": session.id, "snapshotId": snapshot, "engine": "test-engine",
+                "createdAt": 1, "attempt": 1, "volumes": [volume], "scratch": None
+            }), encoding="utf-8")
+            with (patch.object(sandbox_snapshots, "_storage", return_value=[]),
+                  patch.object(runtime, "_podman", return_value="") as podman,
+                  patch.object(sandbox_snapshots, "_volume_helper",
+                               side_effect=sandbox_snapshots.SnapshotError("snapshot_helper_failed", "unavailable"))):
+                with self.assertRaisesRegex(sandbox_snapshots.SnapshotError, "unavailable"):
+                    sandbox_snapshots.restore(session, None, snapshot, confirm=True)
+                podman.assert_called_once_with(["volume", "ls", "-q"])
+            self.assertNotIn("restorePending", session.state)
+            self.assertFalse(sandbox_snapshots.restore_workspace(session).exists())
+
     def test_legacy_snapshot_preview_discloses_missing_root_permissions(self):
         from injector_core import sandbox_snapshots
         with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
