@@ -25,7 +25,7 @@ from .registry import (RegistryError, SourceProjectError, load_registry, partiti
                        runtime_directory, source_project)
 from .resolution import _SECRET_NAME
 from .sandbox_diagnostics import PENDING_RUN, REMEDIATIONS, STARTING, _compact_status, _diagnostic
-from .sandbox_logs import container_logger, read as read_logs
+from .sandbox_logs import CAPTURE_ISSUES, container_logger, read as read_logs
 from .strict_json import decode_json
 
 
@@ -160,6 +160,10 @@ class Session:
         path = self.directory / f"log-{node}.sqlite"
         runtime._artifact_path(self.directory, path)
         runtime._artifact_path(self.directory, path.with_suffix(".txt"))
+        for code in CAPTURE_ISSUES:
+            runtime._artifact_path(self.directory, path.with_suffix("." + code))
+        for suffix in ("-wal", "-shm"):
+            runtime._artifact_path(self.directory, path.with_name(path.name + suffix))
         return path
 
     def write_spring_config(self, node, settings):
@@ -1067,6 +1071,7 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False, cont
     nodes = list(session.state["nodes"]) if node is None else [node]
     if any(item not in session.state["nodes"] for item in nodes):
         raise SandboxError("unknown_node", "node is outside this sandbox")
+    paths = {name: session.log_path(name) for name in nodes}
     try:
         decoded = json.loads(cursor) if cursor else {**selection, "offsets": {}}
         if (not isinstance(decoded, dict) or decoded.get("session") != session.id
@@ -1082,8 +1087,7 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False, cont
     expired = set()
     while True:
         records, missing = [], []
-        for name in nodes:
-            path = session.log_path(name)
+        for name, path in paths.items():
             try:
                 rows, truncated, high = read_logs(path, offsets.get(name, 0), limit + 1, tail=tail, contains=contains)
             except sqlite3.Error:
@@ -1110,10 +1114,13 @@ def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False, cont
         events.append({"time": when, "node": name, "stream": "combined", "text": message})
     if tail:
         events.reverse()
-    artifacts = {name: str(path) for name in nodes if (path := session.log_path(name).with_suffix(".txt")).is_file()}
+    artifacts = {name: str(path.with_suffix(".txt")) for name, path in paths.items() if path.with_suffix(".txt").is_file()}
+    capture_issues = {name: codes for name, path in paths.items()
+                      if (codes := [code for code in CAPTURE_ISSUES if path.with_suffix("." + code).is_file()])}
     return {"events": events, "cursor": json.dumps({**selection, "offsets": offsets}, separators=(",", ":")),
             "hasMore": not tail and len(records) > len(events), "tailTruncated": tail and len(records) > len(events),
-            "expiredNodes": sorted(expired), "unavailableNodes": missing, "artifacts": artifacts}
+            "expiredNodes": sorted(expired), "unavailableNodes": missing, "artifacts": artifacts,
+            "captureIssues": capture_issues}
 
 
 def _reset_resources(session, *, kinds=("volumes", "networks")):

@@ -107,6 +107,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Independent Podman projects | Implemented | Admit ready nodes efficiently, overlap independent Compose projects and batch ownership checks. | [T-1240](work-items/T-1240.md) |
 | Durable snapshot operations | Implemented | Track independent snapshot workers, progress, bounded waits, reconnectable jobs and idempotency. | [T-1250](work-items/T-1250.md) |
 | Safe restore admission | Implemented | Verify staged scratch before storage mutation and recover interrupted replacement. | [T-1260](work-items/T-1260.md) |
+| Resilient log collection | Implemented | Bound pathological lines, retain masked ordinary output and report independent capture failures. | [T-1270](work-items/T-1270.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |

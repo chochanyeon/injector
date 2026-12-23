@@ -17,7 +17,7 @@ Use trusted checkouts, registry and scenario files. Injector manages a workload'
 
 Use `wait_ms=10000` on start, restart, restart_target and verify (CLI `--wait-ms 10000`). Continue polling only for pending results via `nextAction`. Keep the returned IDs. Check the verdict even when a run completed.
 
-Search recent masked output with `sandbox_logs(session, contains="exception", tail=true)` or CLI `sandbox logs --session ID --contains exception --tail`. Keep the filter on cursor reads. For the earliest retained match omit tail and follow `hasMore`. Inspect the masked archive for older or very long lines.
+Search recent masked output with `sandbox_logs(session, contains="exception", tail=true)` or CLI `sandbox logs --session ID --contains exception --tail`. Keep the filter on cursor reads. For the earliest retained match omit tail and follow `hasMore`. Inspect the masked archive for older or long lines. Check `captureIssues` for incomplete sinks or discarded lines over 1 MiB before drawing conclusions from the logs.
 
 Use compact status fields `focusNode`, `dependencyPath` and `focusHealth` to choose the first dependency to inspect. Check `slowestNodes` to distinguish a build delay from a readiness delay.
 
