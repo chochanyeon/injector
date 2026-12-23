@@ -158,6 +158,37 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         return sorted(name for name in self.podman(kind, "ls", "--format", "{{.Name}}")
                       if name.startswith(project + "_"))
 
+    def test_independent_compose_projects_overlap_readiness_before_app_start(self):
+        compose = {"services": {"probe": {
+            "image": "docker.io/library/busybox:1.37.0",
+            "command": ["sh", "-c", "sleep 20; touch /tmp/ready; exec sleep 600"],
+            "healthcheck": {"test": ["CMD-SHELL", "test -f /tmp/ready"], "interval": "1s",
+                            "timeout": "1s", "retries": 1, "start_period": "25s"}
+        }}}
+        (self.project / "compose.json").write_text(json.dumps(compose), encoding="utf-8")
+        choices = {
+            node: {"execution": {"type": "compose", "file": "compose.json", "service": "probe",
+                                 "projectName": node},
+                   "dependencies": [], "endpoints": {}, "readiness": {"type": "compose", "timeoutSeconds": 75}}
+            for node in ("first", "second")
+        }
+        self.write_nodes(main=process_variant(free_port(), ["first", "second"]), **choices)
+        session = self.start()
+
+        def overlapping(result):
+            nodes = result.get("nodes", {})
+            return all(nodes.get(node, {}).get("phase") == "waiting" for node in choices)
+
+        overlap = self.wait(session, overlapping, "Compose readiness waits never overlapped")
+        self.assertEqual(overlap["nodes"]["main"]["phase"], "pending")
+        ready = self.finished(session)
+        self.assertEqual(ready["status"], "ready", ready)
+        containers = self.containers(session)
+        self.assertEqual(len(containers), 2)
+        projects = {json.loads("\n".join(self.podman("inspect", container)))[0]["Config"]["Labels"]["com.docker.compose.project"]
+                    for container in containers}
+        self.assertEqual(len(projects), 2)
+
     def test_named_volume_snapshot_replaces_data_and_survives_reset(self):
         self.write_compose(free_port())
         session = self.start()

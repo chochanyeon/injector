@@ -436,7 +436,7 @@ def check(registry, target, profile=None, project=None, scenario=None, variant=N
     root = Path(spec["project"])
     prepared, _, _, _ = runtime._preflight(data, plan, root, target, spec["registry"], check_hosts=True,
                                            sandbox=session, java_runtimes=java_runtimes)
-    engine = runtime._compose_conflicts(prepared, None, root)
+    engine = runtime._compose_conflicts(prepared, None, root, bulk=True)
     try:
         runtime._check_host_ports(prepared, None)
     except runtime.ExecutionRequirementError as error:

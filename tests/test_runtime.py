@@ -66,6 +66,42 @@ class RuntimeTests(unittest.TestCase):
         stop(self.root)
         self.temporary.cleanup()
 
+    def test_bulk_compose_ownership_uses_one_project_scan_and_rejects_foreign_services(self):
+        prepared = []
+        for service in ("db", "cache", "api"):
+            variant = {"execution": {"type": "compose", "projectName": "test", "service": service}}
+            prepared.append((service, variant, None, None, self.root, {}))
+        container = {"Config": {"Labels": {"com.docker.compose.project": "test", "com.docker.compose.service": "cache",
+                                           "io.injector.session": "mine"}}}
+        with (patch.object(runtime, "_podman_identity", return_value="engine"),
+              patch.object(runtime, "_containers", return_value=["id"]) as scan,
+              patch.object(runtime, "_podman_inspect", return_value=[container]) as inspect):
+            self.assertEqual(runtime._compose_conflicts(prepared, {"id": "mine"}, self.root, bulk=True), "engine")
+            scan.assert_called_once_with("com.docker.compose.project=test")
+            inspect.assert_called_once_with(["id"])
+            with self.assertRaisesRegex(RegistryError, "outside this session"):
+                runtime._compose_conflicts(prepared, {"id": "other"}, self.root, bulk=True)
+
+    def test_parallel_mutation_keys_protect_shared_projects_and_image_builds(self):
+        from injector_core.startup import mutation_keys
+
+        executions = {
+            "first": {"type": "compose", "projectName": "one"},
+            "second": {"type": "compose", "projectName": "two"},
+            "shared": {"type": "compose", "projectName": "one"},
+            "builder": {"type": "compose", "projectName": "build"},
+            "reader": {"type": "compose", "projectName": "read"},
+            "java": {"type": "process", "gradleBootJar": {"task": ":bootJar"}},
+        }
+        configs = {node: {"service": {"image": "busybox"}} for node in ("first", "second", "shared")}
+        configs["builder"] = {"service": {"image": "local:test", "build": "."}}
+        configs["reader"] = {"service": {"image": "local:test"}}
+        keys = mutation_keys([(node, {"execution": execution}) for node, execution in executions.items()], configs)
+        self.assertFalse(set(keys["first"]) & set(keys["second"]))
+        self.assertEqual(set(keys["first"]) & set(keys["shared"]), {("compose-project", "one")})
+        self.assertEqual(set(keys["builder"]) & set(keys["reader"]), {("image", "local:test")})
+        self.assertEqual(set(keys["builder"]) & set(keys["java"]), {("build", "shared")})
+
     def test_malformed_http_response_is_an_unready_probe(self):
         variant = process_variant(10001)
         with patch.object(runtime, 'build_opener') as opener:

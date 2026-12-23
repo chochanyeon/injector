@@ -33,7 +33,7 @@ from .rendering import SPRING_LOCATION, _artifact_path, _replace_file, plan_rend
 from .resolution import MissingEnvironmentReference, resolve_node, selected_variant
 from .strict_json import decode_json
 from .state_io import state_io as _state_io
-from .startup import launch_graph
+from .startup import launch_graph, mutation_keys
 
 _processes = {}
 _active_observation_error = "stop the active Injector session before recording an observation"
@@ -269,7 +269,7 @@ def _verify_session_engine(session):
             raise RegistryError("Podman connection changed; select the original connection or recover the stale session")
 
 
-def _compose_conflicts(prepared, previous, root):
+def _compose_conflicts(prepared, previous, root, *, bulk=False):
     names = [(variant["execution"]["projectName"], variant["execution"]["service"], working, environment)
              for _, variant, _, _, working, environment in prepared if variant["execution"]["type"] == "compose"]
     if not names:
@@ -277,6 +277,7 @@ def _compose_conflicts(prepared, previous, root):
     daemon = _podman_identity()
     owned = None
     checked = set()
+    project_containers = {}
     for project, service, working, environment in names:
         cwd = working or root
         connection = (cwd, *(environment.get(key) for key in _podman_connection_keys))
@@ -284,6 +285,16 @@ def _compose_conflicts(prepared, previous, root):
             if _podman_identity(environment, cwd) != daemon:
                 raise RegistryError(f"{service}: registry settings select another Podman connection")
             checked.add(connection)
+        if bulk:
+            if project not in project_containers:
+                ids = _containers("com.docker.compose.project=" + project)
+                project_containers[project] = [container["Config"]["Labels"] or {}
+                                               for container in _podman_inspect(ids)]
+            candidates = [labels for labels in project_containers[project]
+                          if labels.get("com.docker.compose.service") == service]
+            if any(not previous or labels.get("io.injector.session") != previous["id"] for labels in candidates):
+                raise RegistryError(f"{service}: Compose service already exists outside this session; choose a dedicated projectName")
+            continue
         candidates = _containers("com.docker.compose.project=" + project, "com.docker.compose.service=" + service)
         if candidates and owned is None:
             owned = set(_containers("io.injector.session=" + previous["id"])) if previous else set()
@@ -1315,7 +1326,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             data, plan, root, target, registry, check_hosts=True, compose_fingerprints=compose_fingerprints,
             injection_urls=injection_urls, run_config_path=run_config_path, sandbox=sandbox, node_projects=node_projects,
             reuse_configs=reuse_configs)
-        daemon = _compose_conflicts(prepared, previous, root)
+        daemon = _compose_conflicts(prepared, previous, root, bulk=sandbox is not None)
         cancel = sandbox.check_cancel if sandbox is not None else lambda: None
         restart_node = target if sandbox is not None and sandbox.state.get("launchMode") == "target" else None
         if sandbox is not None:
@@ -1369,14 +1380,17 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             session["dependencySignatures"] = signatures
         _save(directory, session)
         state_lock = sandbox.state_lock if sandbox is not None else RLock()
-        mutation_lock = RLock()
+        node_keys = mutation_keys(prepared, reuse_configs)
+        mutation_locks = {key: RLock() for keys in node_keys.values() for key in keys}
 
         def launch(item, cancel):
             node, variant, settings, command, working, environment = item
             execution = variant["execution"]
             kind = execution["type"]
-            # Compose may share project networks/images and Gradle may share build outputs.
-            with mutation_lock if kind == "compose" or execution.get("gradleBootJar") else nullcontext():
+            # Separate image-only projects may create resources concurrently.
+            with ExitStack() as mutations:
+                for key in node_keys[node]:
+                    mutations.enter_context(mutation_locks[key])
                 cancel()
                 emit({"node": node, "phase": "starting"})
                 if kind == "intellij":
@@ -1480,7 +1494,8 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             if ide_key is not None:
                 session["idePlan"] = ide_key
                 _save(directory, session)
-            if prepared[-1][1]["execution"]["type"] == "intellij":
+            execution = prepared[-1][1]["execution"]
+            if execution["type"] == "intellij":
                 result["runConfiguration"] = str(artifact.run_path)
                 result["runConfigurationName"] = artifact.run_name
                 result["externalRunConfiguration"] = (not artifact.run_in_project or (
