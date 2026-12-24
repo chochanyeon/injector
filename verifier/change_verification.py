@@ -18,6 +18,8 @@ from uuid import uuid4
 
 import psutil
 
+from injector_core.process_identity import is_same_process, record_process
+
 from injector_core.state_io import state_io
 from injector_core.strict_json import decode_json
 
@@ -1085,7 +1087,7 @@ def run_checks(run):
     if plan["state"] != "queued":
         return _current_verdict(plan, run)
     plan.update(state="running", results=[])
-    write_json(run / "worker.json", {"pid": os.getpid(), "created": psutil.Process().create_time()})
+    write_json(run / "worker.json", record_process(os.getpid(), "created"))
     write_json(report_path, plan)
     budget = RUN_DEADLINE.set(time.monotonic() + (plan.get("deadlineAt", time.time()) - time.time()))
     try:
@@ -1245,9 +1247,9 @@ def start_run(storage, plan, *, keep_failed_checkouts=False):
                                       start_new_session=os.name == "posix",
                                       creationflags=flags)
         try:
-            created = psutil.Process(worker.pid).create_time()
+            identity = record_process(worker.pid, "created")
             if not (run / "worker.json").exists():
-                write_json(run / "worker.json", {"pid": worker.pid, "created": created})
+                write_json(run / "worker.json", identity)
         except psutil.NoSuchProcess:
             pass
         Thread(target=worker.wait, daemon=True).start()
@@ -1328,7 +1330,7 @@ def get_run(storage, run_id, project, policy, *, cancel=False, wait_ms=0):
             if type(worker.get("pid")) is not int or worker["pid"] <= 0 or type(worker.get("created")) not in (int, float):
                 raise InvalidEvidence("Invalid worker record")
             proc = psutil.Process(worker["pid"])
-            if proc.create_time() != worker["created"] or proc.status() == psutil.STATUS_ZOMBIE:
+            if not is_same_process(proc, worker, "created") or proc.status() == psutil.STATUS_ZOMBIE:
                 raise psutil.NoSuchProcess(worker["pid"])
         except (psutil.NoSuchProcess, FileNotFoundError):
             report = _read_report(run, project, policy)

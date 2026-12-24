@@ -26,6 +26,7 @@ from .federation import expand_registry
 from .hostnames import check_resolution
 from .planning import build_plan
 from .ports import duplicate_claim, published_targets, publishes_host_port
+from .process_identity import is_same_process, record_process
 from .process_runner import terminate_job
 from .registry import (RegistryError, _project_path, _validate_references, load_registry,
                        partitioned_runtime_directory, registry_path, registry_profile, runtime_directory, source_project)
@@ -346,7 +347,7 @@ def _session(directory):
 def _owned_process(resource):
     try:
         process = psutil.Process(resource["pid"])
-        if process.create_time() != resource["created"]:
+        if not is_same_process(process, resource, "created"):
             raise RegistryError("process identity changed; refusing to stop an unrelated process")
         return process
     except psutil.NoSuchProcess:
@@ -498,7 +499,7 @@ def recover(project, *, registry=None):
                     if item["type"] != "process":
                         continue
                     try:
-                        if psutil.Process(item["pid"]).create_time() == item["created"]:
+                        if is_same_process(psutil.Process(item["pid"]), item, "created"):
                             raise RegistryError("an owned process is still running; stop it before recovering the session")
                     except psutil.NoSuchProcess:
                         pass
@@ -771,10 +772,9 @@ def _start_process(directory, session, node, command, working, environment, diag
     except OSError as error:
         raise RegistryError("could not start managed process runner") from error
     try:
-        created = psutil.Process(process.pid).create_time()
+        identity = record_process(process.pid, "created")
         with state_lock or nullcontext():
-            session["resources"].append({"node": node, "type": "process", "pid": process.pid,
-                                         "created": created, "runner": runner})
+            session["resources"].append({"node": node, "type": "process", **identity, "runner": runner})
             _processes[process.pid] = process
             _save(directory, session)
         process.stdin.write(b"1" + (json.dumps(masks).encode("utf-8") if live_log is not None else b""))

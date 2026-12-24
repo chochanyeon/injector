@@ -71,6 +71,7 @@ class SandboxFixture:
         # The sandbox and job record are finalized just before their workers exit.
         # Wait for the identified processes before deleting their temporary checkout.
         import psutil
+        from injector_core.process_identity import is_same_process
 
         directory = self.checkout / ".local" / "sandboxes" / session
         state = json.loads((directory / "status.json").read_bytes())
@@ -80,7 +81,7 @@ class SandboxFixture:
                 try:
                     process = psutil.Process(identity["pid"])
                     deadline = time.monotonic() + 10
-                    while process.create_time() == identity["createdAt"] and process.status() != psutil.STATUS_ZOMBIE:
+                    while is_same_process(process, identity, "createdAt") and process.status() != psutil.STATUS_ZOMBIE:
                         self.assertLess(time.monotonic(), deadline, "cleanup worker did not exit")
                         time.sleep(0.05)
                 except psutil.NoSuchProcess:

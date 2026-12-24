@@ -57,6 +57,29 @@ def write_registry(root, data):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_linux_process_identity_survives_clock_change_and_rejects_pid_reuse(self):
+        from injector_core import process_identity, sandbox
+
+        pid = 4242
+        process = Mock(pid=pid)
+        process.create_time.return_value = 1000
+        process.status.return_value = psutil.STATUS_RUNNING
+        with (patch.object(process_identity.sys, "platform", "linux"),
+              patch.object(process_identity.psutil, "Process", return_value=process),
+              patch.object(process_identity, "_boot_id", return_value="boot-a"),
+              patch.object(Path, "read_bytes", return_value=b"4242 (an app) name) " + b"S " + b"0 " * 18 + b"38 0") as stat):
+            record = process_identity.record_process(pid, "created")
+            self.assertEqual(record["linuxStart"], "boot-a:38")
+            process.create_time.return_value = 1001
+            self.assertIs(runtime._owned_process(record), process)
+            worker = {"worker": {**record, "createdAt": record["created"]}}
+            self.assertTrue(sandbox._worker_alive(worker))
+            stat.return_value = stat.return_value.replace(b"38 0", b"39 0")
+            process.create_time.return_value = 1000
+            self.assertFalse(sandbox._worker_alive(worker))
+            with self.assertRaisesRegex(RegistryError, "process identity changed"):
+                runtime._owned_process(record)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name).resolve()

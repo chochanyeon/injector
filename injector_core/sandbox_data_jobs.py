@@ -12,6 +12,7 @@ from uuid import uuid4
 import psutil
 
 from . import runtime, sandbox
+from .process_identity import record_process
 from .registry import RegistryError
 
 
@@ -173,7 +174,7 @@ def submit(session, operation, options, *, request_id=None, wait_ms=0):
                                               creationflags=flags, start_new_session=os.name != "nt")
                 Thread(target=worker.wait, daemon=True).start()
                 with worker.stdin:
-                    record["worker"] = {"pid": worker.pid, "createdAt": psutil.Process(worker.pid).create_time()}
+                    record["worker"] = record_process(worker.pid, "createdAt")
                     _write(session, record)
                     session.update(dataJob=job, dataJobOperation=operation)
                     worker.stdin.write(b"1")

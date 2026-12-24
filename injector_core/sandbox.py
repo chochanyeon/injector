@@ -21,6 +21,7 @@ import psutil
 from . import runtime, sandbox_inventory, sandbox_snapshots
 from .observation import _plan_observation, _write_artifact
 from .observation_contract import MAX_OBSERVATION_BYTES, decode_document, read_document, read_document_bytes
+from .process_identity import is_same_process, record_process
 from .registry import (RegistryError, SourceProjectError, load_registry, partitioned_runtime_directory, registry_path,
                        runtime_directory, source_project)
 from .resolution import _SECRET_NAME
@@ -318,7 +319,7 @@ def _worker_alive(state):
         return False
     try:
         process = psutil.Process(worker["pid"])
-        return process.create_time() == worker["createdAt"] and process.status() != psutil.STATUS_ZOMBIE
+        return is_same_process(process, worker, "createdAt") and process.status() != psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         return False
     except psutil.AccessDenied:
@@ -656,7 +657,7 @@ def _begin(session, mode, launch_source, **selection):
                                       env=dict(os.environ), stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
         Thread(target=worker.wait, daemon=True).start()
         with worker.stdin:
-            session.update(worker={"pid": worker.pid, "createdAt": psutil.Process(worker.pid).create_time()})
+            session.update(worker=record_process(worker.pid, "createdAt"))
             worker.stdin.write(b"1")
     except (OSError, psutil.Error):
         session.update(status="failed", error={"code": "worker_start", "message": "could not start sandbox worker"})

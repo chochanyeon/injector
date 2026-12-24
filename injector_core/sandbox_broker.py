@@ -21,6 +21,7 @@ from . import runtime
 from .loopback import LoopbackHTTPServer
 from .registry import RegistryError
 from .sandbox import ROOT, SandboxError, _launch_lock, _private_file, _read, _worker_alive, _write, dispatch
+from .process_identity import record_process
 from .sandbox_diagnostics import _diagnostic
 
 
@@ -331,7 +332,7 @@ def _serve_locked(owner):
 
         metadata = _runtime_metadata()
         metadata["launchSource"] = launch_source
-        record = {"pid": os.getpid(), "createdAt": psutil.Process().create_time(),
+        record = {**record_process(os.getpid(), "createdAt"),
                   "port": server.server_port, "token": token, "runtime": metadata, "launchId": launch_id,
                   "verifierStorage": str(storage_root()),
                   "verifierEvidenceVersion": EVIDENCE_VERSION, "verifierSparseCheckout": 2,

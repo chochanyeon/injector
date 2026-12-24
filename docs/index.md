@@ -152,6 +152,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1360](work-items/T-1360.md) | Stage Gradle Boot JARs with configuration on demand | Complete | Complete | [Verification](work-items/T-1360.md#verification) |
 | [T-1370](work-items/T-1370.md) | Check Spring configuration and snapshot storage before launch | Complete | Complete | [Verification](work-items/T-1370.md#verification) |
 | [T-1380](work-items/T-1380.md) | Run warm variant changes and migration rehearsals | Complete | Complete | [Verification](work-items/T-1380.md#verification) |
+| [T-1390](work-items/T-1390.md) | Use stable process identities on Linux | Complete | Complete | [Verification](work-items/T-1390.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

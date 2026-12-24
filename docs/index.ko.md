@@ -152,6 +152,7 @@
 | [T-1360](work-items/T-1360.ko.md) | Gradle configure-on-demand에서 Boot JAR 준비 | 완료 | 완료 | [검증](work-items/T-1360.ko.md#검증) |
 | [T-1370](work-items/T-1370.ko.md) | Spring 설정과 스냅샷 저장소 사전 검사 | 완료 | 완료 | [검증](work-items/T-1370.ko.md#검증) |
 | [T-1380](work-items/T-1380.ko.md) | variant 전환과 마이그레이션 리허설 | 완료 | 완료 | [검증](work-items/T-1380.ko.md#검증) |
+| [T-1390](work-items/T-1390.ko.md) | Linux 프로세스 식별 안정화 | 완료 | 완료 | [검증](work-items/T-1390.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

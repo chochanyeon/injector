@@ -119,6 +119,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Stage Gradle Boot JARs with configuration on demand | Implemented | Register the staging task on the selected project before task selection. | [T-1360](work-items/T-1360.md) |
 | Check Spring configuration and snapshot storage before launch | Implemented | Resolve local Spring imports and report anonymous Compose volume destinations before startup. | [T-1370](work-items/T-1370.md) |
 | Run warm variant changes and migration rehearsals | Implemented | Restart one workload, prepare portable settings and verify a variant matrix on one checkout. | [T-1380](work-items/T-1380.md) |
+| Use stable process identities on Linux | Implemented | Use kernel start ticks and boot ID for new ownership records. | [T-1390](work-items/T-1390.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |
