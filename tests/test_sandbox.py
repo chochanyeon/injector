@@ -23,6 +23,19 @@ from test_runtime import fixture, free_port, process_variant, write_registry
 
 
 class SandboxTests(unittest.TestCase):
+    def test_session_read_rechecks_a_replaced_file_and_rejects_null(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = Session("a" * 32)
+            session.directory.mkdir(parents=True)
+            state = {"sessionId": session.id, "status": "queued", "nodes": {},
+                     "input": {"registry": "registry.json", "project": folder}}
+            session.state_path.write_text(json.dumps(state), encoding="utf-8")
+            with patch.object(Path, "read_text", side_effect=[FileNotFoundError(), json.dumps(state)]):
+                self.assertEqual(session.read_state(), state)
+            session.state_path.write_text("null", encoding="utf-8")
+            with self.assertRaisesRegex(sandbox.SandboxError, "invalid sandbox status"):
+                session.read_state()
+
     def test_independent_dependencies_launch_together_and_publish_complete_evidence(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -729,7 +742,9 @@ class SandboxTests(unittest.TestCase):
             root = Path(folder).resolve()
             data = fixture(root)
             dependency = data["nodes"][1]["variants"]["local"]
-            port = free_port()
+            with socket.socket(type=socket.SOCK_DGRAM) as udp:
+                udp.bind(("127.0.0.1", 0))
+                port = udp.getsockname()[1]
             address = {"host": "127.0.0.1", "port": port}
             dependency["endpoints"]["udp"] = {"protocol": "udp", "bind": address, "addresses": {"host": address}}
             command = dependency["execution"]["command"]
@@ -739,7 +754,8 @@ class SandboxTests(unittest.TestCase):
             session = dispatch("start", registry=path, target="main")["sessionId"]
             directory = Session(session).directory
             try:
-                self.assertEqual(self.wait_for_start(session)["status"], "ready")
+                started = self.wait_for_start(session)
+                self.assertEqual(started["status"], "ready", started)
                 original = {item["node"]: item for item in runtime._session(directory)["resources"]}
                 runtime._stop_process(original["main"])
                 status = dispatch("status", session=session)

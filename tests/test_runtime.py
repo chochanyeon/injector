@@ -1,7 +1,7 @@
 from http.client import BadStatusLine
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shlex
 import socket
 import subprocess
@@ -1072,6 +1072,29 @@ class RuntimeTests(unittest.TestCase):
             runtime._stop_process(resource)
             with self.assertRaises(PermissionError):
                 runtime._stop_process(resource)
+
+    def test_detached_stop_does_not_wait_for_zombies_or_signal_them_again(self):
+        process = Mock()
+        process.children.return_value = []
+        process.status.return_value = psutil.STATUS_ZOMBIE
+        with (patch.object(runtime.os, "name", "posix"), patch.object(runtime, "_owned_process", return_value=process),
+              patch.object(runtime.os, "killpg", create=True) as signal_group,
+              patch.object(runtime.time, "sleep") as sleep):
+            runtime._stop_process({"pid": 1234, "runner": "test"})
+        signal_group.assert_called_once_with(1234, runtime.signal.SIGTERM)
+        sleep.assert_not_called()
+
+    def test_windows_transient_extended_path_is_rechecked_for_containment(self):
+        root = PureWindowsPath("C:/session")
+        path = Mock(parents=[root])
+        path.is_symlink.return_value = False
+        transient = PureWindowsPath("//?/C:/session/environment.json")
+        with patch.object(runtime.os, "name", "nt"):
+            path.resolve.side_effect = [transient, root / "environment.json"]
+            runtime._artifact_path(root, path)
+            path.resolve.side_effect = [transient, PureWindowsPath("C:/elsewhere/environment.json")]
+            with self.assertRaisesRegex(RegistryError, "escapes the project"):
+                runtime._artifact_path(root, path)
 
     def test_mode_ambiguity_requires_profile(self):
         self.data['profiles']['mock'] = self.data['profiles']['dummy']

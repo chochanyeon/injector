@@ -375,6 +375,26 @@ def _group_has_live_processes(group):
     return False
 
 
+def _wait_for_exit(processes, timeout=3):
+    # A detached cleanup worker cannot reap another worker's children.
+    # Zombies have already released their ports and files.
+    deadline = time.monotonic() + timeout
+    while processes:
+        alive = []
+        for process in processes:
+            try:
+                if process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
+                    alive.append(process)
+            except psutil.NoSuchProcess:
+                pass
+        remaining = deadline - time.monotonic()
+        if not alive or remaining <= 0:
+            return alive
+        time.sleep(min(0.05, remaining))
+        processes = alive
+    return []
+
+
 def _stop_process(resource):
     pid = resource["pid"]
     runner = resource.get("runner")
@@ -394,10 +414,11 @@ def _stop_process(resource):
             try:
                 processes = [*process.children(recursive=True), process]
                 os.killpg(pid, signal.SIGTERM)
-                _, alive = psutil.wait_procs(processes, timeout=3)
+                alive = _wait_for_exit(processes)
                 if alive:
                     os.killpg(pid, signal.SIGKILL)
-                    psutil.wait_procs(alive, timeout=3)
+                    if _wait_for_exit(alive):
+                        raise RegistryError("managed process group did not exit")
             except ProcessLookupError:
                 pass
             except PermissionError:

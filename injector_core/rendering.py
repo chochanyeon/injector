@@ -57,7 +57,12 @@ class RenderedConfig:
 
 
 def _artifact_path(root, path):
-    if not path.resolve().is_relative_to(root):
+    resolved = path.resolve()
+    # Windows can retain the extended path prefix if the file was created
+    # or replaced between realpath's two lookups. Recheck containment.
+    if os.name == "nt" and not resolved.is_relative_to(root) and resolved.drive.startswith("\\\\?\\"):
+        resolved = path.resolve()
+    if not resolved.is_relative_to(root):
         raise RegistryError("generated configuration path escapes the project")
     for part in (path, *path.parents):
         if part == root:

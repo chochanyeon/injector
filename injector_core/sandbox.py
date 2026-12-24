@@ -89,10 +89,14 @@ class Session:
     def read_state(self):
         try:
             state = _read(self.state_path)
+            if state is None:
+                if not self.state_path.exists():
+                    return None
+                # A concurrent atomic replacement can race the first lookup
+                # on a Windows-mounted filesystem. Still reject JSON null.
+                state = _read(self.state_path)
         except (ValueError, RecursionError):
             raise SandboxError("invalid_session_record", "cannot decode sandbox status.json") from None
-        if state is None and not self.state_path.exists():
-            return None
         if (not isinstance(state, dict) or state.get("sessionId") != self.id
                 or not isinstance(state.get("status"), str) or not isinstance(state.get("input"), dict)
                 or not all(isinstance(state["input"].get(key), str) for key in ("project", "registry"))
@@ -265,16 +269,16 @@ class Session:
 
     def process_environment(self, node, settings, environment):
         data = self.directory / "data" / node
-        runtime._artifact_path(self.directory, data)
-        data.mkdir(parents=True, exist_ok=True)
-        evidence = self.attempt_directory / "environment.json"
-        runtime._artifact_path(self.directory, evidence)
         normalize = str.casefold if os.name == "nt" else str
         overridden = {normalize(name) for name in settings.env} | {normalize("INJECTOR_SANDBOX_DATA")}
         configured = {channel: {key: {"source": origin, "sensitive": key in settings.secret_keys[channel]}
                                for key, origin in settings.origins[channel].items()}
                       for channel in ("env", "vmProperties", "springProperties")}
         with self.state_lock:
+            runtime._artifact_path(self.directory, data)
+            data.mkdir(parents=True, exist_ok=True)
+            evidence = self.attempt_directory / "environment.json"
+            runtime._artifact_path(self.directory, evidence)
             report = _read(evidence) or {"schemaVersion": 1, "attempt": self.attempt, "source": self.state["environmentSource"],
                                          "policy": "inherit", "processes": {}}
             report["processes"][node] = {"inheritedVariables": sorted(name for name in environment if normalize(name) not in overridden),
