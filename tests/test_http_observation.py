@@ -35,14 +35,33 @@ def artifact(coverage="observed"):
 
 
 class HTTPObservationTests(unittest.TestCase):
+    def test_response_verdict_requires_consistent_evidence(self):
+        response = {"status": 201, "fields": {"/accepted": True}}
+        document = {"schemaVersion": 3, "scenario": "orders", "scenarioDigest": "0" * 64,
+                    "profile": "local", "variants": {"orders": "local"}, "targetNode": "orders",
+                    "coverage": "observed", "target": response,
+                    "checks": [{"id": "response", "when": "response", "verdict": "PASS",
+                                "expected": response, "actual": response}]}
+        for change in ({"actual": {"status": 500}}, {"expected": {"status": 201, "fields": {"/accepted": 1}}},
+                       {"verdict": "FAIL"}, {"actual": None}):
+            check = {**document["checks"][0], **change}
+            if check["actual"] is None:
+                del check["actual"]
+            with self.subTest(change=change), self.assertRaises(RegistryError):
+                compare_observations({**document, "checks": [check]}, document, prove_fix="response")
+
     def test_manual_http_recording_from_empty_session_exports_a_replayable_suite(self):
         from urllib.request import ProxyHandler, Request, build_opener
         from urllib.error import HTTPError
         from injector_core.observation_contract import read_document
 
         registry = self.project / "registry.json"
+        data = json.loads(registry.read_bytes())
+        variants = data["nodes"][0]["variants"]
+        variants["global"] = deepcopy(variants["local"])
+        registry.write_text(json.dumps(data), encoding="utf-8")
         with patch.dict(os.environ, INJECTOR_DEMO_WAREHOUSE="seoul"):
-            started = dispatch("start", registry=str(registry), target="orders", wait_ms=15000)
+            started = dispatch("start", registry=str(registry), target="orders", variant=["orders=global"], wait_ms=15000)
         session = started["sessionId"]
         try:
             self.assertEqual(started["status"], "ready", started)
@@ -96,6 +115,15 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual(empty["skipped"], {"request_body_disabled": 1, "query_not_selected": 1})
             self.assertNotIn("suite", empty)
             self.assertFalse(list(Path(empty["directory"]).glob("recorded-*.json")))
+            blocked_export = dispatch("record-start", session=session, include_json=True)
+            (Path(blocked_export["directory"]) / "suite.json").mkdir()
+            request = Request(blocked_export["url"].rstrip("/") + "/orders", data=b'{"product":"fixture"}',
+                              headers={"Content-Type": "application/json"})
+            with client.open(request, timeout=8) as response:
+                self.assertEqual(response.status, 201)
+            failed_export = dispatch("record-stop", session=session, recording=blocked_export["recordingId"])
+            self.assertEqual(failed_export.get("error", {}).get("code"), "recording_export_failed", failed_export)
+            self.assertEqual(dispatch("status", session=session)["status"], "ready")
             bounded = dispatch("record-start", session=session, limit=1, response_field=["/accepted"],
                                include_json=True, query_key=["ref"])
             self.assertEqual(bounded["status"], "recording", bounded)
@@ -114,6 +142,25 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual(dispatch("record-status", session=session, recording=recording["recordingId"])["recorded"], 1)
         finally:
             dispatch("reset", session=session, confirm=True)
+
+        with TemporaryDirectory() as folder:
+            candidate = Path(folder) / "candidate"
+            shutil.copytree(self.project, candidate)
+            output = Path(folder) / "verification"
+            result = self.cli("verify-suite", automatic["suite"], "--project", self.project,
+                              "--candidate-project", candidate, "--output", output)
+            self.assertEqual(result.returncode, 0, result.stdout or result.stderr)
+            self.assertEqual(json.loads(result.stdout)["verdict"], "PASS")
+            for side in ("baseline", "candidate"):
+                evidence = read_document(output / "01" / f"{side}.json", "observation")
+                self.assertEqual(evidence["variants"]["orders"], "global")
+            del variants["global"]
+            (candidate / "registry.json").write_text(json.dumps(data), encoding="utf-8")
+            blocked = self.cli("check-suite", automatic["suite"], "--project", self.project,
+                               "--candidate-project", candidate)
+            self.assertEqual(blocked.returncode, 2, blocked.stdout or blocked.stderr)
+            diagnostic = json.loads(blocked.stdout)["diagnostics"][0]
+            self.assertEqual((diagnostic["code"], diagnostic["side"]), ("invalid_registry", "candidate"))
 
     def setUp(self):
         temporary = TemporaryDirectory()

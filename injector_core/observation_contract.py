@@ -15,6 +15,13 @@ def _document_name(kind):
     return "verification suite" if kind == "suite" else f"HTTP {kind}"
 
 
+def response_matches(expected, actual):
+    fields = actual.get("fields", {})
+    wanted = expected.get("fields", {})
+    return (actual["status"] == expected["status"] and fields.keys() == wanted.keys()
+            and all(type(fields[key]) is type(value) and fields[key] == value for key, value in wanted.items()))
+
+
 def validate_document(data, kind):
     trace = isinstance(data, dict) and data.get("schemaVersion") == 2
     response = isinstance(data, dict) and data.get("schemaVersion") == 3
@@ -59,6 +66,13 @@ def validate_document(data, kind):
         elif response:
             if data["targetNode"] not in data["variants"]:
                 raise RegistryError("HTTP target is outside the selected variants")
+            check = data["checks"][0]
+            actual = check.get("actual")
+            if actual is not None and not response_matches(data["target"], actual):
+                raise RegistryError("HTTP check differs from the recorded target response")
+            if check["verdict"] != "INCONCLUSIVE":
+                if actual is None or response_matches(check["expected"], actual) != (check["verdict"] == "PASS"):
+                    raise RegistryError("HTTP verdict is inconsistent with the recorded response")
         elif not all(data["edge"][key] in data["variants"] for key in ("caller", "dependency")):
             raise RegistryError("observation edge is outside the selected variants")
     return data

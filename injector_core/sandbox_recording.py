@@ -218,7 +218,7 @@ class LiveRecorder:
 
     def poll(self):
         if self.server is not None:
-            if not self.live() or len(self.cases) >= self.options["limit"]:
+            if not self.live():
                 self.close()
             return
         try:
@@ -244,8 +244,8 @@ class LiveRecorder:
             self.server = LoopbackHTTPServer(("127.0.0.1", 0), _handler(self))
             self.server.daemon_threads = False
             self.thread = Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
-            self.thread.start()
             self.url = f"http://127.0.0.1:{self.server.server_port}{self.upstream.path}"
+            self.thread.start()
             self.persist("recording", url=self.url)
         except (OSError, RegistryError):
             self.persist("failed", error={"code": "recording_setup_failed", "message": "select a local HTTP endpoint"})
@@ -259,9 +259,16 @@ class LiveRecorder:
         self.server = None
         summary = {}
         if self.cases:
-            suite = validate_document({"schemaVersion": 1, "name": "recorded", "target": self.plan["targets"][0],
-                                       "profile": self.plan["profile"], "cases": self.cases}, "suite")
-            sandbox._write(self.folder / "suite.json", suite)
+            suite = {"schemaVersion": 1, "name": "recorded", "target": self.plan["targets"][0],
+                     "profile": self.plan["profile"], "cases": self.cases}
+            if overrides := sandbox._effective_input(self.session.state)["variants"]:
+                suite["variantOverrides"] = overrides
+            try:
+                sandbox._write(self.folder / "suite.json", validate_document(suite, "suite"))
+            except (OSError, RegistryError):
+                self.persist("failed", error={"code": "recording_export_failed",
+                                              "message": "Check the recording directory and review saved cases."})
+                return
             summary["suite"] = str(self.folder / "suite.json")
         self.persist("complete", **summary)
 
@@ -276,7 +283,9 @@ class LiveRecorder:
                 self.cases.append({"scenario": filename})
             except _Skip as reason:
                 self.skipped[str(reason)] += 1
-            except (RegistryError, ValueError, OSError, RecursionError):
+            except OSError:
+                self.skipped["case_write_failed"] += 1
+            except (ValueError, RecursionError):
                 self.skipped["unsupported"] += 1
             try:
                 self.persist("recording", url=self.url)
@@ -286,7 +295,7 @@ class LiveRecorder:
 
     def _draft(self, method, path, content_type, body, reply, content):
         parsed = urlsplit(path)
-        if any(key not in self.options["queryKeys"] for key, _ in parse_qsl(
+        if parsed.query and any(key not in self.options["queryKeys"] for key, _ in parse_qsl(
                 parsed.query, keep_blank_values=True, strict_parsing=True, max_num_fields=32)):
             raise _Skip("query_not_selected")
         request = {"method": method, "path": path}

@@ -11,7 +11,7 @@ import threading
 from urllib.parse import parse_qsl, urlsplit
 
 from .loopback import LoopbackHTTPServer
-from .observation_contract import MAX_OBSERVATION_BYTES, read_document, validate_document
+from .observation_contract import MAX_OBSERVATION_BYTES, read_document, response_matches, validate_document
 from .registry import RegistryError, _parse_json
 from .resolution import _address_value, selected_variant
 from .runtime import check_observation_idle, prepare, select_plan
@@ -108,12 +108,11 @@ def _response_check(check_id, phase, expected, status, content):
     expected_fields = expected.get("fields", {})
     if status == expected["status"]:
         try:
-            fields = actual["fields"] = _project_fields(content, expected_fields)
+            actual["fields"] = _project_fields(content, expected_fields)
         except (ValueError, RecursionError):
             verdict = "INCONCLUSIVE" if phase == "before" else "FAIL"
             return {**evidence, "verdict": verdict, "reason": "invalid-response-fields"}
-        if fields.keys() == expected_fields.keys() and all(
-                type(fields[key]) is type(value) and fields[key] == value for key, value in expected_fields.items()):
+        if response_matches(expected, actual):
             return {**evidence, "verdict": "PASS"}
     if phase == "before":
         return {**evidence, "reason": "unexpected-initial-state"}
@@ -356,11 +355,11 @@ def _write_artifact(destination, result, *, limit=None):
 
 
 def _record_http(project, target, profile, observation, destination, registry, emit=lambda event: None, *,
-                 node_projects=None, checkout_source=None):
+                 node_projects=None, checkout_source=None, variants=None):
     if destination.exists() or destination.is_symlink():
         raise RegistryError("observation output already exists")
     result = prepare(project, target, profile, emit=emit, registry=registry, observation=observation,
-                     node_projects=node_projects, checkout_source=checkout_source)
+                     node_projects=node_projects, checkout_source=checkout_source, variants=variants)
     _write_artifact(destination, result, limit=MAX_OBSERVATION_BYTES)
     captured = "events" if "events" in result else "calls" if "calls" in result else "checks"
     return {"output": str(destination), "coverage": result["coverage"], captured: len(result[captured])}
@@ -418,7 +417,8 @@ def _plan_comparison(checkouts, target, profile, scenario, registry, prove_fix, 
     return observations
 
 
-def _run_comparison(checkouts, target, profile, observations, destination, *, registry, prove_fix, emit, checkout_source):
+def _run_comparison(checkouts, target, profile, observations, destination, *, registry, prove_fix, emit,
+                    checkout_source, variants=None):
     from verifier.compare_observations import compare_files
 
     try:
@@ -435,7 +435,7 @@ def _run_comparison(checkouts, target, profile, observations, destination, *, re
         try:
             emit(side)
             _record_http(checkout, target, profile, observations[side], artifact, registry, run["events"].append,
-                         checkout_source=checkout_source)
+                         checkout_source=checkout_source, variants=variants)
         except RegistryError as error:
             run.update(status="failed", reason=str(error))
             report = {"verdict": "INCONCLUSIVE", "reason": f"{side} run did not complete"}

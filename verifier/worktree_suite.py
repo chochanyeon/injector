@@ -49,6 +49,8 @@ def _plan_suite(suite_path, project, candidate, registry, checkout_source=None):
 
     target, profile = suite["target"], suite["profile"]
     report.update(suite=suite["name"], targetApp=target, profile=profile)
+    if "variantOverrides" in suite:
+        report["variantOverrides"] = suite["variantOverrides"]
     try:
         checkouts = _comparison_projects(project, candidate)
     except _INPUT_ERRORS as error:
@@ -61,6 +63,7 @@ def _plan_suite(suite_path, project, candidate, registry, checkout_source=None):
         try:
             entry["registry"] = str(registry_path(checkout, registry))
             data, plan = select_plan(checkout, target, profile, registry=registry,
+                                     variants=suite.get("variantOverrides"),
                                      checkout_source=checkout_source or project)
         except _INPUT_ERRORS as error:
             _diagnostic(report, "invalid_registry", error, side=side)
@@ -166,6 +169,7 @@ def verify_suite(suite_path, project, candidate, output, *, registry=None, emit=
             entry.update(verdict="INCONCLUSIVE", reason="comparison did not complete")
             try:
                 result = _run_comparison(checkouts, target, profile, observations, case_dir, registry=registry,
+                                         variants=preflight.get("variantOverrides"),
                                          prove_fix=entry.get("fixCheck"), emit=lambda side: emit(entry["scenario"], side),
                                          checkout_source=checkout_source)
             except KeyboardInterrupt:

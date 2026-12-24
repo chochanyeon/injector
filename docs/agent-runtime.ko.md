@@ -213,6 +213,8 @@ python <injector>/injector.py sandbox verify --session <id> --scenario <reviewed
 
 상태에서 `recordingId`, `recorded`, `skipped`를 확인한다. 기본 300초 또는 16건에 자동 종료한다. `--seconds`는 최대 1800초, `--limit`는 최대 16건이다. 저장한 요청이 있으면 결과에 세션 recordings 디렉터리의 `suite.json` 경로가 표시된다. 같은 폴더의 `recorded-01.json` 등에서 경로, 데이터, 오류 응답과 기대 동작을 검토한다. 각 사례는 독립적이다. 상태가 이어지는 흐름은 초기 데이터와 검증 조건을 따로 준비한다. 재실행하면 쓰기가 반복될 수 있다.
 
+녹화한 `suite.json`의 `variantOverrides`에는 세션에서 명시한 variant가 저장된다. `check-suite`와 `verify-suite`는 양쪽 체크아웃에 이 값을 적용한다. 선택한 variant가 사라지면 사전 검사에서 중단한다. 나머지 노드는 현재 프로필을 따른다. 단일 `sandbox verify`는 현재 실행 중인 세션을 사용한다. `recording_export_failed`가 발생하면 `directory`에 저장된 개별 사례를 확인하고 출력 경로 문제를 해결한 뒤 다시 녹화한다.
+
 - JSON 응답과 204의 상태 코드를 검사한다. 기본으로 최상위 불리언 필드를 최대 16개 검사한다. 원하는 스칼라 값은 `--response-field /order/status`처럼 반복 지정한다. 선택한 필드가 빠진 응답은 건너뛴다.
 - 본문이 있는 요청은 `--include-json`을 지정해야 저장한다. 쿼리 키마다 `--query-key NAME`을 지정한다. 헤더와 쿠키는 실제 요청에 전달하고 파일에서 제외한다. 일반적인 인증 키와 알려진 비밀값을 걸러도 경로와 선택한 JSON에 개인정보가 남을 수 있다.
 - 로컬 HTTP와 1 MiB 이내 JSON을 사용한다. 버전 3은 외부 응답을 검사한다. 내부 동작은 의존성 또는 trace 검증을 추가한다. 인증이 필요한 재실행에는 테스트용 인증 환경을 준비한다.

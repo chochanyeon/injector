@@ -213,6 +213,8 @@ Between start and stop, open the returned `url` if the app serves the UI, or set
 
 Read `recordingId`, `recorded` and `skipped` from status. The listener closes after 300 seconds or 16 cases by default. Set `--seconds` up to 1800 and `--limit` up to 16. With saved cases, the result points to `suite.json` and adjacent `recorded-01.json` files under the session's recordings directory. Review paths, data, errors and expected behavior before replay. Each case stands alone. Stateful flows need fixtures and explicit assertions. Replay can repeat a write.
 
+A recorded `suite.json` carries explicit session variant selections in `variantOverrides`. `check-suite` and `verify-suite` apply them to both checkouts. An unavailable selection blocks preflight. Other nodes use the current profile. A single `sandbox verify` uses the running session. If `recording_export_failed` appears, inspect the individual cases in `directory` and correct the output path before starting another recording.
+
 - JSON responses and 204 yield HTTP status checks. Default assertions include up to 16 top-level booleans. Repeat `--response-field /order/status` to select scalar JSON pointers instead. Missing selections skip that exchange.
 - Omit `--include-json` to skip requests with bodies. Allow each query parameter with `--query-key NAME`. Headers and cookies pass through live and stay out of files. Filtering common credential names and known secrets is best effort. Paths and selected JSON may contain private data.
 - Use local HTTP and bounded JSON (1 MiB). Version 3 checks the public response. Add dependency or trace checks separately for internal behavior. Replays requiring authentication need a test setup.
