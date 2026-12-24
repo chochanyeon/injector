@@ -10,7 +10,7 @@ Devin 세션이 실행되는 머신의 Injector 체크아웃, 레지스트리, �
 
 신뢰할 수 있는 체크아웃, 레지스트리, 시나리오 파일을 사용한다. Injector는 워크로드의 수명 주기를 관리한다. 호스트 프로세스와 빌드는 실행 계정의 파일시스템, 네트워크, 환경 권한으로 동작하며 `INJECTOR_SANDBOX_DATA` 외부에 쓸 수 있다. 신뢰할 수 없는 코드는 별도의 운영체제 격리 환경에서 실행한다.
 
-시작, 전체 및 대상 재시작, 검증에 `wait_ms=10000`을 지정한다(CLI는 `--wait-ms 10000`). 진행 중일 때만 `nextAction`으로 이어서 조회한다. 반환된 ID를 보관하고 검증이 완료되면 판정도 확인한다.
+시작, 전체 및 대상 재시작, 검증에 `wait_ms=10000`을 지정한다(CLI는 `--wait-ms 10000`). 진행 중일 때만 `nextAction`으로 이어서 조회한다. 반환된 ID를 보관한다. 완료된 실행은 `verdict=PASS`와 `evidenceStatus=intact`가 모두 있어야 통과로 판단한다. `recordedVerdict`는 과거 기록이다. 증거가 유효하지 않거나 확인되지 않으면 새 요청 ID로 다시 검증한다.
 
 최근 로그 검색에는 `sandbox_logs(session, contains="exception", tail=true)` 또는 CLI `sandbox logs --session ID --contains exception --tail`을 사용한다. 커서를 이어받을 때 검색어를 유지한다. 가장 오래된 보관 항목부터 확인하려면 tail을 생략하고 `hasMore`를 따른다. 이전 로그나 긴 줄은 마스킹된 전체 파일에서 확인한다. 로그를 근거로 판단하기 전에 `captureIssues`에서 저장 실패 또는 1 MiB 초과 줄의 생략 여부를 확인한다.
 

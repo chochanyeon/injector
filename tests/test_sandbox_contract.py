@@ -456,6 +456,9 @@ class SandboxContractTests(unittest.TestCase):
             with patch.object(sandbox, "_read", wraps=sandbox._read) as read:
                 result = sandbox.status(session, compact=True)
             self.assertEqual(result["verification"]["runId"], run.name)
+            self.assertEqual(result["verification"]["verdict"], "INCONCLUSIVE")
+            self.assertEqual(result["verification"]["recordedVerdict"], "PASS")
+            self.assertEqual(result["verification"]["evidenceStatus"], "unverified")
             self.assertEqual(sum(call.args[0].name == "result.json" for call in read.call_args_list), 1)
 
     def test_selected_verification_skips_unrelated_history_and_rejects_invalid_ids(self):

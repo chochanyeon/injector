@@ -504,6 +504,11 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(report["status"], "complete", report)
             self.assertTrue(Path(report["report"]).is_file(), report)
             self.assertEqual(json.loads(Path(report["observation"]).read_bytes())["variants"], {"main": "local"})
+            self.assertEqual(report["evidenceStatus"], "intact")
+            Path(report["report"]).unlink()
+            missing = await call(client, "verifications", session=session, run=verification["runId"])
+            self.assertEqual(missing["verdict"], "INCONCLUSIVE", missing)
+            self.assertEqual(missing["error"]["code"], "verification_evidence_invalid")
             reused = await call(client, "reuse", target="main", wait_ms=10000)
             self.assertEqual((reused["status"], reused["sessionId"], reused["reuseDecision"]),
                              ("ready", session, "target-restart"), reused)

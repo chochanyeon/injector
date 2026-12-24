@@ -147,6 +147,24 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual(dispatch("verify", **parameters)["error"]["code"], "request_conflict")
             baseline.write_bytes(original)
             self.assertEqual(dispatch("verify", **parameters)["runId"], admitted["runId"])
+            for key in ("observation", "report", "baselineSnapshot"):
+                artifact = Path(replay[key])
+                saved = artifact.read_bytes()
+                if key == "report":
+                    artifact.unlink()
+                else:
+                    artifact.write_bytes(saved[:-1] + b" ")
+                for record in (dispatch("status", session=session, compact=True)["verification"],
+                               dispatch("verify", **parameters),
+                               dispatch("verifications", session=session, run=admitted["runId"]),
+                               dispatch("verifications", session=session)["runs"][-1]):
+                    self.assertEqual(record["verdict"], "INCONCLUSIVE", (key, record))
+                    self.assertEqual(record["recordedVerdict"], "PASS")
+                    self.assertEqual(record["evidenceStatus"], "invalid")
+                    self.assertEqual(record["error"]["code"], "verification_evidence_invalid")
+                artifact.write_bytes(saved)
+            intact = dispatch("verify", **parameters)
+            self.assertEqual((intact["verdict"], intact["evidenceStatus"]), ("PASS", "intact"))
 
             def corrupt_snapshot_before_admission(path, body):
                 if path.name == "request.json":
@@ -167,6 +185,22 @@ class HTTPObservationTests(unittest.TestCase):
             mismatch = dispatch("verifications", session=session, run=queued_mismatch["runId"], wait_ms=15000)
             self.assertEqual(mismatch["verdict"], "FAIL", mismatch)
             self.assertEqual(json.loads(Path(mismatch["report"]).read_bytes())["candidate"]["checks"][0]["verdict"], "FAIL")
+            result_path = Path(mismatch["report"]).with_name("result.json")
+            saved = json.loads(result_path.read_bytes())
+            result_path.write_text(json.dumps({**saved, "verdict": "PASS"}), encoding="utf-8")
+            self.assertEqual(dispatch("status", session=session)["verification"]["verdict"], "INCONCLUSIVE")
+            for broken in ("{", "null", None):
+                if broken is None:
+                    result_path.unlink()
+                else:
+                    result_path.write_text(broken, encoding="utf-8")
+                record = dispatch("verifications", session=session, run=mismatch["runId"])
+                self.assertEqual(record["error"]["code"], "verification_evidence_invalid", record)
+            result_path.write_text(json.dumps(saved), encoding="utf-8")
+            dispatch("stop", session=session)
+            Path(replay["report"]).with_name("result.json").write_text('{"status":"running"}', encoding="utf-8")
+            baseline.write_bytes(original)
+            self.assertEqual(dispatch("verify", **parameters)["status"], "interrupted")
         finally:
             dispatch("reset", session=session, confirm=True)
 

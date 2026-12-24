@@ -145,6 +145,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1290](work-items/T-1290.md) | Durable sandbox cleanup | Complete | Complete | [Verification](work-items/T-1290.md#verification) |
 | [T-1300](work-items/T-1300.md) | Preserve node identity during startup failure and rollback | Complete | Complete | [Verification](work-items/T-1300.md#verification) |
 | [T-1310](work-items/T-1310.md) | Process cleanup and concurrent session state | Complete | Complete | [Verification](work-items/T-1310.md#verification) |
+| [T-1320](work-items/T-1320.md) | Recheck sandbox verification evidence | Complete | Complete | [Verification](work-items/T-1320.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -161,7 +162,7 @@ Keep decisions and evidence under the same T-ID. Link larger supporting document
 
 ## 3. Resume development
 
-Resume sandbox work with [T-1210 through T-1250](work-items/T-1210.md). Run the live subset and check the [agent workflow](agent-runtime.md) for parallel startup, reuse, data snapshots and durable data jobs. See [T-1090 through T-1160](work-items/T-1090.md) for the reliability review and [T-850](work-items/T-850.md) for the broader verification roadmap.
+Resume with [process cleanup](work-items/T-1310.md) and [verification evidence](work-items/T-1320.md). Run the live subset and check the [agent workflow](agent-runtime.md) for parallel startup, reuse, snapshots and durable jobs. See [T-850](work-items/T-850.md) for the broader verification roadmap.
 
 Verify the local agent workflow on macOS. Exercise start, restart, cancel, diagnostics, Verifier and RESET in a registered work monorepo. [T-630](work-items/T-630.md) · [Existing agent workflow](work-items/T-380.md)
 

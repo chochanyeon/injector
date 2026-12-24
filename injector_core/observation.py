@@ -305,6 +305,7 @@ def _write_artifact(destination, result, *, limit=None):
     except OSError:
         destination.unlink(missing_ok=True)
         raise
+    return {"sha256": sha256(payload).hexdigest(), "bytes": len(payload)}
 
 
 def _record_http(project, target, profile, observation, destination, registry, emit=lambda event: None, *,

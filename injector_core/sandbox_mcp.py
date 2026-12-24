@@ -218,13 +218,13 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
     @server.tool()
     async def sandbox_verify(session: str, scenario: str | None = None, request_id: str | None = None,
                              baseline: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
-        """Verify an approved scenario. Wait 1–20000 ms for the result or follow nextAction for the same run ID."""
+        """Verify an approved scenario. Wait 1–20000 ms or follow nextAction. Require PASS and intact evidenceStatus."""
         return await asyncio.to_thread(call, "verify", scenario=scenario, session=session, baseline=baseline,
                                        request_id=request_id, wait_ms=wait_ms)
 
     @server.tool(annotations=read_only)
     async def sandbox_verifications(session: str, run: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
-        """Read verification history or one run ID. With a run ID, use wait_ms up to 20000 to wait for its report."""
+        """Read history or wait up to 20000 ms for one run. Only use verdict with intact evidenceStatus. Rerun unverified or invalid evidence with a new request ID."""
         return await asyncio.to_thread(call, "verifications", session=session, run=run, wait_ms=wait_ms)
 
     @server.tool()

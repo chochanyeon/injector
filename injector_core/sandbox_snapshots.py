@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from . import runtime
 from .registry import RegistryError
+from .state_io import file_digest as _file_digest
 from .strict_json import decode_json
 
 
@@ -32,16 +33,6 @@ def _path(session, snapshot):
     path = _root(session) / snapshot
     runtime._artifact_path(session.directory, path)
     return path
-
-
-def _file_digest(path):
-    digest = sha256()
-    size = 0
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-            size += len(chunk)
-    return {"sha256": digest.hexdigest(), "bytes": size}
 
 
 def _tree_digest(root):

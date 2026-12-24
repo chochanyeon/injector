@@ -157,6 +157,8 @@ python <injector>/injector.py sandbox restart-target --session <id> --scenario <
 
 검증 요청에서 받은 `runId`로 판정과 증거를 조회한다. `status.verification`은 현재 시도의 최신 실행이고, `verifications`에는 이전 시도의 이력도 나온다. 같은 시도 안에서 요청을 멱등하게 제출하려면 `--request-id`를 사용한다. 각 실행은 독립된 trace 또는 HTTP 증거를 만든다. 워커는 관측을 순차 실행하며 시작 전에 현재 readiness를 검사한다.
 
+의도한 실행의 `status=complete`, `verdict=PASS`, `evidenceStatus=intact`를 모두 확인한다. 저장된 보고서, 관측 결과, 기준 스냅샷을 다시 검사한다. 증거가 바뀌거나 없으면 `invalid`, 해시가 없는 이전 기록은 `unverified`다. 두 경우 모두 `INCONCLUSIVE`를 반환한다. `recordedVerdict`는 과거 기록으로만 취급하고 새 요청 ID로 다시 검증한다. 구버전 브로커와 워커는 먼저 재시작한다. 증거가 온전해도 해당 실행에만 유효하므로 코드를 변경했다면 새로 검증한다.
+
 버전 2 trace 시나리오는 headless 샌드박스를 띄운 뒤에도 선택할 수 있다. 버전 1은 기동할 때 `--scenario`로 HTTP 프록시를 주입한다. 이후 같은 경로에서 요청 데이터나 관측 필드를 바꿀 수 있다. 다른 HTTP 의존성을 관측하려면 `restart-target --scenario <file>`로 대상에 새 프록시를 주입하고 준비된 의존성을 유지한다. 검토한 기준 기록과 비교하려면 `--baseline <observation.json>`을 전달한다.
 
 Injector는 요청을 접수할 때 기준 기록을 검증하고 원본 바이트를 실행 폴더에 보관한다. 응답의 `baseline`은 원본 경로를 유지하고, `baselineSnapshot`과 `baselineSha256`도 반환한다. 비교에는 보관본을 사용한다. 원본 파일 내용이 바뀌면 새 요청 ID를 사용한다. 기존 결과는 계속 조회할 수 있다.

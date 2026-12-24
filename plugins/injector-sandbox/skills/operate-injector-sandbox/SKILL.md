@@ -15,7 +15,7 @@ When the MCP integration is configured for this Devin machine, use the equivalen
 
 Use trusted checkouts, registry and scenario files. Injector manages a workload's lifecycle. Host processes and builds run with the launching user's filesystem, network and environment permissions, and can write outside `INJECTOR_SANDBOX_DATA`. Use separate OS isolation for untrusted code.
 
-Use `wait_ms=10000` on start, restart, restart_target and verify (CLI `--wait-ms 10000`). Continue polling only for pending results via `nextAction`. Keep the returned IDs. Check the verdict even when a run completed.
+Use `wait_ms=10000` on start, restart, restart_target and verify (CLI `--wait-ms 10000`). Continue polling only for pending results via `nextAction`. Keep the returned IDs. Accept a completed run only with `verdict=PASS` and `evidenceStatus=intact`. Treat `recordedVerdict` as history. Rerun invalid or unverified evidence with a new request ID.
 
 Search recent masked output with `sandbox_logs(session, contains="exception", tail=true)` or CLI `sandbox logs --session ID --contains exception --tail`. Keep the filter on cursor reads. For the earliest retained match omit tail and follow `hasMore`. Inspect the masked archive for older or long lines. Check `captureIssues` for incomplete sinks or discarded lines over 1 MiB before drawing conclusions from the logs.
 

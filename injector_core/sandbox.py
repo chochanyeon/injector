@@ -26,6 +26,7 @@ from .registry import (RegistryError, SourceProjectError, load_registry, partiti
 from .resolution import _SECRET_NAME
 from .sandbox_diagnostics import PENDING_RUN, REMEDIATIONS, STARTING, _compact_status, _diagnostic
 from .sandbox_logs import CAPTURE_ISSUES, container_logger, read as read_logs
+from .state_io import file_digest
 from .strict_json import decode_json
 
 
@@ -857,12 +858,62 @@ def _run_directories(directory, excluding=()):
             yield run
 
 
-def _run_record(run, pending):
+def _evidence_binding(run, pending, verdict, files):
+    payload = json.dumps([run.name, pending, verdict, files], sort_keys=True, allow_nan=False)
+    return sha256(payload.encode()).hexdigest()
+
+
+def _intact_evidence(run, pending, record):
+    files = record.get("evidence")
+    if not isinstance(files, dict) or record.get("evidenceSha256") != _evidence_binding(
+            run, pending, record.get("verdict"), files):
+        return False
+    paths = {"report": "report.json", "observation": "observation.json"}
+    if pending.get("baselineSha256"):
+        paths["baselineSnapshot"] = "baseline.json"
+    for key, name in paths.items():
+        path = run / name
+        runtime._artifact_path(run, path)
+        expected = files.get(key)
+        if (record.get(key) != str(path) or not isinstance(expected, dict) or not path.is_file()
+                or path.stat().st_size != expected.get("bytes") or file_digest(path) != expected):
+            return False
+    return True
+
+
+def _unconfirmed(record, state):
+    return {**record, "evidenceStatus": state, "recordedVerdict": record.get("verdict"),
+            "verdict": "INCONCLUSIVE", "error": {"code": "verification_evidence_invalid",
+                                                 "message": REMEDIATIONS["verification_evidence_invalid"]}}
+
+
+def _run_record(session, run, pending):
     result = {"runId": run.name, "attempt": pending["attempt"], "scenario": pending["scenario"],
               "baseline": pending.get("baselineSource", pending["baseline"]), "createdAt": pending["createdAt"]}
     if pending.get("baselineSha256"):
         result.update(baselineSnapshot=str(run / "baseline.json"), baselineSha256=pending["baselineSha256"])
-    return {**result, **(_read(run / "result.json") or {"status": "queued"})}
+    try:
+        path = run / "result.json"
+        runtime._artifact_path(run, path)
+        outcome = _read(path)
+        if outcome is None:
+            # The worker publishes "running" before creating any observation.
+            outcome = _read(path) if path.exists() or (run / "observation.json").exists() else {"status": "queued"}
+        if not isinstance(outcome, dict) or outcome.get("status") not in (*PENDING_RUN, "complete", "failed"):
+            return _unconfirmed({**result, "status": "failed"}, "invalid")
+        result = {**outcome, **result}
+        if result["status"] == "complete":
+            if "evidenceSha256" not in result:
+                return _unconfirmed(result, "unverified")
+            if not _intact_evidence(run, pending, result):
+                return _unconfirmed(result, "invalid")
+            result["evidenceStatus"] = "intact"
+    except (OSError, ValueError, RecursionError):
+        return _unconfirmed({"status": "failed", **result}, "invalid")
+    if result["status"] in PENDING_RUN and (
+            pending["attempt"] != session.attempt or not _worker_alive(session.state) or session.state["status"] != "ready"):
+        result.update(status="interrupted", error={"code": "attempt_ended", "message": "the verification attempt ended"})
+    return result
 
 
 def _attempt_verifications(session, directory, attempt, only=None):
@@ -877,16 +928,13 @@ def _attempt_verifications(session, directory, attempt, only=None):
         runs = (run,)
     for run in runs:
         if pending := _read(run / "request.json"):
-            record = _run_record(run, pending)
-            if record["status"] in PENDING_RUN and (
-                    attempt != session.attempt or not _worker_alive(session.state) or session.state["status"] != "ready"):
-                record.update(status="interrupted", error={"code": "attempt_ended", "message": "the verification attempt ended"})
-            results.append(record)
+            results.append(_run_record(session, run, pending))
     # Keep results written by the single-run session contract readable.
     if only is None or only == f"legacy-{attempt}":
         previous = session.state if attempt == session.attempt else _read(directory / "outcome.json") or {}
         if legacy := previous.get("verification"):
-            results.append({"runId": f"legacy-{attempt}", "attempt": attempt, "createdAt": previous.get("createdAt", 0), **legacy})
+            record = {"runId": f"legacy-{attempt}", "attempt": attempt, "createdAt": previous.get("createdAt", 0), **legacy}
+            results.append(_unconfirmed(record, "unverified") if record.get("status") == "complete" else record)
     return sorted(results, key=lambda item: (item["createdAt"], item["runId"]))
 
 
@@ -980,6 +1028,7 @@ def _capture_run(observation, data, plan, run, pending):
     else:
         capture = nullcontext()
     baseline = None
+    files = {}
     if pending["baseline"]:
         snapshot = run / "baseline.json"
         runtime._artifact_path(run, snapshot)
@@ -989,10 +1038,11 @@ def _capture_run(observation, data, plan, run, pending):
         if sha256(content).hexdigest() != pending["baselineSha256"]:
             raise SandboxError("baseline_snapshot_changed", "the saved baseline no longer matches the request")
         baseline = decode_document(content.decode("utf-8"), "observation")
+        files["baselineSnapshot"] = {"sha256": pending["baselineSha256"], "bytes": len(content)}
     with capture:
         recording = active.capture(plan)
     destination = run / "observation.json"
-    _write_artifact(destination, recording, limit=MAX_OBSERVATION_BYTES)
+    files["observation"] = _write_artifact(destination, recording, limit=MAX_OBSERVATION_BYTES)
     if baseline is not None:
         report = compare_observations(baseline, recording)
     elif recording.get("checks"):
@@ -1000,8 +1050,9 @@ def _capture_run(observation, data, plan, run, pending):
     else:
         report = {"verdict": "INCONCLUSIVE", "reason": "a baseline is required for this observation"}
     path = run / "report.json"
-    _write_artifact(path, {**report, "observation": str(destination)})
-    return {"status": "complete", "verdict": report["verdict"], "report": str(path), "observation": str(destination)}
+    files["report"] = _write_artifact(path, {**report, "observation": str(destination)})
+    return {"status": "complete", "verdict": report["verdict"], "report": str(path), "observation": str(destination),
+            "evidence": files, "evidenceSha256": _evidence_binding(run, pending, report["verdict"], files)}
 
 
 def _await_verifications(session, observation, data, plan):
@@ -1071,7 +1122,7 @@ def verify(session, baseline=None, scenario=None, request_id=None, allowed_scena
         if existing := _read(run / "request.json"):
             if any(existing.get(key) != item for key, item in value.items()):
                 raise SandboxError("request_conflict", "the verification request ID already identifies different inputs")
-            return _run_record(run, existing)
+            return _run_record(session, run, existing)
         if not session.state.get("verificationRuns") or not _worker_alive(session.state) or _status(session)["status"] != "ready":
             raise SandboxError("verification_unavailable", "start or restart a ready headless sandbox before verification")
         if document["schemaVersion"] == 1:
@@ -1085,7 +1136,7 @@ def verify(session, baseline=None, scenario=None, request_id=None, allowed_scena
                 stream.write(baseline_bytes)
         request = {**value, "attempt": session.attempt, "createdAt": _now()}
         _write(run / "request.json", request)
-        return _run_record(run, request)
+        return _run_record(session, run, request)
 
 
 def logs(session, node=None, cursor=None, limit=100, wait_ms=0, tail=False, contains=None):

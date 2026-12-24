@@ -49,6 +49,7 @@ REMEDIATIONS = {
     "data_worker_start": "Inspect the data worker log and submit a new operation if recovery is required.",
     "invalid_wait": "Use wait_ms between 0 and 20000. Verification waits also need a run ID.",
     "scenario_rewire_required": "Restart the target with the intended HTTP observation scenario.",
+    "verification_evidence_invalid": "Review the recorded verdict and repeat verification with a new request ID.",
     "broker_unavailable": "Read the broker diagnostic log and refresh the broker from the intended shell.",
     "invalid_session_record": "Inspect status.json and the worker log. Restore the saved state before retrying.",
     "invalid_manifest": "Reconcile session.json with the running workloads before restoring the ownership record.",
@@ -143,7 +144,8 @@ def _compact_status(result):
         summary.update(affectedNodes=affected[:10], affectedNodeCount=len(affected))
     if verification := result.get("verification"):
         summary["verification"] = {key: verification[key] for key in
-                                   ("runId", "attempt", "status", "verdict", "scenario", "report", "observation", "error")
+                                   ("runId", "attempt", "status", "verdict", "recordedVerdict", "evidenceStatus",
+                                    "scenario", "report", "observation", "error")
                                    if key in verification}
     if error := result.get("error"):
         summary["error"] = dict(error)

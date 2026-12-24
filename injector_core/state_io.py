@@ -1,7 +1,18 @@
-"""Bounded retries for sharing failures on Windows state files."""
+"""State file checksums and bounded retries for Windows sharing failures."""
 import errno
+from hashlib import sha256
 import os
 import time
+
+
+def file_digest(path):
+    digest = sha256()
+    size = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+    return {"sha256": digest.hexdigest(), "bytes": size}
 
 
 def state_io(operation):
