@@ -461,6 +461,57 @@ class SandboxContractTests(unittest.TestCase):
             self.assertEqual(result["verification"]["evidenceStatus"], "unverified")
             self.assertEqual(sum(call.args[0].name == "result.json" for call in read.call_args_list), 1)
 
+    def test_latest_verification_is_indexed_and_never_substitutes_an_older_result(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"sessionId": session.id, "attempt": 1, "status": "stopped", "nodes": {}, "input": {}}
+            parent = session.attempt_directory / "verifications"
+            for number in range(3):
+                run = parent / f"{number:032x}"
+                run.mkdir(parents=True)
+                sandbox._publish_verification(run, {"attempt": 1, "scenario": "test", "baseline": None,
+                                                    "createdAt": number})
+                (run / "result.json").write_text('{"status":"failed"}', encoding="utf-8")
+            with patch.object(sandbox, "_run_directories", side_effect=AssertionError("history scanned")):
+                self.assertEqual(sandbox.status(session)["verification"]["runId"], run.name)
+                request = run / "request.json"
+                for damaged in ("{}", "{", None):
+                    if damaged is None:
+                        request.unlink()
+                    else:
+                        request.write_text(damaged, encoding="utf-8")
+                    result = sandbox.status(session, compact=True)
+                    self.assertEqual(result["status"], "stopped")
+                    self.assertEqual(result["verification"]["runId"], run.name)
+                    self.assertEqual(result["verification"]["verdict"], "INCONCLUSIVE")
+            history = sandbox.verifications(session)
+            self.assertEqual(history["latest"], run.name)
+            self.assertEqual(history["runs"][-1]["verdict"], "INCONCLUSIVE")
+            self.assertEqual(sandbox.verifications(session, run=run.name)["verdict"], "INCONCLUSIVE")
+            (parent / "latest.json").write_text('{"runId":"../outside"}', encoding="utf-8")
+            self.assertEqual(sandbox.status(session)["verification"]["verdict"], "INCONCLUSIVE")
+
+    def test_failed_index_write_cannot_hide_an_admitted_verification(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.state = {"attempt": 1, "status": "stopped"}
+            parent = session.attempt_directory / "verifications"
+            save = sandbox._write
+
+            def fail_index(path, data):
+                if path.name == "latest.json":
+                    raise OSError("index unavailable")
+                save(path, data)
+
+            for number in (1, 2):
+                run = parent / f"{number:032x}"
+                run.mkdir(parents=True)
+                with patch.object(sandbox, "_write", side_effect=save if number == 1 else fail_index):
+                    sandbox._publish_verification(run, {"attempt": 1, "scenario": "test", "baseline": None,
+                                                        "createdAt": number})
+                self.assertEqual(sandbox._latest_verification(session)["runId"], run.name)
+            self.assertFalse((parent / "latest.json").exists())
+
     def test_selected_verification_skips_unrelated_history_and_rejects_invalid_ids(self):
         with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
             session = sandbox.Session("a" * 32)

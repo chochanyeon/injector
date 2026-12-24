@@ -120,7 +120,11 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual([entry["calls"][0]["requestFields"] for entry in observations],
                              [{"/warehouse": "seoul"}, {"/product": "sample"}])
             self.assertEqual(dispatch("verify", session=session, scenario=scenario, request_id="first")["runId"], outputs[0]["runId"])
-            self.assertEqual(dispatch("status", session=session)["verification"]["runId"], outputs[1]["runId"])
+            current = self.cli("sandbox", "status", "--session", session, "--compact")
+            self.assertEqual(current.returncode, 0, current.stderr)
+            latest = json.loads(current.stdout)["verification"]
+            self.assertEqual((latest["runId"], latest["verdict"], latest["evidenceStatus"]),
+                             (outputs[1]["runId"], "PASS", "intact"))
             history = dispatch("verifications", session=session)
             self.assertEqual([entry["attempt"] for entry in history["runs"]], [1, 2, 2])
             self.assertEqual(history["latest"], outputs[1]["runId"])

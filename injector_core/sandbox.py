@@ -858,6 +858,58 @@ def _run_directories(directory, excluding=()):
             yield run
 
 
+def _publish_verification(run, request):
+    # Admissions hold session.control(). Invalidate before publication so a
+    # crash can only leave a slower history scan, never a stale success.
+    latest = run.parent / "latest.json"
+    runtime._artifact_path(run.parent, latest)
+    runtime._state_io(lambda: latest.unlink(missing_ok=True))
+    _write(run / "request.json", request)
+    try:
+        _write(latest, {"runId": run.name})
+    except OSError:
+        # The worker can already see this request. Do not invite resubmission.
+        pass
+
+
+def _indexed_run(directory):
+    latest = directory / "verifications" / "latest.json"
+    runtime._artifact_path(directory, latest)
+    entry = _read(latest)
+    if entry is None:
+        if not latest.exists():
+            return None
+        entry = _read(latest)
+    run_id = entry.get("runId") if isinstance(entry, dict) else None
+    if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise SandboxError("verification_request_invalid", REMEDIATIONS["verification_request_invalid"])
+    return run_id
+
+
+def _verification_request(run, attempt):
+    path = run / "request.json"
+    try:
+        runtime._artifact_path(run, path)
+        request = _read(path)
+        if request is None:
+            if not path.exists() and not (run / "result.json").exists():
+                return None
+            request = _read(path)
+        if (isinstance(request, dict) and request.get("attempt") == attempt
+                and type(request.get("createdAt")) in (int, float)
+                and isinstance(request.get("scenario"), str) and "baseline" in request):
+            return request
+    except (OSError, ValueError):
+        pass
+    raise SandboxError("verification_request_invalid", REMEDIATIONS["verification_request_invalid"])
+
+
+def _invalid_request(attempt, run_id):
+    return {"runId": run_id, "attempt": attempt, "createdAt": 0, "status": "failed",
+            "verdict": "INCONCLUSIVE", "evidenceStatus": "invalid",
+            "error": {"code": "verification_request_invalid", "message": REMEDIATIONS["verification_request_invalid"]}}
+
+
 def _evidence_binding(run, pending, verdict, files):
     payload = json.dumps([run.name, pending, verdict, files], sort_keys=True, allow_nan=False)
     return sha256(payload.encode()).hexdigest()
@@ -927,7 +979,12 @@ def _attempt_verifications(session, directory, attempt, only=None):
         runtime._artifact_path(directory, run)
         runs = (run,)
     for run in runs:
-        if pending := _read(run / "request.json"):
+        try:
+            pending = _verification_request(run, attempt)
+        except SandboxError:
+            results.append(_invalid_request(attempt, run.name))
+            continue
+        if pending:
             results.append(_run_record(session, run, pending))
     # Keep results written by the single-run session contract readable.
     if only is None or only == f"legacy-{attempt}":
@@ -935,7 +992,16 @@ def _attempt_verifications(session, directory, attempt, only=None):
         if legacy := previous.get("verification"):
             record = {"runId": f"legacy-{attempt}", "attempt": attempt, "createdAt": previous.get("createdAt", 0), **legacy}
             results.append(_unconfirmed(record, "unverified") if record.get("status") == "complete" else record)
-    return sorted(results, key=lambda item: (item["createdAt"], item["runId"]))
+    try:
+        latest = _indexed_run(directory) if only is None else None
+    except (OSError, ValueError):
+        latest = None
+        results.append(_invalid_request(attempt, None))
+    if latest and not any(item["runId"] == latest for item in results):
+        # A concurrent submission may have landed after directory enumeration.
+        selected = _attempt_verifications(session, directory, attempt, only=latest)
+        results.extend(selected or [_invalid_request(attempt, latest)])
+    return sorted(results, key=lambda item: (item["runId"] == latest, item["createdAt"], item["runId"]))
 
 
 def _validate_wait(wait_ms):
@@ -977,8 +1043,14 @@ def verifications(session, run=None, wait_ms=0):
 
 def _latest_verification(session):
     directory = session.attempt_directory
-    candidates = [(pending["createdAt"], run.name) for run in _run_directories(directory)
-                  if (pending := _read(run / "request.json"))]
+    try:
+        if run_id := _indexed_run(directory):
+            records = _attempt_verifications(session, directory, session.attempt, only=run_id)
+            return records[0] if records else _invalid_request(session.attempt, run_id)
+        candidates = [(pending["createdAt"], run.name) for run in _run_directories(directory)
+                      if (pending := _verification_request(run, session.attempt))]
+    except (OSError, ValueError):
+        return _invalid_request(session.attempt, None)
     if session.state.get("verification"):
         candidates.append((session.state.get("createdAt", 0), f"legacy-{session.attempt}"))
     if candidates:
@@ -1059,8 +1131,14 @@ def _await_verifications(session, observation, data, plan):
     directory = session.attempt_directory
     completed = set()
     while (manifest := runtime._session(session.directory)) and manifest.get("attempt", 1) == session.attempt:
-        queued = [(pending["createdAt"], run, pending) for run in _run_directories(directory, excluding=completed)
-                  if (pending := _read(run / "request.json"))]
+        queued = []
+        for run in _run_directories(directory, excluding=completed):
+            try:
+                pending = _verification_request(run, session.attempt)
+            except SandboxError:
+                continue
+            if pending:
+                queued.append((pending["createdAt"], run, pending))
         if not queued or _session(session.id).attempt != session.attempt:
             time.sleep(0.2)
             continue
@@ -1119,7 +1197,7 @@ def verify(session, baseline=None, scenario=None, request_id=None, allowed_scena
         if baseline:
             # Older workers also read the preserved bytes using the existing baseline field.
             value.update(baseline=str(snapshot), baselineSource=baseline_source)
-        if existing := _read(run / "request.json"):
+        if existing := _verification_request(run, session.attempt):
             if any(existing.get(key) != item for key, item in value.items()):
                 raise SandboxError("request_conflict", "the verification request ID already identifies different inputs")
             return _run_record(session, run, existing)
@@ -1135,7 +1213,7 @@ def verify(session, baseline=None, scenario=None, request_id=None, allowed_scena
             with open(snapshot, "wb", opener=_private_file) as stream:
                 stream.write(baseline_bytes)
         request = {**value, "attempt": session.attempt, "createdAt": _now()}
-        _write(run / "request.json", request)
+        _publish_verification(run, request)
         return _run_record(session, run, request)
 
 
