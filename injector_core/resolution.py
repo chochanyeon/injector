@@ -96,7 +96,22 @@ class SecretFixtureError(RegistryError):
 def _resolve_value(value, environment, defer, secret_values):
     references = []
     if isinstance(value, dict):
-        if set(value) == {"fromEnv"}:
+        if set(value) == {"envTemplate"}:
+            pattern = r"\$\{([A-Za-z_][A-Za-z0-9_]*)}"
+            template = value["envTemplate"]
+            matches = list(re.finditer(pattern, template))
+            if not matches or "${" in re.sub(pattern, "", template):
+                raise RegistryError("envTemplate requires literal text and ${ENV_NAME} references")
+            references = [match[1] for match in matches]
+            for reference in references:
+                if not defer and reference not in environment:
+                    raise MissingEnvironmentReference(reference)
+                if not defer and environment[reference]:
+                    secret_values.add(environment[reference])
+            value = template if defer else re.sub(pattern, lambda match: environment[match[1]], template)
+            if not defer and value:
+                secret_values.add(value)
+        elif set(value) == {"fromEnv"}:
             reference = value["fromEnv"]
             if defer:
                 return "${" + reference + "}", [reference]

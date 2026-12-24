@@ -140,9 +140,10 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
                     variant=variants, **({"spring_source": spring_sources} if spring_sources else {}))
 
     @server.tool(annotations=read_only)
-    def sandbox_spring_values(sources: list[str], project: str | None = None) -> dict[str, Any]:
-        """Find literal Spring @Value keys in selected checkout-relative Java or Kotlin source paths."""
-        return call("spring-values", project=project, spring_source=sources)
+    def sandbox_spring_values(sources: list[str], project: str | None = None,
+                              inventory: bool = False) -> dict[str, Any]:
+        """Find literal Spring @Value keys. Set inventory to classify VDC_KR defaults and mandatory references."""
+        return call("spring-values", project=project, spring_source=sources, inventory=inventory)
 
     @server.tool()
     async def sandbox_start(target: str, profile: str | None = None, request_id: str | None = None,
@@ -166,9 +167,12 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return await asyncio.to_thread(call, "restart", scenario=scenario, broker=True, session=session, wait_ms=wait_ms, jobs=jobs)
 
     @server.tool()
-    async def sandbox_restart_target(session: str, scenario: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
-        """Replace only the target and retain running dependencies. Wait 1–20000 ms for compact status."""
-        return await asyncio.to_thread(call, "restart-target", scenario=scenario, broker=True, session=session, wait_ms=wait_ms)
+    async def sandbox_restart_target(session: str, scenario: str | None = None, wait_ms: int = 0,
+                                     node: str | None = None, variants: list[str] | None = None) -> dict[str, Any]:
+        """Restart the target or one group member. Set node for a member and variants to override its NODE=VARIANT."""
+        return await asyncio.to_thread(call, "restart-target", scenario=scenario, broker=True, session=session, wait_ms=wait_ms,
+                                       **({"node": node} if node is not None else {}),
+                                       **({"variant": variants} if variants else {}))
 
     @server.tool()
     def sandbox_cancel(session: str) -> dict[str, Any]:

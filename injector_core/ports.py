@@ -78,9 +78,8 @@ def _range(value):
     return None
 
 
-def publishes_host_port(service, address, bind, protocol):
+def published_targets(service, address, protocol):
     expected = address["port"]
-    target_port = bind["port"]
     for port in service.get("ports", []):
         if isinstance(port, dict):
             published, target = port.get("published"), port.get("target")
@@ -102,7 +101,9 @@ def publishes_host_port(service, address, bind, protocol):
             continue
         first, last = host_range
         target_first, target_last = container_range
-        if (first <= expected <= last and last - first == target_last - target_first
-                and target_first + expected - first == target_port):
-            return True
-    return False
+        if first <= expected <= last and last - first == target_last - target_first:
+            yield target_first + expected - first
+
+
+def publishes_host_port(service, address, bind, protocol):
+    return bind["port"] in published_targets(service, address, protocol)

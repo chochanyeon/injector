@@ -126,6 +126,12 @@
             "fromEnv"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"envTemplate": {"type": "string", "minLength": 1}},
+          "required": ["envTemplate"],
+          "additionalProperties": false
         }
       ]
     },

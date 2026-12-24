@@ -824,6 +824,65 @@ class SandboxTests(unittest.TestCase):
             finally:
                 dispatch("reset", session=session, confirm=True)
 
+    def test_switch_variant_and_restart_group_member_preserves_peer_processes(self):
+        from urllib.request import urlopen
+
+        for grouped in (False, True):
+            with self.subTest(grouped=grouped), TemporaryDirectory() as folder:
+                root = Path(folder).resolve()
+                data = fixture(root)
+                data["schemaVersion"] = "1.1"
+                target = "main"
+                application = data["nodes"][0]
+                local = application["variants"]["local"]
+                local["env"] = {"PROBE_VALUE": "VDC_KR"}
+                application["variants"]["global"] = {**local, "env": {"PROBE_VALUE": "GVDC"}}
+                if grouped:
+                    data["nodes"].extend([node("admin", process_variant(free_port(), ["main"])),
+                                          node("both", {"execution": {"type": "group"}, "endpoints": {},
+                                                        "dependencies": ["main", "admin"],
+                                                        "readiness": {"type": "dependencies"}})])
+                    target = "both"
+                    data["profiles"]["dummy"]["targets"] = [target]
+                    data["profiles"]["dummy"]["selections"].update(admin="local", both="local")
+                write_registry(root, data)
+                request = {"registry": str(root / "registry.json"), "target": target, "request_id": uuid4().hex}
+                session = dispatch("start", **request)["sessionId"]
+                directory = Session(session).directory
+                arguments = {"node": "main"} if grouped else {}
+                try:
+                    started = self.wait_for_start(session)
+                    self.assertEqual(started["status"], "ready", started)
+                    before = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                    invalid = dispatch("restart-target", session=session, variant=["dependency=local"], **arguments)
+                    self.assertEqual(invalid["error"]["code"], "invalid_restart_variant")
+                    switched = dispatch("restart-target", session=session, variant=["main=global"], wait_ms=15000,
+                                        **arguments)
+                    self.assertEqual(switched["status"], "ready", switched)
+                    self.assertEqual(switched["restartNode"], "main")
+                    self.assertEqual(switched["variants"], {"main": "global"})
+                    after = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                    self.assertNotEqual(before.pop("main"), after.pop("main"))
+                    self.assertEqual(before, after)
+                    port = local["endpoints"]["http"]["addresses"]["host"]["port"]
+                    with urlopen(f"http://127.0.0.1:{port}/", timeout=3) as reply:
+                        self.assertEqual(reply.read(), b"GVDC")
+                    self.assertEqual(dispatch("start", **request)["sessionId"], session)
+                    self.assertEqual(dispatch("status", session=session)["nodes"]["main"]["variant"], "global")
+                    if grouped:
+                        scenario = root / "trace.json"
+                        scenario.write_text(json.dumps({
+                            "schemaVersion": 2, "name": "group", "requestNode": "main", "targetEndpoint": "http",
+                            "request": {"method": "GET", "path": "/"}, "expect": {"status": 200},
+                            "trace": {"node": "admin", "endpoint": "http", "app": "probe", "timeoutSeconds": 2,
+                                      "requiredEvents": [{"service": "main", "event": "http_request"}]},
+                        }), encoding="utf-8")
+                        verified = dispatch("verify", session=session, scenario=scenario, wait_ms=10000)
+                        self.assertEqual(verified["status"], "complete", verified)
+                        self.assertEqual(json.loads(Path(verified["observation"]).read_bytes())["targetNode"], "main")
+                finally:
+                    dispatch("reset", session=session, confirm=True)
+
     def test_live_dual_stack_target_and_full_restart(self):
         try:
             with socket.socket(socket.AF_INET6) as listener:

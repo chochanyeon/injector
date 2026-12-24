@@ -166,6 +166,7 @@
       "properties": {
         "schemaVersion": {"const": 2},
         "name": {"$ref": "#/$defs/name"},
+        "requestNode": {"$ref": "#/$defs/name"},
         "targetEndpoint": {"$ref": "#/$defs/name"},
         "request": {"$ref": "#/$defs/scenario/properties/request"},
         "targetFields": {"$ref": "#/$defs/pointers"},

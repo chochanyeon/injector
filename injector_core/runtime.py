@@ -25,7 +25,7 @@ from .container_cli import compose_environment
 from .federation import expand_registry
 from .hostnames import check_resolution
 from .planning import build_plan
-from .ports import duplicate_claim, publishes_host_port
+from .ports import duplicate_claim, published_targets, publishes_host_port
 from .process_runner import terminate_job
 from .registry import (RegistryError, _project_path, _validate_references, load_registry,
                        partitioned_runtime_directory, registry_path, registry_profile, runtime_directory, source_project)
@@ -964,7 +964,7 @@ def _node_project(root, data, node, node_projects):
 
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
                injection_urls=None, run_config_path=None, sandbox=None, java_runtimes=None, node_projects=None,
-               reuse_configs=None):
+               reuse_configs=None, port_migrations=None):
     profile = plan["profile"]
     nodes = {node["id"]: node for node in data["nodes"]}
     selected = [(step["node"], selected_variant(nodes, data["profiles"][profile], step["node"])[1])
@@ -1129,6 +1129,12 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                             continue
                         transport = "udp" if endpoint["protocol"] == "udp" else "tcp"
                         port = address["port"]
+                        if port_migrations is not None:
+                            targets = ({port} if service.get("network_mode") == "host"
+                                       else set(published_targets(service, address, transport)))
+                            if endpoint["bind"]["port"] not in targets:
+                                port_migrations[(node, name)] = sorted(targets)
+                            continue
                         if service.get("network_mode") == "host":
                             if port != endpoint["bind"]["port"]:
                                 raise RegistryError(f"{name}: registry host port {port} differs from bind port in host networking")
@@ -1278,10 +1284,18 @@ def _runtime_ready(session, prepared):
     return True
 
 
-def _sandbox_dependencies_ready(session, prepared, sandbox):
+def _sandbox_dependencies_ready(session, prepared, sandbox, restarted):
     from .sandbox_inventory import inspect, probe_health
 
-    nodes = {node: sandbox.state["nodes"][node] for node, *_ in prepared}
+    nodes = {}
+    affected = {restarted}
+    for node, *_ in prepared:
+        info = sandbox.state["nodes"][node]
+        if affected.intersection(info["dependencies"]):
+            affected.add(node)
+            if info["runner"] in ("alias", "group"):
+                continue
+        nodes[node] = info
     if not nodes:
         return True
     resources, issues, _ = inspect(session["id"], session, include_children=False)
@@ -1349,28 +1363,42 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
             reuse_configs=reuse_configs)
         daemon = _compose_conflicts(prepared, previous, root, bulk=sandbox is not None)
         cancel = sandbox.check_cancel if sandbox is not None else lambda: None
-        restart_node = target if sandbox is not None and sandbox.state.get("launchMode") == "target" else None
+        restart_node = (sandbox.state.get("restartNode", target)
+                        if sandbox is not None and sandbox.state.get("launchMode") == "target" else None)
         if sandbox is not None:
             sandbox.set_engine(daemon)
-            signatures = sandbox.dependency_signatures(prepared, plan, reuse_configs)
+            signatures = sandbox.dependency_signatures(prepared, plan, reuse_configs, restart_node or target)
+        retained = [item for item in prepared if item[0] != restart_node]
         if restart_node is not None:
             old = previous.get("dependencySignatures") if previous else None
-            if (not isinstance(old, dict) or old.get("version") != 2
+            versions = (2, 3) if restart_node == target else (3,)
+            if (not isinstance(old, dict) or old.get("version") not in versions
                     or not isinstance(old.get("nodes"), dict) or not isinstance(old.get("ambient"), dict)):
-                raise ExecutionRequirementError(target, "full restart required to record dependency configuration",
+                raise ExecutionRequirementError(restart_node, "full restart required to record dependency configuration",
                                                 code="reuse_metadata_missing")
             before, after = old["nodes"], signatures["nodes"]
-            changed = sorted(node for node in before.keys() | after.keys() if before.get(node) != after.get(node))
+            changed = sorted(node for node in (before.keys() | after.keys()) - {restart_node}
+                             if before.get(node) != after.get(node))
             if changed:
                 raise ExecutionRequirementError(changed[0], "dependency configuration changed; use a full restart",
                                                 code="dependency_settings_changed")
             before, after = old["ambient"], signatures["ambient"]
-            ambient = (before.keys() | after.keys()) - set(signatures["targetReferences"])
+            managed = any(choice["execution"]["type"] in ("compose", "process") for _, choice, *_ in retained)
+            ambient = (before.keys() | after.keys()) - set(signatures["targetReferences"]) if managed else set()
             if changed_env := sorted(name for name in ambient if before.get(name) != after.get(name)):
-                raise ExecutionRequirementError(target, f"inherited environment variable {changed_env[0]} changed; use a full restart",
+                raise ExecutionRequirementError(restart_node, f"inherited environment variable {changed_env[0]} changed; use a full restart",
                                                 code="dependency_environment_changed")
-            if not _sandbox_dependencies_ready(previous, prepared[:-1], sandbox):
-                raise ExecutionRequirementError(target, "restart requires ready dependencies; use a full restart",
+            if restart_node != target:
+                affected = {restart_node}
+                for node, choice, *_ in retained:
+                    if affected.intersection(choice["dependencies"]):
+                        affected.add(node)
+                        if (choice["execution"]["type"] in ("compose", "process")
+                                and old.get("interfaces", {}).get(restart_node) != signatures["interfaces"][restart_node]):
+                            raise ExecutionRequirementError(restart_node, "a running consumer uses this node's endpoints",
+                                                            code="dependency_settings_changed")
+            if not _sandbox_dependencies_ready(previous, retained, sandbox, restart_node):
+                raise ExecutionRequirementError(restart_node, "restart requires ready dependencies; use a full restart",
                                                 code="dependencies_not_ready")
         ide_key = None
         if before_launch is not None:
@@ -1396,7 +1424,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         _stop(directory, emit, node=restart_node)
         if restart_node is not None:
             session = _session(directory)
-            prepared = prepared[-1:]
+            prepared = [item for item in prepared if item[0] == restart_node]
         else:
             session = {"id": sandbox.id if sandbox is not None else uuid.uuid4().hex,
                        "profile": profile, "target": target, "resources": []}

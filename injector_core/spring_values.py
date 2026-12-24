@@ -1,5 +1,6 @@
 """Find literal Spring placeholder references before a JVM launch."""
 import os
+from collections import Counter
 from pathlib import Path
 import re
 
@@ -20,29 +21,39 @@ _READ_LIMIT = 1024 * 1024
 _OUTPUT_LIMIT = 200
 
 
-def _references(source):
+def _references(source, *, inventory=False):
     for token in _TOKEN.finditer(source):
         value = token["value"]
         if value is None:
             continue
         depth = 0
+        hit = default_at = None
         for brace in _BRACE.finditer(value):
             if brace[0] == "}":
                 depth = max(0, depth - 1)
+                if depth == 0 and hit is not None:
+                    if inventory:
+                        fallback = value[default_at:brace.start()] if default_at is not None else None
+                        hit["category"] = ("required" if fallback is None else "vdc-kr-default"
+                                           if fallback == "VDC_KR" else "other-default")
+                    yield hit
+                    hit = default_at = None
                 continue
             if depth == 0 and (key := _KEY.match(value, brace.start())):
                 line = source.count("\n", 0, token.start("value") + brace.start()) + 1
-                yield {"line": line, "key": key[1], "hasDefault": key[2] == ":"}
+                hit = {"line": line, "key": key[1], "hasDefault": key[2] == ":"}
+                default_at = key.end() if key[2] == ":" else None
             depth += 1
 
 
-def scan(project, sources, *, select=None):
+def scan(project, sources, *, select=None, inventory=False):
     root = Path(project).resolve()
     scopes = [_project_path(root, source, "Spring source path").resolve() for source in sources]
     if not scopes or any(not (path.is_dir() or path.is_file() and path.suffix in _SOURCE_TYPES) for path in scopes):
         raise RegistryError("Select existing Java or Kotlin source files or directories inside the checkout")
     files, issues, matches = set(), [], []
     count = 0
+    categories = Counter()
 
     def read(path):
         nonlocal count
@@ -55,10 +66,12 @@ def scan(project, sources, *, select=None):
         if len(content) > _READ_LIMIT:
             issues.append({"code": "source_too_large", "path": name})
             return
-        for hit in _references(content.decode("utf-8-sig", errors="replace")):
+        for hit in _references(content.decode("utf-8-sig", errors="replace"), inventory=inventory):
             if select is not None and not select(hit):
                 continue
             count += 1
+            if inventory:
+                categories[hit["category"]] += 1
             if len(matches) < _OUTPUT_LIMIT:
                 matches.append({"path": name, **hit})
 
@@ -76,6 +89,8 @@ def scan(project, sources, *, select=None):
                                         and (directory / name).resolve() == directory / name)
                 for name in sorted(names):
                     read(directory / name)
-    return {"scopes": [path.relative_to(root).as_posix() for path in scopes], "filesScanned": len(files),
-            "references": matches, "referenceCount": count, "issues": issues,
-            "truncated": count > len(matches)}
+    result = {"scopes": [path.relative_to(root).as_posix() for path in scopes], "filesScanned": len(files),
+              "references": matches, "referenceCount": count, "issues": issues, "truncated": count > len(matches)}
+    if inventory:
+        result["counts"] = {name: categories[name] for name in ("vdc-kr-default", "required", "other-default")}
+    return result

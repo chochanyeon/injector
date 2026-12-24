@@ -114,6 +114,33 @@ Verifier의 sparse 검사에는 Gradle 빌드 입력과 Compose 빌드 컨텍스
 
 CI에서는 `ready`를 확인한 뒤 기동 성공으로 판단한다. `gradle_build_failed`나 `gradle_build_timeout`이면 `sandbox logs`를 읽는다. 빌드 도중에는 취소할 수 있고, 검사가 끝나면 세션을 종료해 준비한 JAR와 프로세스를 정리한다.
 
+## 마이그레이션 리허설
+
+기존 세션을 지정해 실행 중인 대상의 variant를 바꾼다. group이면 교체할 멤버 ID를 추가한다. Injector는 유지할 워크로드의 설정, 엔드포인트와 준비 상태를 확인하고 선택한 워크로드만 교체한다. 이전 형식의 group 세션은 멤버 교체 전에 한 번 전체 재시작한다.
+
+```text
+python <injector>/injector.py sandbox restart-target --session <id> --variant platform=gvdc --wait-ms 10000
+python <injector>/injector.py sandbox restart-target --session <group-id> --node vendor --variant vendor=gvdc --wait-ms 10000
+python <injector>/injector.py sandbox spring-values --project <checkout> --spring-source vendor/src/main --spring-source admin/src/main --inventory
+```
+
+MCP에서는 `sandbox_restart_target`에 `node`와 `variants=["vendor=gvdc"]`를 전달한다. group의 버전 2 trace 시나리오는 요청을 받을 멤버를 `requestNode`로 지정한다. 인벤토리는 `vdc-kr-default`, `required`, `other-default`별 개수와 소스 위치를 반환한다.
+
+`JAVA_HOME`은 `fromEnv`로 지정한다. 경로를 합성하려면 `env`, `vmProperties` 또는 registry 1.1의 `springProperties`에 `{"envTemplate":"${INJECTOR_FIXTURES}/truststore.p12"}`를 선언한다. 참조할 변수는 CLI 또는 브로커 환경에 설정한다.
+
+```text
+python <injector>/injector.py registry-tools scaffold fixtures.json --project <checkout>
+python <injector>/injector.py registry-tools scaffold fixtures.json --project <checkout> --apply
+python <injector>/injector.py registry-tools migrate-ports platform --registry <registry> --output <new-sibling-registry>
+python <injector>/injector.py verify-matrix matrix.json --registry <registry> --project <checkout> --output <new-report-dir>
+```
+
+fixture manifest는 `{"schemaVersion":1,"files":[{"path":".injector-local/config.yml","template":"templates/config.example.yml"}]}` 형식이다. 템플릿은 manifest, 목적지는 체크아웃 기준 상대 경로다. 기존 파일은 보존된다. 공유 템플릿에는 샘플 값만 사용한다.
+
+`migrate-ports`에서 `--output`을 생략하면 선택한 variant의 변경을 미리 볼 수 있다. Compose 매핑으로 bind 포트와 이전 bind 포트를 사용한 컨테이너 주소를 고친다. 결과는 로컬 node 파일을 포함하는 새 형제 registry다. import하거나 모호한 매핑은 진단으로 표시한다.
+
+matrix는 `{"schemaVersion":1,"target":"platform","profile":"local","cases":[{"name":"KR","variants":{"platform":"kr"},"scenario":"expect-kr.json"},{"name":"GVDC","variants":{"platform":"gvdc"},"scenario":"expect-gvdc.json"}]}` 형식이다. 시나리오와 선택 항목인 baseline은 matrix 파일 기준 상대 경로다. 각 케이스는 같은 체크아웃으로 새 샌드박스를 만들고 해당 케이스의 기대 동작을 검사한다. 보고서에 검증과 RESET 결과를 기록한다. 종료 코드는 PASS 0, FAIL 1, INCONCLUSIVE 2다. 정리에 실패하면 이후 케이스는 보류한다.
+
 ## 실시간 health와 실패 진단
 
 세션이 `debug-ready`에 도달하면 `nextAction`에서 생성된 IntelliJ 실행 설정과 실행 방법을 확인한다. IntelliJ 프로젝트 밖에 저장된 설정은 프로젝트로 가져온다. IDE 없이 앱을 시작하려면 설정된 process 또는 Compose variant를 사용한다.

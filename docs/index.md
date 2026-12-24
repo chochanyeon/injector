@@ -151,6 +151,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1350](work-items/T-1350.md) | Preserve readiness evidence in volume recovery tests | Complete | Complete | [Verification](work-items/T-1350.md#verification) |
 | [T-1360](work-items/T-1360.md) | Stage Gradle Boot JARs with configuration on demand | Complete | Complete | [Verification](work-items/T-1360.md#verification) |
 | [T-1370](work-items/T-1370.md) | Check Spring configuration and snapshot storage before launch | Complete | Complete | [Verification](work-items/T-1370.md#verification) |
+| [T-1380](work-items/T-1380.md) | Run warm variant changes and migration rehearsals | Complete | Complete | [Verification](work-items/T-1380.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -166,6 +167,8 @@ Each `work-items/T-xxx.md` includes:
 Keep decisions and evidence under the same T-ID. Link larger supporting documents from the work item when needed.
 
 ## 3. Resume development
+
+For a migration rehearsal, use the variant switch, group restart and matrix commands in [T-1380](work-items/T-1380.md). Start with the preflight in [T-1370](work-items/T-1370.md).
 
 Resume with [data job replay](work-items/T-1340.md), [latest verification lookup](work-items/T-1330.md) and [verification evidence](work-items/T-1320.md). Run the live subset and check the [agent workflow](agent-runtime.md) for parallel startup, reuse, snapshots and durable jobs. See [T-850](work-items/T-850.md) for the broader verification roadmap.
 

@@ -226,6 +226,41 @@ class HTTPObservationTests(unittest.TestCase):
         self.assertEqual(missing.returncode, 2, missing.stderr)
         self.assertEqual(json.loads(missing.stdout)["verdict"], "INCONCLUSIVE")
 
+    def test_variant_matrix_combines_independent_expectations_and_cleans_sessions(self):
+        from injector_core.sandbox import Session
+
+        registry = self.project / "registry.json"
+        data = json.loads(registry.read_bytes())
+        orders = data["nodes"][0]["variants"]
+        orders["global"] = {**orders["local"], "env": {**orders["local"]["env"], "DEMO_WAREHOUSE": "global"}}
+        registry.write_text(json.dumps(data), encoding="utf-8")
+        scenario = self.project / "scenario.json"
+        document = json.loads(scenario.read_bytes())
+        document["expect"] = {"status": 201}
+        scenario.write_text(json.dumps(document), encoding="utf-8")
+        denied = self.project / "global.json"
+        denied.write_text(json.dumps({**document, "expect": {"status": 202}}), encoding="utf-8")
+        matrix = self.project / "matrix.json"
+        matrix.write_text(json.dumps({
+            "schemaVersion": 1, "target": "orders", "profile": "local", "cases": [
+                {"name": "KR", "scenario": scenario.name},
+                {"name": "GVDC", "scenario": denied.name, "variants": {"orders": "global"}},
+            ],
+        }), encoding="utf-8")
+        output = self.project / "matrix-report"
+        result = self.cli("verify-matrix", matrix, "--registry", registry, "--output", output)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["verdict"], "FAIL", report)
+        self.assertEqual([entry["verdict"] for entry in report["cases"]], ["PASS", "FAIL"], report)
+        self.assertEqual(json.loads((output / "report.json").read_bytes()), report)
+        for entry, warehouse in zip(report["cases"], ("seoul", "global")):
+            self.assertEqual(entry["cleanup"]["status"], "reset", entry)
+            self.assertEqual(Session(entry["sessionId"]).state["status"], "reset")
+            self.assertEqual(entry["verification"]["evidenceStatus"], "intact")
+            recording = json.loads(Path(entry["verification"]["observation"]).read_bytes())
+            self.assertEqual(recording["calls"][0]["requestFields"], {"/warehouse": warehouse})
+
     def test_selected_query_values_are_compared_without_recording_other_parameters(self):
         fixture = self.project / "service.py"
         content = fixture.read_text(encoding="utf-8")

@@ -114,6 +114,33 @@ For a sparse Verifier check, include the Gradle build inputs and the Compose bui
 
 In CI, wait for `ready` before treating boot as successful. Read `sandbox logs` on `gradle_build_failed` or `gradle_build_timeout`. Cancel a build still in progress or stop the session after the check to clean up the staged JAR and process.
 
+## Migration rehearsals
+
+Switch the target's variant in its existing session. Specify a member ID when the target is a group. Injector checks retained settings, endpoints and health before replacing the selected workload. Existing group sessions with older fingerprints need one full restart.
+
+```text
+python <injector>/injector.py sandbox restart-target --session <id> --variant platform=gvdc --wait-ms 10000
+python <injector>/injector.py sandbox restart-target --session <group-id> --node vendor --variant vendor=gvdc --wait-ms 10000
+python <injector>/injector.py sandbox spring-values --project <checkout> --spring-source vendor/src/main --spring-source admin/src/main --inventory
+```
+
+Pass `node` and `variants=["vendor=gvdc"]` to MCP `sandbox_restart_target`. Version 2 trace scenarios for a group use `requestNode` to select the receiving member. The inventory reports source locations and counts for `vdc-kr-default`, `required` and `other-default`.
+
+Use `fromEnv` for `JAVA_HOME` and `{"envTemplate":"${INJECTOR_FIXTURES}/truststore.p12"}` to compose a value under `env`, `vmProperties` or registry 1.1 `springProperties`. Supply the variables in the CLI or broker environment.
+
+```text
+python <injector>/injector.py registry-tools scaffold fixtures.json --project <checkout>
+python <injector>/injector.py registry-tools scaffold fixtures.json --project <checkout> --apply
+python <injector>/injector.py registry-tools migrate-ports platform --registry <registry> --output <new-sibling-registry>
+python <injector>/injector.py verify-matrix matrix.json --registry <registry> --project <checkout> --output <new-report-dir>
+```
+
+A scaffold manifest uses `{"schemaVersion":1,"files":[{"path":".injector-local/config.yml","template":"templates/config.example.yml"}]}`. Template paths are relative to the manifest. Destination paths are relative to the checkout. Existing files are preserved. Use sample values in shared templates.
+
+Run `migrate-ports` without `--output` to preview changes to the selected variants. It derives bind ports from the normalized Compose mapping and updates a container address when it used the old bind port. The converted sibling registry inlines local node files. Imported or ambiguous mappings are reported as issues.
+
+A matrix uses `{"schemaVersion":1,"target":"platform","profile":"local","cases":[{"name":"KR","variants":{"platform":"kr"},"scenario":"expect-kr.json"},{"name":"GVDC","variants":{"platform":"gvdc"},"scenario":"expect-gvdc.json"}]}`. The scenario and optional baseline files are relative to the manifest. Each case verifies its own contract in a fresh sandbox on the same checkout and records its RESET outcome. Exit codes are 0 for PASS, 1 for FAIL and 2 for INCONCLUSIVE. A failed cleanup leaves later cases unrun.
+
 ## Read live health and diagnose failures
 
 When a session reaches `debug-ready`, read `nextAction` for the generated IntelliJ run configuration and launch instruction. A configuration stored outside the IntelliJ project needs to be imported there. Headless app startup requires a configured process or Compose variant.

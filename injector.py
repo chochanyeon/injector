@@ -93,8 +93,14 @@ def main():
     if sys.argv[1:2] == ["sandbox"]:
         from injector_core.sandbox import main as sandbox_main
         return sandbox_main(sys.argv[2:])
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog="Agent sessions: injector.py sandbox --help; verify-change --help")
+    if sys.argv[1:2] == ["verify-matrix"]:
+        from verifier.variant_matrix import main as matrix_main
+        return matrix_main(sys.argv[2:])
+    if sys.argv[1:2] == ["registry-tools"]:
+        from injector_core.registry_tools import main as registry_tools_main
+        return registry_tools_main(sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "See sandbox --help, verify-change --help, verify-matrix --help and registry-tools --help."))
     parser.add_argument("command", choices=("plan", "generate", "up", "down", "run", "validate", "resolve", "render",
                                             "vault-demo", "check", "prepare", "stop", "recover", "serve", "hosts", "draft-check", "draft-convert",
                                             "ide-tool", "observe-http", "compare-http", "compare-worktrees", "check-suite", "verify-suite"))

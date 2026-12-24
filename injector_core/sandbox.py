@@ -230,7 +230,7 @@ class Session:
             if fixture_directory is not None and (not source or not (fixture_directory / source).exists()):
                 raise SandboxError("fixture_path", "a declared Compose read-only bind source is missing")
 
-    def dependency_signatures(self, prepared, plan, compose_configs):
+    def dependency_signatures(self, prepared, plan, compose_configs, restart_node):
         key_path = self.directory / "reuse.key"
         runtime._artifact_path(self.directory, key_path)
         if not key_path.exists():
@@ -244,13 +244,13 @@ class Session:
             return hmac.digest(key, json.dumps(value, sort_keys=True).encode(), "sha256").hex()
 
         result = {}
-        for node, variant, settings, command, working, _ in prepared[:-1]:
+        for node, variant, settings, command, working, _ in prepared:
             resolved = None if settings is None else [settings.env, settings.jvm_arguments(), settings.spring_properties]
             result[node] = digest([choices[node], variant, command, str(working), resolved, compose_configs.get(node)])
         # A target-only edit may change values it explicitly reads through fromEnv.
         # Declared dependency settings and Compose interpolation are fingerprinted above.
         normalize = str.upper if os.name == "nt" else str
-        target_settings = prepared[-1][2]
+        target_settings = next(settings for node, _, settings, *_ in prepared if node == restart_node)
         protected = {name.upper() for name in (
             *runtime._podman_connection_keys, "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "CLASSPATH",
             "SSL_CERT_FILE", "SSL_CERT_DIR", "TMP", "TEMP", "TMPDIR")}
@@ -259,9 +259,9 @@ class Session:
         references = {normalize(name) for name in target_settings.environment_references} if target_settings else set()
         target_references = sorted(name for name in references
                                    if name.upper() not in protected and not name.upper().startswith(prefixes))
-        managed = any(variant["execution"]["type"] in ("process", "compose") for _, variant, *_ in prepared[:-1])
-        ambient = {normalize(name): digest([normalize(name), value]) for name, value in os.environ.items()} if managed else {}
-        return {"version": 2, "nodes": result, "ambient": ambient, "targetReferences": target_references}
+        ambient = {normalize(name): digest([normalize(name), value]) for name, value in os.environ.items()}
+        return {"version": 3, "nodes": result, "ambient": ambient, "targetReferences": target_references,
+                "interfaces": {node: digest(variant["endpoints"]) for node, variant, *_ in prepared}}
 
     @staticmethod
     def masks(settings, environment=None):
@@ -532,6 +532,7 @@ def _variant_info(variant):
 def capabilities(registry=None, project=None, target=None, profile=None, variant=None, compact=False):
     result = {"variantSyntax": "NODE=VARIANT", "launchJobs": {"default": DEFAULT_JOBS, "min": 1, "max": 16},
               "reuse": {"operation": "reuse", "scope": "target-only"},
+              "restartTarget": {"variantScope": "selected-node", "groupMemberArgument": "node"},
               "cleanupJobs": {"operations": ["stop", "reset"], "backgroundWaitMaxMs": 20000,
                               "statusOperation": "data-status", "resetRequiresConfirmation": True},
               "storage": {"measurement": "logical-local-file-bytes", "pruneOperation": "prune-logs",
@@ -623,7 +624,7 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
     return result
 
 
-def _begin(session, mode, launch_source):
+def _begin(session, mode, launch_source, **selection):
     _require_idle_data(session)
     if session.state.get("dataJobOperation") in ("stop", "reset"):
         from . import sandbox_data_jobs
@@ -634,10 +635,11 @@ def _begin(session, mode, launch_source):
     if "status" in session.state:
         _write(session.attempt_directory / "outcome.json", session.state)
     for key in ("worker", "lastEvent", "order", "result", "error", "cleanupErrors", "verification", "waitingForPort",
-                "environmentEvidence", "springConfigs", "startupTimingsMs", "dataJob", "dataJobOperation"):
+                "environmentEvidence", "springConfigs", "startupTimingsMs", "dataJob", "dataJobOperation", "restartNode"):
         session.state.pop(key, None)
     attempt = session.attempt + 1 if "status" in session.state else 1
     session.state.update(status="queued", attempt=attempt, launchMode=mode, environmentSource=launch_source)
+    session.state.update(selection)
     session.attempt_directory.mkdir(exist_ok=True)
     session.health_directory.mkdir(exist_ok=True)
     with runtime._lock(session.health_directory):
@@ -700,31 +702,60 @@ def start(registry, target, profile=None, project=None, request_id=None, scenari
         return _begin(session, "full", launch_source)
 
 
-def restart(session, *, target_only=False, scenario=None, launch_source="cli", jobs=None):
+def restart(session, *, target_only=False, scenario=None, launch_source="cli", jobs=None, node=None, variant=None):
     _validate_jobs(jobs)
+    overrides = runtime.parse_variants(variant or [])
+    if (node is not None or overrides) and not target_only:
+        raise SandboxError("restart_target_unavailable", "select a node or variant with restart-target")
     _require_idle_data(session)
     if session.state["status"] in STARTING and _worker_alive(session.state):
+        if node is not None or overrides:
+            raise SandboxError("busy", "wait for the current attempt before changing the restart selection")
         return _status(session)
+    attempt = session.attempt
     with runtime._lock(session.directory):
         session = _session(session.id)
+        if session.attempt != attempt and (node is not None or overrides):
+            raise SandboxError("attempt_changed", "read sandbox status before changing the restart selection")
         status = _status(session)["status"]
         if status in (*STARTING, "cancelling"):
+            if node is not None or overrides:
+                raise SandboxError("busy", "wait for the current attempt before changing the restart selection")
             return _status(session)
         if status == "reset":
             raise SandboxError("session_reset", "use a new start request after reset")
         if status == "archived":
             raise SandboxError("session_archived", "use a new start request for an archived session")
+        selection = {}
         if target_only:
             manifest = runtime._session(session.directory)
             graph = _runtime_graph(session, manifest) if manifest and manifest["id"] == session.id else {}
-            if (not graph.get("planFingerprint") or graph.get("nodes", {}).get(session.state["input"]["target"], {}).get("runner")
-                    not in ("process", "compose")):
+            target = session.state["input"]["target"]
+            node = node or target
+            graph_nodes = graph.get("nodes", {})
+            if node == target and graph_nodes.get(target, {}).get("runner") == "group":
+                raise SandboxError("restart_target_unavailable", "select a running group member with --node")
+            if (not graph.get("planFingerprint") or graph_nodes.get(node, {}).get("runner") not in ("process", "compose")
+                    or node != target and graph_nodes.get(target, {}).get("runner") != "group"):
                 raise SandboxError("restart_target_unavailable", "start a full sandbox with a process or Compose target first")
+            if overrides.keys() - {node}:
+                raise SandboxError("invalid_restart_variant", "override only the node being restarted")
+            selection["restartNode"] = node
+            if overrides:
+                selection["variants"] = {**_effective_input(session.state)["variants"], **overrides}
+                spec = {**_effective_input(session.state), **selection}
+                runtime.select_plan(spec["project"], target, spec["profile"],
+                                    registry=spec["registry"], variants=spec["variants"])
         if scenario is not None:
-            session.state["scenario"] = str(Path(scenario).resolve())
+            selection["scenario"] = str(Path(scenario).resolve())
         if jobs is not None:
             session.state["jobs"] = jobs
-        return _begin(session, "target" if target_only else "full", launch_source)
+        return _begin(session, "target" if target_only else "full", launch_source, **selection)
+
+
+def _effective_input(state):
+    selection = state["input"]
+    return {**selection, **{field: state[field] for field in ("variants", "scenario") if field in state}}
 
 
 def reuse(registry, target, profile=None, project=None, scenario=None, variant=None, launch_source="cli", jobs=None):
@@ -740,8 +771,7 @@ def reuse(registry, target, profile=None, project=None, scenario=None, variant=N
         active = []
         for session in _inventory_sessions({"registry": spec["registry"], "project": spec["project"]}, None):
             state = session.state
-            selection = state["input"]
-            if ({**selection, "scenario": state.get("scenario", selection.get("scenario"))} != spec
+            if (_effective_input(state) != spec
                     or state["status"] == "reset" or state.get("archivedAt") is not None):
                 continue
             matches.append(session)
@@ -783,9 +813,9 @@ def _worker(session_id):
         return
     session = _session(session_id)
     print(f"Worker start session={session.id} attempt={session.attempt}", file=sys.stderr, flush=True)
-    spec = {**session.state["input"], "scenario": session.state.get("scenario", session.state["input"]["scenario"])}
+    spec = _effective_input(session.state)
     prepared = False
-    restart_node = spec["target"] if session.state["launchMode"] == "target" else None
+    restart_node = session.state.get("restartNode", spec["target"]) if session.state["launchMode"] == "target" else None
     try:
         with _launch_lock(session.directory, timeout=5):
             session.check_cancel()
@@ -798,7 +828,7 @@ def _worker(session_id):
             if manifest is None or manifest["id"] != session.id:
                 raise SandboxError("restart_target_unavailable", "start a full sandbox first")
             graph = _runtime_graph(session, manifest)
-            if nodes[restart_node]["runner"] not in ("process", "compose"):
+            if nodes.get(restart_node, {}).get("runner") not in ("process", "compose"):
                 raise SandboxError("restart_target_unavailable", "target reuse requires a managed process or Compose target")
             if set(graph["nodes"]) - {restart_node} != nodes.keys() - {restart_node}:
                 raise SandboxError("dependency_settings_changed", "dependency graph changed; use a full restart")
@@ -808,14 +838,15 @@ def _worker(session_id):
                        observationEdge=getattr(observation, "edge", None))
         with (observation.proxy(data, plan) if observation is not None else nullcontext()) as urls:
             session.injection_urls = urls
+            can_verify = plan["steps"][-1]["runner"] in ("process", "compose", "group")
             with _port_locks(session, restart_node):
                 result = runtime.prepare(spec["project"], spec["target"], emit=session.emit, sandbox=session)
                 prepared = True
                 with session.control():
                     session.check_cancel()
                     session.update(status="debug-ready" if "runConfiguration" in result else "ready", result=result,
-                                   planFingerprint=fingerprint, verificationRuns=plan["steps"][-1]["runner"] in ("process", "compose"))
-            if plan["steps"][-1]["runner"] in ("process", "compose"):
+                                   planFingerprint=fingerprint, verificationRuns=can_verify)
+            if can_verify:
                 _await_verifications(session, observation, data, plan)
         # Keep Podman log subprocess handles until their containers exit.
         for logger in session.loggers:
@@ -1697,7 +1728,8 @@ def dispatch(operation, *, scope=None, **options):
 
             paths = {**options, **(scope or {})}
             project = source_project(paths.get("project"), registry=paths.get("registry"))
-            reply["springValues"] = scan(project, sources)
+            reply["springValues"] = scan(project, sources, inventory=options.pop("inventory", False)
+                                         if operation == "spring-values" else False)
         if operation == "spring-values":
             if "springValues" not in reply:
                 raise SandboxError("source_scope_required", "select at least one Spring source path")
@@ -1795,6 +1827,7 @@ def argument_parser():
     spring = sub.add_parser("spring-values")
     spring.add_argument("--project", required=True)
     spring.add_argument("--spring-source", action="append", required=True)
+    spring.add_argument("--inventory", action="store_true", help="classify literal VDC_KR defaults and mandatory keys")
     for operation in ("check", "start", "reuse"):
         begin = sub.add_parser(operation)
         begin.add_argument("--registry", required=True)
@@ -1855,6 +1888,9 @@ def argument_parser():
         elif operation in ("restart", "restart-target"):
             command.add_argument("--scenario")
             command.add_argument("--jobs", type=int, help="parallel launch jobs for this attempt")
+            if operation == "restart-target":
+                command.add_argument("--node", help="process or Compose member of a group target")
+                command.add_argument("--variant", action="append", help="NODE=VARIANT for the node being restarted")
         elif operation == "stop":
             command.add_argument("--abandon", action="store_true", help="archive the session and retain its resource ownership")
         elif operation == "reset":

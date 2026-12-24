@@ -126,6 +126,12 @@
             "fromEnv"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"envTemplate": {"type": "string", "minLength": 1}},
+          "required": ["envTemplate"],
+          "additionalProperties": false
         }
       ]
     },
@@ -778,11 +784,17 @@
         },
         {
           "type": "object",
+          "properties": {"envTemplate": {"type": "string", "minLength": 1}},
+          "required": ["envTemplate"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
           "propertyNames": {
             "type": "string",
             "minLength": 1,
             "not": {
-              "const": "fromEnv"
+              "enum": ["fromEnv", "envTemplate"]
             }
           },
           "additionalProperties": {

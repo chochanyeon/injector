@@ -327,6 +327,23 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         self.assertTrue(volume["name"])
         self.assertEqual(volume["mounts"], [{"node": "probe", "service": "probe", "destination": "/implicit"}])
 
+    def test_variant_switch_keeps_compose_container_and_data(self):
+        self.write_compose(free_port())
+        data = json.loads(self.registry.read_bytes())
+        application = next(node for node in data["nodes"] if node["id"] == "main")
+        local = process_variant(free_port(), ["probe"])
+        application["variants"] = {"local": local, "global": {**local, "env": {"PROBE_VALUE": "GVDC"}}}
+        self.registry.write_text(json.dumps(data), encoding="utf-8")
+        session = self.start()
+        ready = self.finished(session)
+        self.assertEqual(ready["status"], "ready", ready)
+        container, project = self.owned_project(session)
+        self.podman("exec", container, "sh", "-c", "echo seed > /data/migration-marker")
+        switched = self.cli("restart-target", "--session", session, "--variant", "main=global", "--wait-ms", "20000")
+        self.assertEqual((switched["status"], switched["variants"]), ("ready", {"main": "global"}), switched)
+        self.assertEqual(self.owned_project(session), (container, project))
+        self.assertEqual(self.podman("exec", container, "cat", "/data/migration-marker"), ["seed"])
+
     @unittest.skipUnless(os.getenv("INJECTOR_TEST_JAVA"), "set INJECTOR_TEST_JAVA for the Gradle build")
     def test_compose_boot_jar_rebuilds_image_after_source_change(self):
         build = self.project / "java build"
@@ -453,6 +470,9 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
         )
         target["springConfig"] = {"resourceRoots": ["."], "sources": ["Probe.java"], "requireValueKeys": True}
         self.write_nodes(main=target)
+        registry = json.loads(self.registry.read_bytes())
+        registry["nodes"][0]["variants"]["global"] = {**target, "env": {"PROBE_VALUE": "GVDC"}}
+        self.registry.write_text(json.dumps(registry), encoding="utf-8")
         (self.project / "Probe.java").write_text('@Value("${probe.url}")', encoding="utf-8")
         (self.project / "application.yml").write_text(
             "spring.config.import: classpath:${INJECTOR_TEST_PROFILE_FILE:probe.yml}\n", encoding="utf-8")
@@ -556,7 +576,9 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             missing = await call(client, "verifications", session=session, run=verification["runId"])
             self.assertEqual(missing["verdict"], "INCONCLUSIVE", missing)
             self.assertEqual(missing["error"]["code"], "verification_evidence_invalid")
-            reused = await call(client, "reuse", target="main", wait_ms=10000)
+            switched = await call(client, "restart_target", session=session, variants=["main=global"], wait_ms=10000)
+            self.assertEqual((switched["status"], switched["variants"]), ("ready", {"main": "global"}), switched)
+            reused = await call(client, "reuse", target="main", variants=["main=global"], wait_ms=10000)
             self.assertEqual((reused["status"], reused["sessionId"], reused["reuseDecision"]),
                              ("ready", session, "target-restart"), reused)
             stop_request = uuid4().hex

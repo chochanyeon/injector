@@ -99,7 +99,7 @@ def _dependency_path(nodes, target, focus):
 
 
 def _compact_status(result):
-    keys = ("sessionId", "status", "attempt", "runtimeAttempt", "launchMode", "updatedAt", "waitingForPort",
+    keys = ("sessionId", "status", "attempt", "runtimeAttempt", "launchMode", "restartNode", "updatedAt", "waitingForPort",
             "recordedStatus", "archivedAt", "jobs", "restorePending", "restoredSnapshot", "dataJob", "dataJobStatus",
             "dataJobOperation",
             "healthProbeDeferred", "diagnostics", "environmentEvidence", "nextAction")
@@ -109,6 +109,8 @@ def _compact_status(result):
                     if key in inputs})
     if result.get("scenario"):
         summary["scenario"] = result["scenario"]
+    if "variants" in result:
+        summary["variants"] = result["variants"]
     if (target_result := result.get("result")) and "profile" in target_result:
         summary["profile"] = target_result["profile"]
     nodes = result["nodes"]
