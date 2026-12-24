@@ -157,6 +157,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1410](work-items/T-1410.md) | Manual HTTP scenario recording | Complete | Complete | [Verification](work-items/T-1410.md#verification) |
 | [T-1420](work-items/T-1420.md) | Cross-platform recording and replay review | Complete | Complete | [Verification](work-items/T-1420.md#verification) |
 | [T-1430](work-items/T-1430.md) | Prevent misleading passes during replay | Complete | Complete | [Verification](work-items/T-1430.md#verification) |
+| [T-1440](work-items/T-1440.md) | Detect changed dependency inputs on warm restart | Complete | Complete | [Verification](work-items/T-1440.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

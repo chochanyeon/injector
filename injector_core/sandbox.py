@@ -206,6 +206,7 @@ class Session:
             self.update(engine=engine)
 
     def check_compose(self, config, service, fixture_directory=None):
+        fixtures = []
         # Names and default drivers must be determined by the unique Compose project.
         for kind in ("networks", "volumes"):
             for settings in (config.get(kind) or {}).values():
@@ -231,6 +232,9 @@ class Session:
                 raise RegistryError("sandbox requires a disposable volume or a read-only bind mount")
             if fixture_directory is not None and (not source or not (fixture_directory / source).exists()):
                 raise SandboxError("fixture_path", "a declared Compose read-only bind source is missing")
+            if fixture_directory is not None:
+                fixtures.append(fixture_directory / source)
+        return fixtures
 
     def dependency_signatures(self, prepared, plan, compose_configs, restart_node):
         self.recording_masks = {mask for _, _, settings, _, _, environment in prepared if settings

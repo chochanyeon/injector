@@ -110,6 +110,29 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(reply["nextAction"], {"tool": "sandbox_verifications", "arguments": {
             "session": "a" * 32, "run": run["runId"], "wait_ms": 10}})
 
+    def test_reuse_detects_input_changes_even_when_file_size_is_identical(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            data["schemaVersion"] = "1.1"
+            dependency = data["nodes"][1]["variants"]["local"]
+            dependency["reuseInputs"] = ["fixtures"]
+            seed = root / "fixtures" / "seed.json"
+            seed.parent.mkdir()
+            seed.write_bytes(b'{"amount":1}')
+            write_registry(root, data)
+            inputs = {"registry": str(root / "registry.json"), "target": "main", "wait_ms": 15000}
+            started = dispatch("reuse", **inputs)
+            session = started["sessionId"]
+            try:
+                self.assertEqual(started["status"], "ready", started)
+                seed.write_bytes(b'{"amount":2}')
+                rejected = dispatch("reuse", **inputs)
+                self.assertEqual(rejected["error"]["code"], "dependency_settings_changed", rejected)
+                self.assertEqual(rejected["runtimeAttempt"], 1)
+            finally:
+                dispatch("reset", session=session, confirm=True)
+
     def test_reuse_refreshes_changed_target_but_rejects_changed_dependencies(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

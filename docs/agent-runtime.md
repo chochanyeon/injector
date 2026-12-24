@@ -43,6 +43,8 @@ The scheduler starts ready dependency nodes with up to four jobs. Set `--jobs 1`
 
 For a group, use `sandbox reuse --registry <file> --target <group> --node <app>` or `sandbox_reuse(target=..., node=...)`. A cold start launches the full group. A warm refresh replaces the selected member.
 
+Sandbox reuse checks Python entry scripts and Compose read-only bind sources by content. For registry 1.1 add `"reuseInputs": ["orders/src/main", "shared/prices", "fixtures/orders.json"]` to the dependency variant to include other inputs. Paths resolve from that node’s checkout. Choose small source or fixture directories containing ordinary files. Each launch reads their contents. A changed retained input requires a full restart.
+
 After target-only edits, use `sandbox reuse` or `sandbox_reuse(target=..., wait_ms=10000)`. The same registry, checkout, target, profile, variants and scenario select the warm session. A stopped match resumes with preserved data. An active match refreshes its target when dependency configuration and live health permit. Use a full restart after changing dependency sources or fixtures, or when the dependency signature is missing. If multiple sessions match, select the intended ID from `reuseCandidates` and use restart-target.
 
 The dependency signature checks declared effective settings and inherited environment changes. A changed environment reference explicitly consumed by the target can be reused when it leaves dependency settings and Compose configuration identical. Protected launch variables such as PATH, JAVA_HOME, Gradle, Spring and Podman settings remain checked. Declare shared environment inputs in every consuming dependency. Sessions recorded by the earlier signature format require one full restart.

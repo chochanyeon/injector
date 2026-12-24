@@ -962,6 +962,17 @@ def _node_project(root, data, node, node_projects):
     return Path(context["project"]) if context else root
 
 
+def _reuse_input_digest(path):
+    from .state_io import file_digest
+    from .sandbox_snapshots import _tree_digest
+
+    if path.is_dir():
+        return _tree_digest(path)
+    if not path.is_file():
+        raise RegistryError("reuse input must be an existing file or directory")
+    return file_digest(path)
+
+
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
                injection_urls=None, run_config_path=None, sandbox=None, java_runtimes=None, node_projects=None,
                reuse_configs=None, port_migrations=None):
@@ -1003,6 +1014,9 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
             if node_projects and node in node_projects and (kind != "process" or node in contexts):
                 raise RegistryError("mixed checkouts require a local process runner")
             project = _node_project(root, data, node, node_projects)
+            reuse_inputs = []
+            if sandbox is not None:
+                reuse_inputs = [_project_path(project, name, "reuseInputs") for name in variant.get("reuseInputs", [])]
             settings = (None if kind in ("alias", "group") else
                         resolve_node(data, profile, node, defer_spring_env=kind == "intellij", injection_urls=injection_urls,
                                      log_secrets_from=project if sandbox is not None and kind in ("process", "compose") else None))
@@ -1028,7 +1042,9 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                         _gradle_wrapper(project, boot)
                     code = "executable_unavailable"
                     command = _process_command(execution, working, environment)
-                    _check_process_script(node, command, working)
+                    script = _check_process_script(node, command, working)
+                    if script is not None:
+                        reuse_inputs.append(script)
                     java = Path(command[0]).stem.lower() == "java"
                     required_java = execution.get("javaMajor")
                     if required_java is not None and not java:
@@ -1116,7 +1132,7 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                         raise RegistryError("gradleBootJar requires a Compose service with a build configuration")
                     if sandbox is not None:
                         code = "compose_ownership"
-                        sandbox.check_compose(config, service, compose_file.parent)
+                        reuse_inputs.extend(sandbox.check_compose(config, service, compose_file.parent))
                         code = "compose_configuration"
                     base_environment = service.get("environment") or {}
                     compose_environment_resets[node] = [
@@ -1155,6 +1171,13 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                         raise RegistryError("compose readiness requires a healthcheck")
                 elif kind not in ("external", "alias", "group"):
                     raise RegistryError("unsupported runner")
+            if reuse_configs is not None and reuse_inputs:
+                code = "reuse_input_unavailable"
+                try:
+                    reuse_configs.setdefault(node, {"service": {}})["inputDigests"] = {
+                        str(path): _reuse_input_digest(path) for path in dict.fromkeys(reuse_inputs)}
+                except OSError as error:
+                    raise RegistryError("cannot read a dependency reuse input") from error
         except MissingEnvironmentReference as error:
             raise ExecutionRequirementError(node, f"required environment variable {error.variable} is unavailable",
                                             code="missing_environment") from error

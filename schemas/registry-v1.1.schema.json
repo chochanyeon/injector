@@ -555,6 +555,10 @@
     "variant": {
       "type": "object",
       "properties": {
+        "reuseInputs": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
         "springConfig": {
           "type": "object",
           "properties": {
