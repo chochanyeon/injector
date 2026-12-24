@@ -55,6 +55,16 @@ def validate_document(data, kind):
         if any(isinstance(value, float) and not math.isfinite(value)
                for values in fields for value in values.values()):
             raise RegistryError("invalid HTTP observation numeric field")
+        for check in data.get("checks", []):
+            if check["verdict"] == "INCONCLUSIVE":
+                continue
+            actual = check.get("actual")
+            expected = check["expected"]
+            if actual is None:
+                raise RegistryError("missing behavior check evidence")
+            matched = actual == expected if "count" in expected else response_matches(expected, actual)
+            if matched != (check["verdict"] == "PASS"):
+                raise RegistryError("behavior verdict is inconsistent with the recorded evidence")
         if trace:
             ids = [check["id"] for check in data.get("checks", [])]
             if len(set(ids)) != len(ids):
@@ -70,9 +80,6 @@ def validate_document(data, kind):
             actual = check.get("actual")
             if actual is not None and not response_matches(data["target"], actual):
                 raise RegistryError("HTTP check differs from the recorded target response")
-            if check["verdict"] != "INCONCLUSIVE":
-                if actual is None or response_matches(check["expected"], actual) != (check["verdict"] == "PASS"):
-                    raise RegistryError("HTTP verdict is inconsistent with the recorded response")
         elif not all(data["edge"][key] in data["variants"] for key in ("caller", "dependency")):
             raise RegistryError("observation edge is outside the selected variants")
     return data

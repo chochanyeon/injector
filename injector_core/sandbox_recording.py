@@ -2,11 +2,10 @@
 from collections import Counter
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler
-import json
 import re
 from threading import Lock, Thread
 import time
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
 from uuid import uuid4
 
 from . import runtime, sandbox
@@ -27,6 +26,18 @@ class _Skip(Exception):
 
 def _private(name):
     return _SECRET_NAME.search(name) or _SENSITIVE.search(name)
+
+
+def _json_strings(value):
+    if isinstance(value, dict):
+        yield from value
+        for child in value.values():
+            yield from _json_strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _json_strings(child)
+    elif isinstance(value, str):
+        yield value
 
 
 def _has_secret(value):
@@ -319,9 +330,10 @@ class LiveRecorder:
         expected = _project_fields(content, fields)
         if len(expected) != len(fields):
             raise _Skip("missing_response_field")
-        inspected = unquote(path) + json.dumps([request, expected], ensure_ascii=False)
+        inspected = [unquote(parsed.path), unquote_plus(parsed.query)]
+        inspected.extend(_json_strings([request, expected]))
         if (_private(unquote(parsed.path)) or _has_secret(request.get("json")) or _has_secret(expected)
-                or any(mask in inspected for mask in self.session.recording_masks)):
+                or any(mask in value for mask in self.session.recording_masks for value in inspected)):
             raise _Skip("sensitive_input")
         draft = {"schemaVersion": 3, "name": f"recorded-{len(self.cases) + 1:02d}", "request": request,
                  "targetEndpoint": self.options["endpoint"], "expect": {"status": reply.status, "fields": expected}}

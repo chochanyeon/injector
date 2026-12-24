@@ -35,6 +35,50 @@ def artifact(coverage="observed"):
 
 
 class HTTPObservationTests(unittest.TestCase):
+    def test_recorder_filters_decoded_values(self):
+        from email.message import Message
+        from types import SimpleNamespace
+        from injector_core.sandbox_recording import LiveRecorder, _Skip
+
+        session = SimpleNamespace(attempt_directory=self.project, recording_masks={"demo key", 'sample"key'})
+        recorder = LiveRecorder(session, {}, {"targets": ["orders"]})
+        recorder.options = {"queryKeys": ["ref"], "responseFields": [], "includeJson": True, "endpoint": "http"}
+        recorder.cases = []
+        recorder.node = "orders"
+        headers = Message()
+        headers["Content-Type"] = "application/json"
+        reply = SimpleNamespace(status=201, headers=headers, getheader=headers.get)
+        for path, body in (("/orders?ref=demo+key", {}), ("/orders", {"notes": ['sample"key']})):
+            with self.subTest(path=path), self.assertRaisesRegex(_Skip, "sensitive_input"):
+                recorder._draft("POST", path, "application/json", json.dumps(body).encode(), reply, b"{}")
+
+    def test_prior_formats_reject_inconsistent_checks(self):
+        check = {"id": "response", "when": "response", "verdict": "PASS",
+                 "expected": {"status": 200}, "actual": {"status": 500}}
+        prior = {**artifact(), "checks": [check]}
+        trace = {key: value for key, value in prior.items() if key not in ("calls", "edge")}
+        trace.update(schemaVersion=2, targetNode="orders", missingEvents=[],
+                     events=[{"service": "orders", "event": "http_request", "method": "GET",
+                              "path": "/orders", "status": 500}])
+        for evidence in (prior, trace):
+            with self.assertRaisesRegex(RegistryError, "inconsistent"):
+                compare_observations(evidence, evidence)
+
+    def test_status_only_replay_needs_field_review(self):
+        expected = {"status": 200, "fields": {}}
+        sample = {"schemaVersion": 3, "scenario": "order", "scenarioDigest": "a" * 64,
+                  "profile": "local", "variants": {"orders": "local"}, "targetNode": "orders",
+                  "coverage": "observed", "target": expected,
+                  "checks": [{"id": "response", "when": "response", "verdict": "PASS",
+                              "expected": expected, "actual": expected}]}
+        report = compare_observations(sample, sample)
+        self.assertEqual(report["verdict"], "INCONCLUSIVE")
+        self.assertEqual(report["checked"], ["status"])
+        self.assertIn("state changes", report["unchecked"])
+        failed = {**sample, "target": {"status": 500, "fields": {}},
+                  "checks": [{**sample["checks"][0], "actual": {"status": 500}, "verdict": "FAIL"}]}
+        self.assertEqual(compare_observations(failed, sample, prove_fix="response")["verdict"], "INCONCLUSIVE")
+
     def test_response_verdict_requires_consistent_evidence(self):
         response = {"status": 201, "fields": {"/accepted": True}}
         document = {"schemaVersion": 3, "scenario": "orders", "scenarioDigest": "0" * 64,
@@ -94,8 +138,17 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual(draft["request"], {"method": "POST", "path": "/orders", "json": {"product": "fixture"}})
             self.assertEqual(draft["expect"], {"status": 201, "fields": {"/accepted": True}})
             self.assertNotIn("keep-out", "".join(f.read_text(encoding="utf-8") for f in suite.parent.glob("*.json")))
-            passed = dispatch("verify", session=session, scenario=path, wait_ms=15000)
+            draft["request"]["json"]["marker"] = True
+            path.write_text(json.dumps(draft), encoding="utf-8")
+            passed = dispatch("verify", session=session, scenario=path, request_id="typed-retry", wait_ms=15000)
             self.assertEqual(passed["verdict"], "PASS", passed)
+            draft["request"]["json"]["marker"] = 1
+            path.write_text(json.dumps(draft), encoding="utf-8")
+            conflict = dispatch("verify", session=session, scenario=path, request_id="typed-retry")
+            self.assertEqual(conflict["error"]["code"], "request_conflict", conflict)
+            incompatible = dispatch("verify", session=session, scenario=path, baseline=passed["observation"],
+                                    wait_ms=15000)
+            self.assertEqual(incompatible["error"]["code"], "baseline_mismatch", incompatible)
             draft["expect"]["status"] = 202
             path.write_text(json.dumps(draft), encoding="utf-8")
             failed = dispatch("verify", session=session, scenario=path, wait_ms=15000)

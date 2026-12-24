@@ -156,10 +156,10 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
     @server.tool()
     async def sandbox_reuse(target: str, profile: str | None = None, variants: list[str] | None = None,
                             scenario: str | None = None, project: str | None = None, wait_ms: int = 0,
-                            jobs: int | None = None) -> dict[str, Any]:
-        """Refresh a target after target-only code changes. Reuse a matching session's ready dependencies or start a new session."""
+                            jobs: int | None = None, node: str | None = None) -> dict[str, Any]:
+        """Refresh the target or selected group member. A cold launch starts the full selection."""
         return await asyncio.to_thread(call, "reuse", project=project, scenario=scenario, broker=True, target=target,
-                                       profile=profile, variant=variants, wait_ms=wait_ms, jobs=jobs)
+                                       profile=profile, variant=variants, wait_ms=wait_ms, jobs=jobs, node=node)
 
     @server.tool()
     async def sandbox_restart(session: str, scenario: str | None = None, wait_ms: int = 0, jobs: int | None = None) -> dict[str, Any]:

@@ -28,7 +28,8 @@ def _prove_fix(baseline, candidate, check_id):
     before = next((check for check in baseline.get("checks", []) if check["id"] == check_id), None)
     after = next((check for check in candidate.get("checks", []) if check["id"] == check_id), None)
     if (before is None or after is None or before["when"] == "before"
-            or (before["when"], before["expected"]) != (after["when"], after["expected"])):
+            or before["when"] != after["when"]
+            or json.dumps(before["expected"], sort_keys=True) != json.dumps(after["expected"], sort_keys=True)):
         return "INCONCLUSIVE", "the same behavior check must be recorded on both sides"
     if before["verdict"] == "INCONCLUSIVE":
         return "INCONCLUSIVE", "the baseline behavior check could not be confirmed"
@@ -38,6 +39,8 @@ def _prove_fix(baseline, candidate, check_id):
         return "FAIL", "the candidate failed an expected behavior check"
     if candidate["coverage"] != "observed" or any(check["verdict"] != "PASS" for check in candidate["checks"]):
         return "INCONCLUSIVE", "the candidate has incomplete evidence"
+    if candidate["schemaVersion"] == 3 and not after["expected"].get("fields"):
+        return "INCONCLUSIVE", "only HTTP status was checked; select response fields for replay"
     return "PASS", "the baseline reproduced the failure and the candidate passed"
 
 
@@ -56,6 +59,8 @@ def compare_observations(baseline, candidate, *, prove_fix=None):
     compared = ("coverage", "target", "events", "missingEvents") if trace else ("coverage", "target", "calls")
     if baseline["schemaVersion"] == 3:
         compared = ("coverage", "target")
+        result["checked"] = ["status", *sorted(baseline["checks"][0]["expected"].get("fields", {}))]
+        result["unchecked"] = ["other response fields", "dependency calls", "state changes", "events"]
     for name, document in (("baseline", baseline), ("candidate", candidate)):
         result[name] = {key: document[key] for key in compared}
         if trace:
@@ -78,6 +83,9 @@ def compare_observations(baseline, candidate, *, prove_fix=None):
         return {**result, "verdict": "INCONCLUSIVE", "reason": "at least one behavior check could not be confirmed"}
     changes = list(_differences({key: result["baseline"][key] for key in compared},
                                 {key: result["candidate"][key] for key in compared}))
+    if baseline["schemaVersion"] == 3 and not changes and not baseline["checks"][0]["expected"].get("fields"):
+        return {**result, "verdict": "INCONCLUSIVE",
+                "reason": "only HTTP status was checked; select response fields for replay"}
     return {**result, "verdict": "FAIL" if changes else "PASS", "changes": changes[:50],
             "changeCount": len(changes)}
 

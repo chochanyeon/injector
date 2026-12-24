@@ -41,6 +41,8 @@ stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로�
 
 스케줄러는 준비된 의존성을 기본 4개까지 기동한다. `--jobs 1`로 순차 실행하거나 최대 16개까지 선택한다. MCP의 start, reuse, restart에도 `jobs`를 지정한다. 공유 Compose와 Gradle 변경을 조정하며 준비 확인은 중첩 수행한다.
 
+그룹에서는 `sandbox reuse --registry <파일> --target <그룹> --node <앱>` 또는 `sandbox_reuse(target=..., node=...)`를 사용한다. 최초 기동은 그룹 전체를 띄우며 이미 실행 중이면 선택한 앱만 교체한다.
+
 대상만 수정했다면 `sandbox reuse` 또는 `sandbox_reuse(target=..., wait_ms=10000)`를 사용한다. 같은 registry, checkout, 대상, 프로필, variant와 시나리오로 세션을 선택한다. 정지 세션은 기존 데이터를 유지해 재개한다. 활성 세션은 의존성 설정과 준비 상태가 일치할 때 대상만 교체한다. 의존성 소스나 fixture를 변경했거나 서명이 없는 경우 전체 재시작을 한다. 여러 세션이 일치하면 `reuseCandidates`에서 ID를 골라 restart-target을 호출한다.
 
 의존성 서명은 선언된 실제 설정과 상속 환경 변경을 확인한다. 대상이 명시적으로 읽는 환경 참조의 값이 바뀌더라도 의존성 설정과 Compose 구성이 동일하면 재사용할 수 있다. PATH, JAVA_HOME, Gradle, Spring, Podman 등 실행 관련 변수는 계속 검사한다. 공유 환경 입력은 이를 사용하는 모든 의존성에 선언한다. 이전 형식의 서명을 가진 세션은 전체 재시작을 한 번 수행한다.
@@ -214,6 +216,8 @@ python <injector>/injector.py sandbox verify --session <id> --scenario <reviewed
 상태에서 `recordingId`, `recorded`, `skipped`를 확인한다. 기본 300초 또는 16건에 자동 종료한다. `--seconds`는 최대 1800초, `--limit`는 최대 16건이다. 저장한 요청이 있으면 결과에 세션 recordings 디렉터리의 `suite.json` 경로가 표시된다. 같은 폴더의 `recorded-01.json` 등에서 경로, 데이터, 오류 응답과 기대 동작을 검토한다. 각 사례는 독립적이다. 상태가 이어지는 흐름은 초기 데이터와 검증 조건을 따로 준비한다. 재실행하면 쓰기가 반복될 수 있다.
 
 녹화한 `suite.json`의 `variantOverrides`에는 세션에서 명시한 variant가 저장된다. `check-suite`와 `verify-suite`는 양쪽 체크아웃에 이 값을 적용한다. 선택한 variant가 사라지면 사전 검사에서 중단한다. 나머지 노드는 현재 프로필을 따른다. 단일 `sandbox verify`는 현재 실행 중인 세션을 사용한다. `recording_export_failed`가 발생하면 `directory`에 저장된 개별 사례를 확인하고 출력 경로 문제를 해결한 뒤 다시 녹화한다.
+
+비교 보고서에서 `checked`와 `unchecked`를 읽는다. 버전 3은 상태 코드만 일치하면 수정 입증을 포함해 `INCONCLUSIVE`를 반환한다. `--response-field /amount --response-field /currency`처럼 업무 필드를 지정한다. 상태 코드가 다르면 실패한다. `baseline_mismatch`는 요청 전송 전에 재실행을 차단한다. 일치하는 증거를 선택하고 재시도한다.
 
 - JSON 응답과 204의 상태 코드를 검사한다. 기본으로 최상위 불리언 필드를 최대 16개 검사한다. 원하는 스칼라 값은 `--response-field /order/status`처럼 반복 지정한다. 선택한 필드가 빠진 응답은 건너뛴다.
 - 본문이 있는 요청은 `--include-json`을 지정해야 저장한다. 쿼리 키마다 `--query-key NAME`을 지정한다. 헤더와 쿠키는 실제 요청에 전달하고 파일에서 제외한다. 일반적인 인증 키와 알려진 비밀값을 걸러도 경로와 선택한 JSON에 개인정보가 남을 수 있다.

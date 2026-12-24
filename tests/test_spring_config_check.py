@@ -63,6 +63,10 @@ class SpringConfigCheckTests(unittest.TestCase):
             self.assertEqual(report["imports"][0]["file"], "app/src/main/resources/infra/VDC_GLOBAL/region.yml")
             self.assertEqual(report["missingValueReferences"]["references"],
                              [{"path": "app/src/main/java/App.java", "line": 1, "key": "region.required", "hasDefault": False}])
+            path.write_text("region.required: ${REVIEW_REGION_URL}", encoding="utf-8")
+            code, unresolved = check()
+            self.assertEqual(code, 1, unresolved)
+            self.assertEqual(unresolved["springConfig"]["app"]["missingValueReferences"]["referenceCount"], 1)
             choice["env"]["REGION_REQUIRED"] = "from-the-environment"
             code, ready = check()
             self.assertEqual((code, ready["status"]), (0, "ready"), ready)

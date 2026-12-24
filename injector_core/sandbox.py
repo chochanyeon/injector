@@ -535,7 +535,7 @@ def _variant_info(variant):
 
 def capabilities(registry=None, project=None, target=None, profile=None, variant=None, compact=False):
     result = {"variantSyntax": "NODE=VARIANT", "launchJobs": {"default": DEFAULT_JOBS, "min": 1, "max": 16},
-              "reuse": {"operation": "reuse", "scope": "target-only"},
+              "reuse": {"operation": "reuse", "scope": "target-only", "groupMember": "node"},
               "httpRecording": {"start": "record-start", "status": "record-status", "stop": "record-stop",
                                 "defaultSeconds": 300, "maxSeconds": 1800, "maxCases": 16,
                                 "requiresScenario": False, "includeJson": False, "reviewRequired": True},
@@ -765,10 +765,17 @@ def _effective_input(state):
     return {**selection, **{field: state[field] for field in ("variants", "scenario") if field in state}}
 
 
-def reuse(registry, target, profile=None, project=None, scenario=None, variant=None, launch_source="cli", jobs=None):
+def reuse(registry, target, profile=None, project=None, scenario=None, variant=None, launch_source="cli", jobs=None,
+          node=None):
     """Find a warm session for this exact selection, or create a new one."""
     _validate_jobs(jobs)
     spec = _inputs(registry, target, profile, project, scenario, variant)
+    if node is not None:
+        _, plan = runtime.select_plan(spec["project"], target, profile, registry=spec["registry"],
+                                      variants=spec["variants"])
+        runners = {step["node"]: step["runner"] for step in plan["steps"]}
+        if runners.get(target) != "group" or runners.get(node) not in ("process", "compose"):
+            raise SandboxError("restart_target_unavailable", "select a managed process or Compose member of the group")
     key = sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
     lock = ROOT / ".local" / "sandboxes" / ".reuse" / key
     runtime._artifact_path(ROOT, lock)
@@ -797,7 +804,8 @@ def reuse(registry, target, profile=None, project=None, scenario=None, variant=N
             return {**_status(session), "reuseDecision": "pending"}
         manifest = runtime._session(session.directory)
         target_only = bool(manifest and manifest.get("resources"))
-        result = restart(session, target_only=target_only, launch_source=launch_source, jobs=jobs)
+        result = restart(session, target_only=target_only, launch_source=launch_source, jobs=jobs,
+                         node=node if target_only else None)
         return {**result, "reuseDecision": "target-restart" if target_only else "resume"}
 
 
@@ -1211,6 +1219,8 @@ def _capture_run(observation, data, plan, run, pending):
         if sha256(content).hexdigest() != pending["baselineSha256"]:
             raise SandboxError("baseline_snapshot_changed", "the saved baseline no longer matches the request")
         baseline = decode_document(content.decode("utf-8"), "observation")
+        if not _baseline_matches(baseline, active, plan):
+            raise SandboxError("baseline_mismatch", "select a baseline for this scenario, profile, variants and route")
         files["baselineSnapshot"] = {"sha256": pending["baselineSha256"], "bytes": len(content)}
     with capture:
         recording = active.capture(plan)
@@ -1267,6 +1277,17 @@ def _await_verifications(session, observation, data, plan, recorder):
                 raise
 
 
+def _baseline_matches(baseline, active, plan):
+    if (baseline["schemaVersion"] != active.scenario["schemaVersion"]
+            or baseline["scenarioDigest"] != active.digest or baseline["scenario"] != active.scenario["name"]
+            or baseline["profile"] != plan["profile"]
+            or baseline["variants"] != {step["node"]: step["variant"] for step in plan["steps"]}):
+        return False
+    if baseline["schemaVersion"] == 1:
+        return baseline["edge"] == active.edge
+    return baseline["targetNode"] == active.target_node
+
+
 def verify(session, baseline=None, scenario=None, request_id=None, allowed_scenarios=None):
     with session.control():
         current = _session(session.id)
@@ -1300,7 +1321,8 @@ def verify(session, baseline=None, scenario=None, request_id=None, allowed_scena
             # Older workers also read the preserved bytes using the existing baseline field.
             value.update(baseline=str(snapshot), baselineSource=baseline_source)
         if existing := _verification_request(run, session.attempt):
-            if any(existing.get(key) != item for key, item in value.items()):
+            saved = {key: existing.get(key) for key in value}
+            if json.dumps(saved, sort_keys=True) != json.dumps(value, sort_keys=True):
                 raise SandboxError("request_conflict", "the verification request ID already identifies different inputs")
             return _run_record(session, run, existing)
         if not session.state.get("verificationRuns") or not _worker_alive(session.state) or _status(session)["status"] != "ready":
@@ -1884,6 +1906,8 @@ def argument_parser():
         for argument in ("--project", "--profile", "--scenario"):
             begin.add_argument(argument)
         begin.add_argument("--variant", action="append")
+        if operation == "reuse":
+            begin.add_argument("--node", help="refresh this member when reusing a running group")
         if operation in ("start", "reuse"):
             begin.add_argument("--jobs", type=int, help="parallel launch jobs (1–16, default 4)")
             begin.add_argument("--wait-ms", type=int, default=0, help="wait up to 20000 ms and return compact status")

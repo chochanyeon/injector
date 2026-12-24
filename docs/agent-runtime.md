@@ -41,6 +41,8 @@ Read the single JSON response from stdout. Use the same profile, `--variant` sel
 
 The scheduler starts ready dependency nodes with up to four jobs. Set `--jobs 1` for serial startup or select a pool of up to sixteen. MCP accepts `jobs` on start, reuse and restart. Shared Compose and Gradle mutations are coordinated and readiness checks can overlap.
 
+For a group, use `sandbox reuse --registry <file> --target <group> --node <app>` or `sandbox_reuse(target=..., node=...)`. A cold start launches the full group. A warm refresh replaces the selected member.
+
 After target-only edits, use `sandbox reuse` or `sandbox_reuse(target=..., wait_ms=10000)`. The same registry, checkout, target, profile, variants and scenario select the warm session. A stopped match resumes with preserved data. An active match refreshes its target when dependency configuration and live health permit. Use a full restart after changing dependency sources or fixtures, or when the dependency signature is missing. If multiple sessions match, select the intended ID from `reuseCandidates` and use restart-target.
 
 The dependency signature checks declared effective settings and inherited environment changes. A changed environment reference explicitly consumed by the target can be reused when it leaves dependency settings and Compose configuration identical. Protected launch variables such as PATH, JAVA_HOME, Gradle, Spring and Podman settings remain checked. Declare shared environment inputs in every consuming dependency. Sessions recorded by the earlier signature format require one full restart.
@@ -214,6 +216,8 @@ Between start and stop, open the returned `url` if the app serves the UI, or set
 Read `recordingId`, `recorded` and `skipped` from status. The listener closes after 300 seconds or 16 cases by default. Set `--seconds` up to 1800 and `--limit` up to 16. With saved cases, the result points to `suite.json` and adjacent `recorded-01.json` files under the session's recordings directory. Review paths, data, errors and expected behavior before replay. Each case stands alone. Stateful flows need fixtures and explicit assertions. Replay can repeat a write.
 
 A recorded `suite.json` carries explicit session variant selections in `variantOverrides`. `check-suite` and `verify-suite` apply them to both checkouts. An unavailable selection blocks preflight. Other nodes use the current profile. A single `sandbox verify` uses the running session. If `recording_export_failed` appears, inspect the individual cases in `directory` and correct the output path before starting another recording.
+
+Inspect `checked` and `unchecked` in the comparison report. Version 3 returns `INCONCLUSIVE` for matching status alone, including fix proofs. Select business fields with repeated `--response-field /amount --response-field /currency`. A status mismatch still fails. A `baseline_mismatch` stops replay before the request runs. Select matching evidence before retrying.
 
 - JSON responses and 204 yield HTTP status checks. Default assertions include up to 16 top-level booleans. Repeat `--response-field /order/status` to select scalar JSON pointers instead. Missing selections skip that exchange.
 - Omit `--include-json` to skip requests with bodies. Allow each query parameter with `--query-key NAME`. Headers and cookies pass through live and stay out of files. Filtering common credential names and known secrets is best effort. Paths and selected JSON may contain private data.

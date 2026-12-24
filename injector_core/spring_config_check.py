@@ -284,7 +284,18 @@ def inspect(project, variant, working, settings, environment, command, compose_s
                 visit(path / f"application-{profile}{suffix}", optional=True)
     if (location := _lookup("spring.config.import", supplied, environment, {})) is not None:
         resolve_imports(location, None, 0)
-    references = scan(project, sources, select=lambda hit: not hit["hasDefault"] and lookup(hit["key"]) is None) if sources else None
+    def missing_value(hit):
+        value = lookup(hit["key"])
+        if value is None:
+            return not hit["hasDefault"]
+        if isinstance(value, str) and "${" in value:
+            resolved, missing = _expand(value, lookup)
+            if resolved is None and not missing:
+                issues.append({"code": "spring_value_unverified", "property": hit["key"]})
+            return bool(missing)
+        return False
+
+    references = scan(project, sources, select=missing_value) if sources else None
     if references:
         issues.extend(references["issues"])
     missing = [item for item in imports if item["status"] in ("missing", "unresolved") and not item["optional"]]

@@ -854,6 +854,13 @@ class SandboxTests(unittest.TestCase):
                     started = self.wait_for_start(session)
                     self.assertEqual(started["status"], "ready", started)
                     before = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                    if grouped:
+                        warm = dispatch("reuse", registry=request["registry"], target=target, node="main", wait_ms=15000)
+                        self.assertEqual((warm["status"], warm["sessionId"]), ("ready", session), warm)
+                        updated = {item["node"]: item for item in runtime._session(directory)["resources"]}
+                        self.assertEqual(before["admin"], updated["admin"])
+                        self.assertNotEqual(before["main"], updated["main"])
+                        before = updated
                     invalid = dispatch("restart-target", session=session, variant=["dependency=local"], **arguments)
                     self.assertEqual(invalid["error"]["code"], "invalid_restart_variant")
                     switched = dispatch("restart-target", session=session, variant=["main=global"], wait_ms=15000,
