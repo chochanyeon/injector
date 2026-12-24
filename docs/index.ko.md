@@ -150,6 +150,7 @@
 | [T-1340](work-items/T-1340.ko.md) | 실행 시도별 데이터 작업 구분 | 완료 | 완료 | [검증](work-items/T-1340.ko.md#검증) |
 | [T-1350](work-items/T-1350.ko.md) | 볼륨 복구 검사의 준비 상태 진단 보존 | 완료 | 완료 | [검증](work-items/T-1350.ko.md#검증) |
 | [T-1360](work-items/T-1360.ko.md) | Gradle configure-on-demand에서 Boot JAR 준비 | 완료 | 완료 | [검증](work-items/T-1360.ko.md#검증) |
+| [T-1370](work-items/T-1370.ko.md) | Spring 설정과 스냅샷 저장소 사전 검사 | 완료 | 완료 | [검증](work-items/T-1370.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

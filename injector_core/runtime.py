@@ -1497,7 +1497,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                         raise ExecutionRequirementError(node, "expected one container for the selected Compose service",
                                                         code="compose_start_failed")
                     if sandbox is not None:
-                        sandbox.collect(node, ids[0], settings)
+                        sandbox.collect(node, execution["service"], ids[0], settings)
                     inspect = lambda: _container_readiness(ids[0])
                 else:
                     inspect = lambda: (True, None)

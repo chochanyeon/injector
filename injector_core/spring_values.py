@@ -36,7 +36,7 @@ def _references(source):
             depth += 1
 
 
-def scan(project, sources):
+def scan(project, sources, *, select=None):
     root = Path(project).resolve()
     scopes = [_project_path(root, source, "Spring source path").resolve() for source in sources]
     if not scopes or any(not (path.is_dir() or path.is_file() and path.suffix in _SOURCE_TYPES) for path in scopes):
@@ -56,6 +56,8 @@ def scan(project, sources):
             issues.append({"code": "source_too_large", "path": name})
             return
         for hit in _references(content.decode("utf-8-sig", errors="replace")):
+            if select is not None and not select(hit):
+                continue
             count += 1
             if len(matches) < _OUTPUT_LIMIT:
                 matches.append({"path": name, **hit})

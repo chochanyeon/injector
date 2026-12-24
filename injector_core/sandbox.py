@@ -290,15 +290,19 @@ class Session:
                 self.update(environmentEvidence=str(evidence))
         return {**environment, "INJECTOR_SANDBOX_DATA": str(data)}
 
-    def collect(self, node, container, settings):
+    def collect(self, node, service, container, settings):
         self.loggers.append(container_logger(self.log_path(node), container, os.environ, self.masks(settings)))
         for mount in next(runtime._podman_inspect([container])).get("Mounts", []):
             if mount["Type"] == "volume":
                 volume, = json.loads(runtime._podman(["volume", "inspect", mount["Name"]]))
-                if volume.get("Anonymous") and volume.get("CreatedAt"):
-                    with self.state_lock:
+                owner = {"node": node, "service": service, "destination": mount["Destination"]}
+                with self.state_lock:
+                    if volume.get("Anonymous") and volume.get("CreatedAt"):
                         self.state["anonymousVolumes"][volume["Name"]] = volume["CreatedAt"]
-                        self.update()
+                    owners = self.state.setdefault("volumeMounts", {}).setdefault(volume["Name"], [])
+                    if owner not in owners:
+                        owners.append(owner)
+                    self.update()
 
 
 def _session(session_id, scope=None):
@@ -334,7 +338,7 @@ def _runtime_graph(session, manifest):
 
 def _status(session, inspection=None, *, probe=False, manifest=None):
     state = {key: value for key, value in session.state.items()
-             if key not in ("worker", "engine", "anonymousVolumes", "projects", "planFingerprint")}
+             if key not in ("worker", "engine", "anonymousVolumes", "volumeMounts", "projects", "planFingerprint")}
     state.setdefault("attempt", 1)
     if state.get("dataJob") and state.get("dataJobOperation") in ("stop", "reset"):
         from . import sandbox_data_jobs
@@ -475,14 +479,38 @@ def _launch_plan(session, spec):
     return state, sorted(projects), observation
 
 
-def check(registry, target, profile=None, project=None, scenario=None, variant=None, *, java_runtimes=None, owner_scope=None):
+def check(registry, target, profile=None, project=None, scenario=None, variant=None, *,
+          java_runtimes=None, owner_scope=None, spring_sources=None):
+    from . import spring_config_check
+
     spec = _inputs(registry, target, profile, project, scenario, variant)
     session = Session(uuid.uuid4().hex)
     _launch_plan(session, spec)
     data, plan = session.plan
     root = Path(spec["project"])
+    compose = {}
     prepared, _, _, _ = runtime._preflight(data, plan, root, target, spec["registry"], check_hosts=True,
-                                           sandbox=session, java_runtimes=java_runtimes)
+                                           sandbox=session, java_runtimes=java_runtimes, reuse_configs=compose)
+    report = {"status": "ready", "project": str(root), "plan": plan}
+    spring = {}
+    for node, choice, settings, command, working, environment in prepared:
+        project_root = runtime._node_project(root, data, node, None)
+        try:
+            result = spring_config_check.inspect(project_root, choice, working, settings, environment, command,
+                                                 compose.get(node, {}).get("service"),
+                                                 sources_override=spring_sources if node == target and project_root == root else None)
+        except (OSError, RegistryError) as error:
+            raise runtime.ExecutionRequirementError(node, str(error), code="spring_config_preflight") from error
+        if result is not None:
+            spring[node] = result
+    if spring:
+        report["springConfig"] = spring
+        if any(result["status"] == "blocked" for result in spring.values()):
+            report.update(status="blocked", error={"code": "spring_config_preflight",
+                                                  "message": "Inspect springConfig for missing or unverified inputs."})
+            return report
+    if compose:
+        report["snapshotCapability"] = sandbox_snapshots.check_compose(prepared, compose)
     engine = runtime._compose_conflicts(prepared, None, root, bulk=True)
     try:
         runtime._check_host_ports(prepared, None)
@@ -490,7 +518,7 @@ def check(registry, target, profile=None, project=None, scenario=None, variant=N
         if error.code == "port_in_use" and error.transport:
             error.port_ownership = _port_ownership(error, owner_scope, engine)
         raise
-    return {"status": "ready", "project": str(root), "plan": plan}
+    return report
 
 
 def _variant_info(variant):
@@ -589,6 +617,8 @@ def doctor(*, scope=None, session_id=None, registry=None, project=None, host=Fal
             result["status"] = "blocked"
         if target:
             report["javaRuntimes"] = java_runtimes
+        if report["status"] == "blocked":
+            result["status"] = "blocked"
         result["registryCheck"] = report
     return result
 
@@ -1661,7 +1691,8 @@ def dispatch(operation, *, scope=None, **options):
     try:
         wait_ms = options.pop("wait_ms", 0) if operation in WAITABLE_ACTIONS else 0
         _validate_wait(wait_ms)
-        if operation in ("check", "spring-values") and (sources := options.pop("spring_source", None)):
+        sources = options.pop("spring_source", None) if operation in ("check", "spring-values") else None
+        if sources:
             from .spring_values import scan
 
             paths = {**options, **(scope or {})}
@@ -1674,7 +1705,7 @@ def dispatch(operation, *, scope=None, **options):
         if operation == "capabilities":
             result = capabilities(**{**options, **(scope or {})})
         elif operation == "check":
-            result = check(**{**options, **(scope or {})}, owner_scope=scope)
+            result = check(**{**options, **(scope or {})}, owner_scope=scope, spring_sources=sources)
         elif operation in ("start", "reuse"):
             result = (start if operation == "start" else reuse)(**{**options, **(scope or {})})
         elif operation == "list":

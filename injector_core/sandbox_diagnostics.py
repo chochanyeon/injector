@@ -21,6 +21,7 @@ REMEDIATIONS = {
     "gradle_build_failed": "Read this node's logs and check its bootJar task and Gradle dependencies.",
     "gradle_build_timeout": "Read this node's logs and review the declared Gradle build timeout.",
     "fixture_path": "Restore the declared fixture or correct its path in the selected checkout.",
+    "spring_config_preflight": "Inspect springConfig for the selected node and check its source roots, active profile, import paths and settings.",
     "compose_configuration": "Check the Podman Compose provider and the declared service configuration.",
     "compose_start_failed": "Inspect the Compose error and the session's owned resources before retrying.",
     "readiness_failed": "Read this node's latest logs and verify its readiness endpoint and startup timeout.",
@@ -36,6 +37,7 @@ REMEDIATIONS = {
     "reuse_ambiguous": "Select one of the returned session IDs and restart its target explicitly.",
     "snapshot_requires_stop": "Stop the sandbox and wait for workloads to exit before changing saved data.",
     "snapshot_integrity": "Use an intact snapshot from sandbox_snapshots.",
+    "snapshot_volume_ownership": "Mount each persistent destination as a project-owned named local volume.",
     "snapshot_staging_failed": "Check free disk space and access to the managed storage directory before retrying.",
     "snapshot_helper_failed": "Check access to the BusyBox helper image or configure INJECTOR_SNAPSHOT_HELPER_IMAGE in the launch environment.",
     "restore_pending": "Read sandbox_snapshots and complete the pending restore or restore its recovery snapshot.",
@@ -60,6 +62,8 @@ REMEDIATIONS = {
 
 def _diagnostic(error, default):
     result = {"code": getattr(error, "code", default), "message": str(error)}
+    if getattr(error, "volumes", None) is not None:
+        result["volumes"] = error.volumes
     if getattr(error, "data_job", None):
         result.update(jobId=error.data_job, sessionId=error.session_id)
     if isinstance(error, ExecutionRequirementError):

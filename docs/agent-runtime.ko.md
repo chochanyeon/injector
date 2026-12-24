@@ -79,6 +79,12 @@ python <injector>/injector.py sandbox restore --session <id> --snapshot <snapsho
 
 `sandbox spring-values --project <checkout> --spring-source <module>/src/main`을 실행하면 리터럴 `@Value` 키와 소스 위치를 확인할 수 있다. 공통 모듈은 `--spring-source`를 반복해서 지정한다. `sandbox check`에도 같은 옵션을 전달하면 실행 전 점검이 차단된 경우에도 스캔 결과를 확인할 수 있다. MCP에서는 `sandbox_spring_values(sources=[...])`와 `sandbox_check(spring_sources=[...])`를 사용한다.
 
+`sandbox check`는 Java 또는 Gradle 기본 리소스 경로를 찾았거나 variant에 `springConfig`가 있으면 노드별 결과를 반환한다. YAML과 기본 형식의 properties import를 검사하며 `classpath:`, 체크아웃 안의 `file:`, 선언 파일 기준 상대 경로를 지원한다. 선택된 설정으로 `${_COUPANG_VDC:VDC_KR}` 같은 Spring 플레이스홀더를 해석하고 가져온 파일도 확인한다. 필수 import가 없으면 빌드나 기동 전에 검사를 차단한다. 검사한 설정이 제공하지 않는 필수 `@Value` 참조는 소스 위치와 함께 보고한다.
+
+모노레포의 디렉터리 구조에 맞춰 registry 1.1 variant에 `springConfig.resourceRoots`와 선택 항목인 `springConfig.sources`를 지정한다. 경로는 해당 노드의 체크아웃을 기준으로 한다. 누락된 키나 부분적으로만 검사된 설정도 차단하려면 `springConfig.requireValueKeys`를 켠다. 원격 설정, 사용자 정의 로더, 컨테이너 내부 파일, 복잡한 프로필 활성화나 설정 위치는 일부만 검사할 수 있다. 앱 코드가 등록하는 설정과 빈 활성화는 실행 후 검사로 확인한다.
+
+Compose의 `snapshotCapability`는 명시적 익명 마운트와 다른 마운트로 덮이지 않은 이미지 볼륨 선언을 표시한다. 로컬에 있는 이미지를 확인하며 이미지가 없거나 빌드가 필요한 서비스는 `unknown`이다. 스냅샷 리허설 계획 전에 `supported`를 확인한다. `snapshot_volume_ownership` 오류의 `error.volumes`에는 기록이 있는 경우 해당 노드, 서비스와 마운트 경로가 들어간다.
+
 스캔은 리터럴 키와 플레이스홀더에 기본값이 있는지를 반환하며 실제 값과 기본값 내용은 생략한다. 활성 프로필, 설정 import, 동적 표현식은 Spring이 실행 중 해석한다. 스캔에서 확인한 설정 후보를 검토하고 readiness로 기동을 확인한다.
 
 ## CI에서 Gradle 앱 기동 검증

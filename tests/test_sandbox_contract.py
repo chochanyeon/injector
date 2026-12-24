@@ -109,6 +109,21 @@ class MCPConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SandboxContractTests(unittest.TestCase):
+    def test_unavailable_snapshot_image_does_not_hide_explicit_anonymous_mount(self):
+        from injector_core import sandbox_snapshots
+
+        service = {"image": "localhost/unavailable:test",
+                   "volumes": [{"type": "volume", "target": "/data"}]}
+        prepared = [("db", {"execution": {"service": "db"}}, None, None, ROOT, {})]
+        with patch.object(runtime, "_podman", side_effect=RegistryError("image not found")) as podman:
+            result = sandbox_snapshots.check_compose(prepared, {"db": {"service": service}})
+        self.assertEqual(result["db"]["status"], "unsupported", result)
+        self.assertEqual(result["db"]["issues"], [
+            {"code": "compose_anonymous_volume", "destination": "/data"},
+            {"code": "snapshot_image_unverified"},
+        ])
+        self.assertEqual(podman.call_args.args[0], ["image", "inspect", "--", service["image"]])
+
     def test_snapshot_helper_preflight_blocks_restore_before_mutating_volumes(self):
         from injector_core import sandbox_snapshots
         with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):

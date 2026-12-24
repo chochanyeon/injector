@@ -16,9 +16,62 @@ from .strict_json import decode_json
 
 
 class SnapshotError(RegistryError):
-    def __init__(self, code, message):
+    def __init__(self, code, message, *, volumes=None):
         super().__init__(message)
         self.code = code
+        self.volumes = volumes
+
+
+def _mount_destination(mount):
+    if isinstance(mount, dict):
+        return mount.get("target"), mount.get("type") == "volume" and not mount.get("source")
+    parts = mount.rsplit(":", 2)
+    if len(parts) > 1 and re.fullmatch(r"(?:ro|rw|z|Z|nocopy)(?:,(?:ro|rw|z|Z|nocopy))*", parts[-1]):
+        parts.pop()
+    return parts[-1], len(parts) == 1
+
+
+def check_compose(prepared, configs):
+    """Check explicit and image-declared mounts without pulling or building."""
+    results, images = {}, {}
+    for node, variant, _, _, working, environment in prepared:
+        if node not in configs:
+            continue
+        service = configs[node]["service"]
+        mounts = dict(_mount_destination(mount) for mount in service.get("volumes") or ())
+        tmpfs = service.get("tmpfs") or ()
+        if isinstance(tmpfs, str):
+            tmpfs = [tmpfs]
+        covered = set(mounts) | {item.split(":", 1)[0] for item in tmpfs}
+        issues = [{"code": "compose_anonymous_volume", "destination": path}
+                  for path, anonymous in mounts.items() if path and anonymous]
+        image = service.get("image")
+        unknown = True
+        if image and not service.get("build"):
+            key = (image, tuple(environment.get(name) for name in runtime._podman_connection_keys))
+            if key not in images:
+                try:
+                    value, = json.loads(runtime._podman(["image", "inspect", "--", image],
+                                                       env=environment, cwd=working, timeout=8))
+                    volumes = (value.get("Config") or {}).get("Volumes") or {}
+                    images[key] = set(volumes)
+                except (OSError, ValueError, TypeError):
+                    images[key] = None
+            if images[key] is not None:
+                unknown = False
+                issues.extend({"code": "image_anonymous_volume", "destination": path}
+                              for path in sorted(images[key] - covered))
+        if unknown:
+            issues.append({"code": "snapshot_image_unverified"})
+        results[node] = {"status": "unsupported" if any("destination" in issue for issue in issues)
+                         else "unknown" if unknown else "supported",
+                         "service": variant["execution"]["service"], "issues": issues}
+    return results
+
+
+def _volume_details(session, names):
+    mounts = session.state.get("volumeMounts", {})
+    return [{"name": name, "mounts": mounts.get(name, [])} for name in sorted(names)]
 
 
 def _root(session):
@@ -77,7 +130,8 @@ def _inspect_volume(session, name):
     labels = value.get("Labels") or {}
     if (value.get("Name") != name or value.get("Anonymous") or value.get("Driver") != "local"
             or value.get("Options") or not _owned_labels(session, name, labels)):
-        raise SnapshotError("snapshot_volume_ownership", "snapshot requires a project-owned named local volume")
+        raise SnapshotError("snapshot_volume_ownership", "snapshot requires a project-owned named local volume",
+                            volumes=_volume_details(session, [name]))
     if runtime._podman(["ps", "-aq", "--filter", "volume=" + name]).strip():
         raise SnapshotError("snapshot_volume_busy", f"volume {name} is still attached to a container")
     return {"name": name, "labels": labels}
@@ -300,8 +354,9 @@ def restore(session, resources, snapshot, *, confirm=False, progress=lambda even
     target_names = {volume["name"] for volume in targets}
     if target_names:
         all_names = set(runtime._podman(["volume", "ls", "-q"]).splitlines())
-        if (target_names & all_names) - current_names:
-            raise SnapshotError("snapshot_volume_ownership", "a snapshot volume name is occupied by an unowned volume")
+        if collisions := (target_names & all_names) - current_names:
+            raise SnapshotError("snapshot_volume_ownership", "a snapshot volume name is occupied by an unowned volume",
+                                volumes=_volume_details(session, collisions))
     preview = {"snapshotId": snapshot, "volumesToReplace": sorted(current_names | target_names),
                "volumesToRemove": sorted(current_names - target_names), "scratch": str(session.directory / "data"),
                "pendingRestore": pending,

@@ -300,6 +300,33 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         self.assertEqual(self.objects("volume", project), [])
         self.assertEqual(self.objects("network", project), [])
 
+    def test_snapshot_preflight_explains_image_volume_and_runtime_owner(self):
+        dockerfile = self.project / "Dockerfile"
+        dockerfile.write_text("FROM docker.io/library/busybox:1.37.0\nVOLUME /data /implicit\n", encoding="utf-8")
+        image = f"localhost/injector-snapshot-{uuid4().hex}:test"
+        self.addCleanup(self.podman, "rmi", "--ignore", image)
+        self.podman("build", "-t", image, str(self.project))
+        self.write_compose(free_port())
+        path = self.project / "compose.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        config["services"]["probe"]["image"] = image
+        path.write_text(json.dumps(config), encoding="utf-8")
+        checked = self.cli("check", "--registry", str(self.registry), "--target", "main")
+        self.assertEqual(checked["status"], "ready", checked)
+        self.assertEqual(checked["snapshotCapability"]["probe"], {
+            "status": "unsupported", "service": "probe",
+            "issues": [{"code": "image_anonymous_volume", "destination": "/implicit"}],
+        })
+        session = self.start()
+        ready = self.finished(session)
+        self.assertEqual(ready["status"], "ready", ready)
+        self.assertEqual(self.cli("stop", "--session", session)["status"], "stopped")
+        report = self.cli("snapshot", "--session", session, "--wait-ms", "20000")
+        self.assertEqual(report["error"]["code"], "snapshot_volume_ownership", report)
+        volume, = report["error"]["volumes"]
+        self.assertTrue(volume["name"])
+        self.assertEqual(volume["mounts"], [{"node": "probe", "service": "probe", "destination": "/implicit"}])
+
     @unittest.skipUnless(os.getenv("INJECTOR_TEST_JAVA"), "set INJECTOR_TEST_JAVA for the Gradle build")
     def test_compose_boot_jar_rebuilds_image_after_source_change(self):
         build = self.project / "java build"
@@ -342,7 +369,8 @@ tasks.register('bootJar', Jar) {
             "readiness": {"type": "compose", "timeoutSeconds": 75},
         })
         args = ("--registry", str(self.registry), "--target", "main")
-        self.assertEqual(self.cli("check", *args)["status"], "ready")
+        checked = self.cli("check", *args)
+        self.assertEqual(checked["status"], "ready", checked)
         self.assertFalse(jar.exists())
         session = self.start()
 
@@ -423,8 +451,11 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             "print('probe starting after release', flush=True)\n"
             + command[-1]
         )
+        target["springConfig"] = {"resourceRoots": ["."], "sources": ["Probe.java"], "requireValueKeys": True}
         self.write_nodes(main=target)
         (self.project / "Probe.java").write_text('@Value("${probe.url}")', encoding="utf-8")
+        (self.project / "application.yml").write_text(
+            "spring.config.import: classpath:${INJECTOR_TEST_PROFILE_FILE:probe.yml}\n", encoding="utf-8")
         scenario = self.project / "trace.json"
         scenario.write_text(json.dumps({"schemaVersion": 2, "name": "trace-probe", "targetEndpoint": "http",
                                         "request": {"method": "GET", "path": "/"},
@@ -462,6 +493,12 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("nodes", catalog)
             scan = await call(client, "spring_values", sources=["Probe.java"])
             self.assertEqual(scan["springValues"]["references"][0]["key"], "probe.url")
+            checked = await call(client, "check", target="main")
+            self.assertEqual(checked["status"], "blocked", checked)
+            self.assertEqual(checked["springConfig"]["main"]["imports"][0]["status"], "missing")
+            (self.project / "probe.yml").write_text("probe.url: local\n", encoding="utf-8")
+            checked = await call(client, "check", target="main")
+            self.assertEqual(checked["status"], "ready", checked)
             started = await call(client, "start", target="main", request_id=uuid4().hex, wait_ms=50)
             self.assertIn(started["status"], ACTIVE_START, started)
             session = started["sessionId"]

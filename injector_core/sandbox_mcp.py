@@ -135,7 +135,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
     def sandbox_check(target: str, profile: str | None = None,
                       variants: list[str] | None = None, scenario: str | None = None,
                       project: str | None = None, spring_sources: list[str] | None = None) -> dict[str, Any]:
-        """Check launch requirements without starting a session. Discover targets first and use NODE=VARIANT overrides."""
+        """Check launch requirements without starting a session. Read springConfig for local import and @Value results, and snapshotCapability for Compose volume warnings. Use NODE=VARIANT overrides."""
         return call("check", project=project, scenario=scenario, broker=True, target=target, profile=profile,
                     variant=variants, **({"spring_source": spring_sources} if spring_sources else {}))
 

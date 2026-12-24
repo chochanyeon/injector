@@ -24,6 +24,8 @@ STOP과 확인된 RESET은 영속 MCP 작업이다. 진행 중이면 작업 ID�
 
 독립 의존성은 기본 4개까지 기동한다. 순차 실행은 `jobs=1`을 지정한다. 대상만 변경한 경우 같은 실행 선택과 `wait_ms=10000`으로 `sandbox_reuse`를 호출한다. 의존성 설정 또는 상태가 바뀌면 전체 재시작이 필요하다. `reuseCandidates`에 후보가 여러 개면 명시적 세션 ID로 실행한다.
 
+마이그레이션 리허설 전에 사용할 variant와 설정으로 `sandbox_check`를 실행한다. `springConfig`에서 누락된 import와 필수 `@Value` 참조를 확인한다. DB에 데이터를 넣기 전에 `snapshotCapability`에서 익명 마운트를 확인한다. `snapshot_volume_ownership` 오류가 나면 `error.volumes`의 서비스와 마운트 경로를 확인한다.
+
 재현 가능한 테스트 데이터가 필요하면 세션을 정지하고 `sandbox_snapshot`으로 저장한 후 재시작한다. 원래 데이터로 돌아가려면 다시 정지하고 `sandbox_restore` 미리보기를 확인해 적용한다. RESET은 스냅샷을 보존한다. `restore_pending`이면 스냅샷 목록에서 대상 또는 복구용 스냅샷으로 복원을 완료한 뒤 실행한다. 스냅샷에는 비밀값이 포함될 수 있으므로 로컬에 보관하고 삭제는 미리보기 확인 후 적용한다.
 
 데이터 변경은 MCP에서 영속 작업 ID를 반환하고 기본 10초까지 대기한다. `request_id`로 중복 접수를 방지하고 진행 중이면 `nextAction`의 `sandbox_data_status`를 호출한다. 완료 후 스냅샷과 복구용 ID를 보관한다. `data_operation_busy`면 응답이 가리키는 작업을 기다린다. CLI는 `--wait-ms`와 `--request-id`로 같은 흐름을 사용한다.

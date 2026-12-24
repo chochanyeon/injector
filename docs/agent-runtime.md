@@ -79,6 +79,12 @@ python <injector>/injector.py sandbox restore --session <id> --snapshot <snapsho
 
 Run `sandbox spring-values --project <checkout> --spring-source <module>/src/main` to list literal `@Value` keys and source locations. Repeat `--spring-source` for shared modules. Pass the same option to `sandbox check` to include the scan even if launch preflight reports a blocker. MCP exposes `sandbox_spring_values(sources=[...])` and `sandbox_check(spring_sources=[...])`.
 
+`sandbox check` reports `springConfig` by node when it finds conventional Java or Gradle resource roots or the variant declares `springConfig`. It checks local YAML and simple properties imports, including `classpath:`, checkout-local `file:` and import-relative files. It resolves Spring placeholders such as `${_COUPANG_VDC:VDC_KR}` from the selected settings and walks imported files. A missing required import blocks the check before any build or start. Results include literal required `@Value` references that the inspected config and runtime settings do not supply.
+
+For a custom monorepo layout, set `springConfig.resourceRoots` and optionally `springConfig.sources` on the registry 1.1 variant. These paths are relative to the selected node checkout. Enable `springConfig.requireValueKeys` to block on missing references or partial evidence. Remote providers, custom loaders, container filesystem imports, advanced profile activation and config locations can produce partial results. Treat this report as a source check and use a runtime probe for application-defined property sources and bean activation.
+
+For Compose nodes, `snapshotCapability` reports explicit anonymous mounts and image-declared volumes without a covering mount. It uses the locally available image and reports `unknown` for missing images and build services. Check for `supported` before planning a snapshot-based rehearsal. A failed capture with `snapshot_volume_ownership` reports `error.volumes` with the recorded node, service and destination when available.
+
 The scan reports direct literal keys and whether the placeholder has a default. It omits values and default contents. Spring resolves active profiles, configuration imports, and dynamic expressions at runtime. Use the scan to review candidate settings, then use readiness to confirm startup.
 
 ## Boot a Gradle application in CI
