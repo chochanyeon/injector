@@ -342,7 +342,9 @@ def _status(session, inspection=None, *, probe=False, manifest=None):
         try:
             job = sandbox_data_jobs.status(session)
         except (OSError, RegistryError, ValueError) as error:
-            state.setdefault("issues", []).append(_diagnostic(error, "unknown_data_job"))
+            state.update(status="cleanup_failed", error=_diagnostic(error, "unknown_data_job"),
+                         nextAction={"tool": "sandbox_doctor", "arguments": {"session": session.id}})
+            return state
         else:
             state["dataJobStatus"] = job["jobStatus"]
             if job["jobStatus"] in sandbox_data_jobs.PENDING:
@@ -602,7 +604,7 @@ def _begin(session, mode, launch_source):
     if "status" in session.state:
         _write(session.attempt_directory / "outcome.json", session.state)
     for key in ("worker", "lastEvent", "order", "result", "error", "cleanupErrors", "verification", "waitingForPort",
-                "environmentEvidence", "springConfigs", "startupTimingsMs"):
+                "environmentEvidence", "springConfigs", "startupTimingsMs", "dataJob", "dataJobOperation"):
         session.state.pop(key, None)
     attempt = session.attempt + 1 if "status" in session.state else 1
     session.state.update(status="queued", attempt=attempt, launchMode=mode, environmentSource=launch_source)
@@ -1472,12 +1474,19 @@ def _spring_directories(session):
             yield attempt, path
 
 
+def _current_data_session(session):
+    current = _session(session.id)
+    if current.attempt != session.attempt:
+        raise SandboxError("attempt_changed", "read sandbox status before submitting a data operation")
+    return current
+
+
 def _archive_session(session):
     _require_idle_data(session)
     if session.state["status"] in STARTING and _worker_alive(session.state):
         raise SandboxError("busy", "cancel startup and wait for rollback before archiving")
     with runtime._lock(session.directory), session.control():
-        session = _session(session.id)
+        session = _current_data_session(session)
         _require_idle_data(session)
         if session.state["status"] in STARTING and _worker_alive(session.state):
             raise SandboxError("busy", "cancel startup and wait for rollback before archiving")
@@ -1496,7 +1505,7 @@ def cleanup(session, *, reset=False, preview=False):
     if session.state["status"] in STARTING and _worker_alive(session.state):
         raise SandboxError("busy", "cancel startup and wait for rollback before stopping or resetting")
     with runtime._lock(session.directory):
-        session = _session(session.id)
+        session = _current_data_session(session)
         _require_idle_data(session)
         if session.state["status"] in STARTING and _worker_alive(session.state):
             raise SandboxError("busy", "cancel startup and wait for rollback before stopping or resetting")
@@ -1635,7 +1644,7 @@ def snapshot_action(session, operation, *, wait_ms=None, request_id=None, **opti
             return sandbox_data_jobs.submit(session, operation, options, request_id=request_id, wait_ms=wait_ms or 0)
     _require_idle_data(session)
     with runtime._lock(session.directory):
-        current = _session(session.id)
+        current = _current_data_session(session)
         _require_idle_data(current)
         if operation == "snapshot" or options.get("confirm"):
             from . import sandbox_data_jobs
@@ -1738,6 +1747,8 @@ def dispatch(operation, *, scope=None, **options):
         if diagnostic["code"] == "data_operation_busy":
             reply["nextAction"] = {"tool": "sandbox_data_status", "arguments": {
                 "session": diagnostic["sessionId"], "job": diagnostic["jobId"], "wait_ms": 10000}}
+        elif diagnostic["code"] == "data_request_stale":
+            reply["nextAction"] = {"tool": "sandbox_status", "arguments": {"session": diagnostic["sessionId"]}}
         return {**reply, "status": "error", "error": diagnostic}
 
 

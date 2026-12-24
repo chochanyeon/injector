@@ -31,14 +31,26 @@ def _directory(session, job):
 def _read(session, job, *, required=True):
     path = _directory(session, job) / "job.json"
     runtime._artifact_path(session.directory, path)
-    record = sandbox._read(path)
-    if record is None and not required:
-        return None
+    try:
+        record = sandbox._read(path)
+        if record is None:
+            if not required and not path.exists():
+                return None
+            record = sandbox._read(path)
+    except ValueError:
+        raise sandbox.SandboxError("unknown_data_job", "cannot decode the data job record") from None
     if (not isinstance(record, dict) or record.get("sessionId") != session.id or record.get("jobId") != job
             or record.get("operation") not in OPERATIONS or record.get("status") not in (*PENDING, "complete", "failed")
             or not isinstance(record.get("options"), dict) or type(record.get("createdAt")) not in (int, float)
-            or record.get("result") is not None and not isinstance(record["result"], dict)):
+            or type(record.get("attempt", 1)) is not int or record.get("attempt", 1) < 1
+            or any(type(record[key]) not in (int, float) for key in ("startedAt", "finishedAt") if key in record)
+            or ("result" in record and not isinstance(record["result"], dict))):
         raise sandbox.SandboxError("unknown_data_job", "data job record is missing or invalid")
+    if record["status"] in PENDING:
+        if "result" in record:
+            raise sandbox.SandboxError("unknown_data_job", "pending data job already has a result")
+    elif not isinstance(record.get("result", {}).get("status"), str):
+        raise sandbox.SandboxError("unknown_data_job", "finished data job has no result")
     identity = record.get("worker")
     if identity is not None and (not isinstance(identity, dict) or type(identity.get("pid")) is not int
                                  or identity["pid"] <= 0 or type(identity.get("createdAt")) not in (int, float)):
@@ -58,7 +70,9 @@ def _view(session, record):
         if latest != record:
             return _view(session, latest)
         state = "interrupted"
+    attempt = record.get("attempt", 1 if session.attempt == 1 else None)
     result = {**record.get("result", {"status": state}), "jobId": record["jobId"], "jobStatus": state,
+              "attempt": attempt, "currentAttempt": session.attempt,
               "dataOperation": record["operation"], "createdAt": record["createdAt"],
               "diagnosticLog": str(_directory(session, record["jobId"]) / "worker.log")}
     for field in ("startedAt", "finishedAt", "progress"):
@@ -75,6 +89,8 @@ def _view(session, record):
                            if cleanup else "inspect snapshots and any pending restore before retrying"}
         result["nextAction"] = {"tool": "sandbox_status" if cleanup else "sandbox_snapshots",
                                 "arguments": {"session": session.id}}
+    elif attempt != session.attempt:
+        result.pop("nextAction", None)
     return result
 
 
@@ -119,6 +135,10 @@ def submit(session, operation, options, *, request_id=None, wait_ms=0):
     def match(record):
         if record["operation"] != operation or record["options"] != options:
             raise sandbox.SandboxError("request_conflict", "request ID identifies a different data operation")
+        if record.get("attempt", 1) != session.attempt:
+            error = sandbox.SandboxError("data_request_stale", "request ID belongs to an earlier or unknown attempt")
+            error.session_id, error.data_job = session.id, job
+            raise error
 
     if request_id and (existing := _read(session, job, required=False)):
         match(existing)
@@ -126,7 +146,7 @@ def submit(session, operation, options, *, request_id=None, wait_ms=0):
             return status(session, job, wait_ms)
     require_idle(session)
     with runtime._lock(session.directory):
-        session = sandbox._session(session.id)
+        session = sandbox._current_data_session(session)
         record = _read(session, job, required=False)
         if record is not None:
             match(record)
@@ -141,7 +161,7 @@ def submit(session, operation, options, *, request_id=None, wait_ms=0):
                 raise sandbox.SandboxError("snapshot_requires_stop", "stop the sandbox before capturing or restoring data")
             directory = _directory(session, job)
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            record = {"sessionId": session.id, "jobId": job, "operation": operation, "options": options,
+            record = {"sessionId": session.id, "attempt": session.attempt, "jobId": job, "operation": operation, "options": options,
                       "createdAt": time.time(), "status": "queued"}
             _write(session, record)
             flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -172,7 +192,8 @@ def worker(session_id, job):
     try:
         with sandbox._launch_lock(session.directory, timeout=5):
             session = sandbox._session(session_id)
-            if session.state.get("dataJob") != job:
+            if (session.state.get("dataJob") != job or session.state.get("dataJobOperation") != record["operation"]
+                    or record.get("attempt", session.attempt) != session.attempt):
                 raise sandbox.SandboxError("data_job_changed", "another data operation was selected")
             record.update(status="running", startedAt=time.time())
             _write(session, record)

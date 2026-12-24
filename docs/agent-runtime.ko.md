@@ -59,7 +59,9 @@ python <injector>/injector.py sandbox snapshot-delete --session <id> --snapshot 
 
 이름 있는 로컬 볼륨과 관리 작업 공간의 오프라인 스냅샷을 만들기 전에 세션을 정지한다. 익명 볼륨, 임의 호스트 경로, 컨테이너 쓰기 레이어 및 외부 DB는 지원 범위 밖이다. MCP에서는 `sandbox_snapshot`, `sandbox_snapshots`, `sandbox_restore`, `sandbox_snapshot_delete`를 사용한다. 복원 미리보기를 확인한 후 적용하면 체크섬을 검사하고 복구용 스냅샷을 저장한 다음 현재 데이터를 교체한다. 중단되면 스냅샷 목록에서 대기 중인 대상 또는 복구 ID로 복원을 완료한 다음 실행한다. RESET은 스냅샷을 보존하며 확인 후 복원하면 reset 세션을 stopped 상태로 되돌린다. 스냅샷에는 비밀값이 포함될 수 있고 저장 공간이 크게 늘어날 수 있다. 로컬에 보관하고 불필요한 스냅샷은 명시적으로 삭제한다.
 
-MCP 데이터 변경은 백그라운드 작업으로 접수해 기본 10초까지 대기한다. CLI는 대기 시간과 요청 ID를 생략하면 동기 실행한다. `--wait-ms`로 독립 워커의 결과를 지정한 시간까지 기다릴 수 있다. 작업 ID를 보관하고 queued 또는 running이면 `nextAction`의 `sandbox_data_status`로 이어 조회한다. `progress`에서 export, 체크섬 검사, 백업, import, 작업 공간 단계 중 현재 작업을 확인한다. 같은 요청 ID와 인자를 다시 전달하면 기존 작업을 반환한다. 작업이 중단되면 기록된 결과와 대기 중인 복원을 확인하고 새 요청 ID로 제출한다.
+MCP 데이터 변경은 백그라운드 작업으로 접수해 기본 10초까지 대기한다. CLI는 대기 시간과 요청 ID를 생략하면 동기 실행한다. `--wait-ms`로 독립 워커의 결과를 지정한 시간까지 기다릴 수 있다. 작업 ID를 보관하고 queued 또는 running이면 `nextAction`의 `sandbox_data_status`로 이어 조회한다. `progress`에서 export, 체크섬 검사, 백업, import, 작업 공간 단계 중 현재 작업을 확인한다.
+
+같은 시도 안에서 같은 요청 ID와 인자를 다시 전달하면 기존 작업을 반환한다. 재시작 후 이전 작업은 작업 ID를 지정해 조회한다. `attempt`가 `currentAttempt`와 다르거나 알 수 없으면 과거 기록이다. 예전 요청 ID를 재사용하면 작업을 적용하지 않고 `data_request_stale`을 반환한다. 현재 세션과 대기 중인 복원을 확인한 뒤 새 요청을 보낼지 결정한다. STOP과 확인된 RESET에도 같은 원칙이 적용된다.
 
 중단된 저장 작업의 불완전한 파일은 `sandbox snapshots`의 `incompleteCaptures`에 ID가 나온다. 워커 종료 이후 삭제 미리보기와 확인으로 불필요한 파일을 정리할 수 있다.
 

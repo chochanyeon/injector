@@ -512,7 +512,8 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             reused = await call(client, "reuse", target="main", wait_ms=10000)
             self.assertEqual((reused["status"], reused["sessionId"], reused["reuseDecision"]),
                              ("ready", session, "target-restart"), reused)
-            stopped = await call(client, "stop", session=session, wait_ms=0, request_id=uuid4().hex)
+            stop_request = uuid4().hex
+            stopped = await call(client, "stop", session=session, wait_ms=0, request_id=stop_request)
             stopped = await call(client, "data_status", session=session, job=stopped["jobId"], wait_ms=10000)
             self.assertEqual(stopped["status"], "stopped", stopped)
             submitted = await call(client, "snapshot", session=session, name="mcp-seed", wait_ms=0,
@@ -527,6 +528,9 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await call(client, "restore", session=session, snapshot=saved))["status"], "preview")
             self.assertEqual((await call(client, "restore", session=session, snapshot=saved, confirm=True))["status"], "restored")
             self.assertEqual((await call(client, "restart", session=session, wait_ms=10000))["status"], "ready")
+            stale = await call(client, "stop", session=session, request_id=stop_request)
+            self.assertEqual(stale["error"]["code"], "data_request_stale", stale)
+            self.assertEqual((await call(client, "status", session=session))["status"], "ready")
             self.assertEqual((await call(client, "stop", session=session, abandon=True))["status"], "archived")
             self.assertFalse((await call(client, "list"))["sessions"])
             archived = await call(client, "list", include_archived=True)

@@ -23,6 +23,8 @@ Check local usage with `sandbox_storage` before cleanup. Preserve evidence neede
 
 STOP and confirmed RESET are durable MCP jobs. While pending, follow `nextAction` to `sandbox_data_status` using the job ID. Reconnect with the same ID. On interrupted cleanup, inspect ownership and submit a fresh cleanup request before restarting.
 
+After restart, read past jobs by job ID. Treat a different or unknown `attempt` compared with `currentAttempt` as history. On `data_request_stale`, inspect `sandbox_status` before deciding whether the new attempt needs a new request.
+
 Use compact status fields `focusNode`, `dependencyPath` and `focusHealth` to choose the first dependency to inspect. Check `slowestNodes` to distinguish a build delay from a readiness delay.
 
 Independent dependencies start with four launch jobs by default. Set `jobs=1` for serial execution. After target-only changes, call `sandbox_reuse` with the same selection and `wait_ms=10000`. Changed dependency configuration or unhealthy dependencies require a full restart. Use explicit session IDs when `reuseCandidates` contains multiple matches.

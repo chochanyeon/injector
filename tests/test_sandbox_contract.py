@@ -192,6 +192,38 @@ class SandboxContractTests(unittest.TestCase):
                                                  confirm=True)["status"], "deleted")
                 self.assertFalse(stage.exists())
 
+    def test_invalid_data_jobs_and_racing_attempt_changes_never_start_cleanup(self):
+        from injector_core import sandbox_data_jobs
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            session = sandbox.Session("a" * 32)
+            session.directory.mkdir(parents=True)
+            session.state = {"sessionId": session.id, "attempt": 1, "status": "stopped", "nodes": {},
+                             "input": {"project": folder, "registry": "registry.json"}}
+            newer = sandbox.Session(session.id)
+            newer.state = {**session.state, "attempt": 2}
+            newer.update()
+            with patch.object(sandbox, "_cleanup_locked", side_effect=AssertionError("wrong attempt")):
+                with self.assertRaisesRegex(RegistryError, "read sandbox status"):
+                    sandbox.cleanup(session, reset=True)
+                with self.assertRaisesRegex(RegistryError, "read sandbox status"):
+                    sandbox_data_jobs.submit(session, "reset", {})
+            job = "b" * 32
+            sandbox_data_jobs._directory(newer, job).mkdir(parents=True)
+            record = {"sessionId": session.id, "jobId": job, "operation": "stop",
+                      "createdAt": 1, "status": "complete", "options": {}}
+            for broken in (None, record, {**record, "result": None}, {**record, "attempt": 0}):
+                sandbox._write(sandbox_data_jobs._directory(newer, job) / "job.json", broken)
+                response = sandbox.dispatch("data-status", session=session.id, job=job)
+                self.assertEqual(response["error"]["code"], "unknown_data_job")
+                with self.assertRaises(RegistryError):
+                    sandbox_data_jobs._read(newer, job, required=False)
+            sandbox_data_jobs._write(newer, {**record, "result": {"status": "stopped"}})
+            self.assertIsNone(sandbox_data_jobs.status(newer, job)["attempt"])
+            newer.update(status="ready", dataJob=job, dataJobOperation="stop")
+            (sandbox_data_jobs._directory(newer, job) / "job.json").write_text("{", encoding="utf-8")
+            status = sandbox.dispatch("status", session=session.id, compact=True)
+            self.assertEqual((status["status"], status["error"]["code"]), ("cleanup_failed", "unknown_data_job"))
+
     def test_pending_and_interrupted_cleanup_status_are_not_reported_ready(self):
         from injector_core import sandbox_data_jobs
         with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):

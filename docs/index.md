@@ -147,6 +147,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1310](work-items/T-1310.md) | Process cleanup and concurrent session state | Complete | Complete | [Verification](work-items/T-1310.md#verification) |
 | [T-1320](work-items/T-1320.md) | Recheck sandbox verification evidence | Complete | Complete | [Verification](work-items/T-1320.md#verification) |
 | [T-1330](work-items/T-1330.md) | Bound latest verification lookup cost | Complete | Complete | [Verification](work-items/T-1330.md#verification) |
+| [T-1340](work-items/T-1340.md) | Keep data jobs tied to their launch attempt | Complete | Complete | [Verification](work-items/T-1340.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 
@@ -163,7 +164,7 @@ Keep decisions and evidence under the same T-ID. Link larger supporting document
 
 ## 3. Resume development
 
-Resume with [latest verification lookup](work-items/T-1330.md), [verification evidence](work-items/T-1320.md) and [process cleanup](work-items/T-1310.md). Run the live subset and check the [agent workflow](agent-runtime.md) for parallel startup, reuse, snapshots and durable jobs. See [T-850](work-items/T-850.md) for the broader verification roadmap.
+Resume with [data job replay](work-items/T-1340.md), [latest verification lookup](work-items/T-1330.md) and [verification evidence](work-items/T-1320.md). Run the live subset and check the [agent workflow](agent-runtime.md) for parallel startup, reuse, snapshots and durable jobs. See [T-850](work-items/T-850.md) for the broader verification roadmap.
 
 Verify the local agent workflow on macOS. Exercise start, restart, cancel, diagnostics, Verifier and RESET in a registered work monorepo. [T-630](work-items/T-630.md) · [Existing agent workflow](work-items/T-380.md)
 

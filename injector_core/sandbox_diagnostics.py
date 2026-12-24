@@ -40,6 +40,7 @@ REMEDIATIONS = {
     "snapshot_helper_failed": "Check access to the BusyBox helper image or configure INJECTOR_SNAPSHOT_HELPER_IMAGE in the launch environment.",
     "restore_pending": "Read sandbox_snapshots and complete the pending restore or restore its recovery snapshot.",
     "data_operation_busy": "Wait for the current data job with sandbox_data_status.",
+    "data_request_stale": "Check sandbox_status and use a fresh request ID only if this attempt still needs the operation.",
     "cleanup_pending": "Inspect ownership with sandbox_doctor and finish cleanup before launching a new attempt.",
     "log_prune_requires_stop": "Stop the session and wait for its worker to exit before previewing log deletion.",
     "log_prune_preview_changed": "Preview the current node logs with sandbox_prune_logs before confirming with its token.",

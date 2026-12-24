@@ -114,6 +114,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Process cleanup and concurrent session state | Implemented | Stop POSIX processes without waiting on zombies and recheck transient file lookups. | [T-1310](work-items/T-1310.md) |
 | Recheck sandbox verification evidence | Implemented | Recheck saved observations, reports and baselines on read. Inconclusive results retain the recorded verdict. | [T-1320](work-items/T-1320.md) |
 | Bound latest verification lookup cost | Implemented | Read one indexed run on status and degrade safely when its request is damaged. | [T-1330](work-items/T-1330.md) |
+| Keep data jobs tied to their launch attempt | Implemented | Reject earlier data request IDs after restart and label historical results. | [T-1340](work-items/T-1340.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |

@@ -269,7 +269,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
 
     @server.tool(annotations=read_only)
     async def sandbox_data_status(session: str, job: str | None = None, wait_ms: int = 0) -> dict[str, Any]:
-        """Wait for a data operation independently of the original connection. Use the returned job ID."""
+        """Wait by job ID across reconnects. A result with attempt different from currentAttempt is historical."""
         return await asyncio.to_thread(call, "data-status", session=session, job=job, wait_ms=wait_ms)
 
     if change_policy:

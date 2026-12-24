@@ -18,6 +18,8 @@ Devin 세션이 실행되는 머신의 Injector 체크아웃, 레지스트리, �
 
 STOP과 확인된 RESET은 영속 MCP 작업이다. 진행 중이면 작업 ID로 `nextAction`의 `sandbox_data_status`를 호출한다. 재연결할 때도 같은 ID를 이용한다. 정리가 중단되면 소유권을 확인하고 새 정리 요청을 접수한 후 재시작한다.
 
+재시작한 뒤에는 작업 ID로 이전 작업을 조회한다. `attempt`가 `currentAttempt`와 다르거나 알 수 없으면 과거 기록으로 취급한다. `data_request_stale`을 받으면 먼저 `sandbox_status`에서 현재 실행에 새 요청이 필요한지 확인한다.
+
 간결 상태의 `focusNode`, `dependencyPath`, `focusHealth`로 먼저 확인할 의존성을 고른다. `slowestNodes`에서 빌드와 준비 확인 중 어느 단계가 길었는지 확인한다.
 
 독립 의존성은 기본 4개까지 기동한다. 순차 실행은 `jobs=1`을 지정한다. 대상만 변경한 경우 같은 실행 선택과 `wait_ms=10000`으로 `sandbox_reuse`를 호출한다. 의존성 설정 또는 상태가 바뀌면 전체 재시작이 필요하다. `reuseCandidates`에 후보가 여러 개면 명시적 세션 ID로 실행한다.
