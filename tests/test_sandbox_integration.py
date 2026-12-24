@@ -210,6 +210,10 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         self.assertEqual(len(projects), 2)
 
     def test_named_volume_snapshot_replaces_data_and_survives_reset(self):
+        def assert_ready(session):
+            result = self.finished(session)
+            self.assertEqual(result["status"], "ready", result)
+
         def data_result(session, job):
             for _ in range(4):
                 result = self.cli("data-status", "--session", session, "--job", job, "--wait-ms", "20000")
@@ -219,7 +223,7 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
 
         self.write_compose(free_port())
         session = self.start()
-        self.assertEqual(self.finished(session)["status"], "ready")
+        assert_ready(session)
         container, project = self.owned_project(session)
         self.podman("exec", container, "sh", "-c",
                     "echo baseline > /data/marker; chown 123:456 /data/marker /data; chmod 640 /data/marker; chmod 750 /data")
@@ -231,7 +235,7 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         self.assertEqual(captured["volumes"], [project + "_data"])
         snapshot = captured["snapshotId"]
         self.cli("restart", "--session", session)
-        self.assertEqual(self.finished(session)["status"], "ready")
+        assert_ready(session)
         container, _ = self.owned_project(session)
         self.podman("exec", container, "sh", "-c", "echo changed > /data/marker; touch /data/extra")
         self.assertEqual(self.cli("stop", "--session", session)["status"], "stopped")
@@ -241,7 +245,7 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         restored = data_result(session, submitted["jobId"])
         self.assertEqual(restored["status"], "restored", restored)
         self.cli("restart", "--session", session)
-        self.assertEqual(self.finished(session)["status"], "ready")
+        assert_ready(session)
         container, _ = self.owned_project(session)
         self.assertEqual(self.podman("exec", container, "cat", "/data/marker"), ["baseline"])
         self.assertEqual(self.podman("exec", container, "stat", "-c", "%u:%g:%a", "/data/marker"), ["123:456:640"])
@@ -251,7 +255,7 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         self.assertFalse(self.objects("volume", project))
         self.assertEqual(self.cli("restore", "--session", session, "--snapshot", snapshot, "--confirm")["status"], "restored")
         self.cli("restart", "--session", session)
-        self.assertEqual(self.finished(session)["status"], "ready")
+        assert_ready(session)
         container, _ = self.owned_project(session)
         self.assertEqual(self.podman("exec", container, "cat", "/data/marker"), ["baseline"])
         self.assertEqual(self.podman("exec", container, "stat", "-c", "%u:%g:%a", "/data"), ["123:456:750"])
