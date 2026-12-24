@@ -1,11 +1,9 @@
 import java.nio.file.Files
 import java.nio.file.Path
 
-gradle.projectsEvaluated {
-    def projectPath = System.getenv('INJECTOR_GRADLE_BOOT_PROJECT')
-    def application = gradle.rootProject.findProject(projectPath)
-    if (application == null) {
-        throw new GradleException("Gradle project ${projectPath} does not exist")
+gradle.afterProject { application ->
+    if (gradle.parent != null || application.path != System.getenv('INJECTOR_GRADLE_BOOT_PROJECT')) {
+        return
     }
     def bootJar = application.tasks.named('bootJar')
     application.tasks.register('injectorStageBootJar') {

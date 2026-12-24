@@ -116,6 +116,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Bound latest verification lookup cost | Implemented | Read one indexed run on status and degrade safely when its request is damaged. | [T-1330](work-items/T-1330.md) |
 | Keep data jobs tied to their launch attempt | Implemented | Reject earlier data request IDs after restart and label historical results. | [T-1340](work-items/T-1340.md) |
 | Preserve readiness evidence in volume recovery tests | Implemented | Preserve the full status when a snapshot restart misses readiness. The intermittent CI cause remains open. | [T-1350](work-items/T-1350.md) |
+| Stage Gradle Boot JARs with configuration on demand | Implemented | Register the staging task on the selected project before task selection. | [T-1360](work-items/T-1360.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |

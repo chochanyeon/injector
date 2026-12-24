@@ -149,6 +149,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1330](work-items/T-1330.md) | Bound latest verification lookup cost | Complete | Complete | [Verification](work-items/T-1330.md#verification) |
 | [T-1340](work-items/T-1340.md) | Keep data jobs tied to their launch attempt | Complete | Complete | [Verification](work-items/T-1340.md#verification) |
 | [T-1350](work-items/T-1350.md) | Preserve readiness evidence in volume recovery tests | Complete | Complete | [Verification](work-items/T-1350.md#verification) |
+| [T-1360](work-items/T-1360.md) | Stage Gradle Boot JARs with configuration on demand | Complete | Complete | [Verification](work-items/T-1360.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

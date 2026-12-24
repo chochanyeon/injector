@@ -307,8 +307,14 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         wrapper.mkdir(parents=True)
         for name in ("gradle-wrapper.jar", "gradle-wrapper.properties"):
             shutil.copyfile(ROOT / "verifier" / name, wrapper / name)
-        (build / "settings.gradle").write_text("rootProject.name = 'probe'\n", encoding="utf-8")
-        script = build / "build.gradle"
+        (build / "settings.gradle").write_text("rootProject.name = 'probe'\ninclude 'app', 'unused'\n", encoding="utf-8")
+        (build / "gradle.properties").write_text("org.gradle.configureondemand=true\n", encoding="utf-8")
+        app = build / "app"
+        app.mkdir()
+        unused = build / "unused"
+        unused.mkdir()
+        (unused / "build.gradle").write_text("throw new GradleException('unrelated project configured')\n", encoding="utf-8")
+        script = app / "build.gradle"
         script.write_text("""
 tasks.register('bootJar', Jar) {
     archiveFileName = 'probe-1.0.jar'
@@ -316,11 +322,11 @@ tasks.register('bootJar', Jar) {
     from('revision.txt')
 }
 """, encoding="utf-8")
-        revision = build / "revision.txt"
+        revision = app / "revision.txt"
         revision.write_text("before", encoding="utf-8")
-        jar = build / "build/libs/probe-1.0.jar"
+        jar = app / "build/libs/probe-1.0.jar"
         (build / "Dockerfile").write_text(
-            "FROM docker.io/library/busybox:1.37.0\nADD build/libs/probe-*.jar /app.jar\n"
+            "FROM docker.io/library/busybox:1.37.0\nADD app/build/libs/probe-*.jar /app.jar\n"
             'CMD ["sleep", "600"]\n', encoding="utf-8")
         image = f"localhost/injector-boot-{uuid4().hex}:test"
         self.addCleanup(self.podman, "rmi", "--ignore", image)
@@ -331,7 +337,7 @@ tasks.register('bootJar', Jar) {
         java_home = str(Path(os.environ["INJECTOR_TEST_JAVA"]).resolve().parent.parent)
         self.write_nodes(main={
             "execution": {"type": "compose", "file": "compose.json", "service": "app", "projectName": "acceptance",
-                          "gradleBootJar": {"buildRoot": build.name, "task": ":bootJar"}},
+                          "gradleBootJar": {"buildRoot": build.name, "task": ":app:bootJar"}},
             "env": {"JAVA_HOME": java_home}, "dependencies": [], "endpoints": {},
             "readiness": {"type": "compose", "timeoutSeconds": 75},
         })
