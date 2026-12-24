@@ -130,6 +130,24 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual(history["latest"], outputs[1]["runId"])
             self.assertEqual(dispatch("verifications", session=session, run=queued["runId"]), report)
 
+            destination = self.project / "review-draft.json"
+            alternate_bytes = alternate.read_bytes()
+            alternate.write_text("{}", encoding="utf-8")
+            draft = self.cli("sandbox", "scenario-draft", "--session", session, "--run", outputs[1]["runId"],
+                             "--name", "recorded-order", "--output", destination)
+            self.assertEqual(draft.returncode, 0, draft.stdout or draft.stderr)
+            alternate.write_bytes(alternate_bytes)
+            candidate = json.loads(destination.read_bytes())
+            self.assertTrue(json.loads(draft.stdout)["reviewRequired"])
+            self.assertEqual(candidate["expect"], {"status": 201, "fields": {"/accepted": True}})
+            self.assertEqual(candidate["request"], json.loads(alternate_bytes)["request"])
+            accepted = dispatch("verify", session=session, scenario=destination, wait_ms=15000)
+            self.assertEqual(accepted["verdict"], "PASS", accepted)
+            refused = self.cli("sandbox", "scenario-draft", "--session", session, "--run", outputs[1]["runId"],
+                               "--output", destination)
+            self.assertEqual(refused.returncode, 1, refused.stdout or refused.stderr)
+            self.assertEqual(json.loads(destination.read_bytes()), candidate)
+
             baseline = self.project / "reviewed-baseline.json"
             original = Path(outputs[0]["observation"]).read_bytes()
             baseline.write_bytes(original)
@@ -166,6 +184,8 @@ class HTTPObservationTests(unittest.TestCase):
                     self.assertEqual(record["recordedVerdict"], "PASS")
                     self.assertEqual(record["evidenceStatus"], "invalid")
                     self.assertEqual(record["error"]["code"], "verification_evidence_invalid")
+                invalid_draft = dispatch("scenario-draft", session=session, run=admitted["runId"])
+                self.assertEqual(invalid_draft["error"]["code"], "scenario_draft_unavailable")
                 artifact.write_bytes(saved)
             intact = dispatch("verify", **parameters)
             self.assertEqual((intact["verdict"], intact["evidenceStatus"]), ("PASS", "intact"))

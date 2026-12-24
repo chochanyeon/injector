@@ -127,7 +127,7 @@ def _request(operation, body=None, *, record=None):
                       headers={"Authorization": "Bearer " + record["token"], "Content-Type": "application/json"})
     try:
         timeout = 300 if operation in ("check", "list", "doctor") or operation.startswith("change-") else (
-            2 if operation == "health" else 6)
+            90 if operation == "kafka-offsets" else 2 if operation == "health" else 6)
         if (body or {}).get("wait_ms"):
             timeout = 40  # Allow for launch, a bounded wait and a final health probe.
         if (operation in ("snapshot", "restore", "snapshot-delete") or route in ("session-stop", "session-reset")) and (body or {}).get("wait_ms") is None:
@@ -280,7 +280,8 @@ def _serve_locked(owner):
                 result = {"status": "stopped"}
             elif self.path == "/health":
                 result = _public_status("running", record)
-            elif self.path in ("/start", "/reuse", "/check", "/restart", "/restart-target", "/list", "/doctor", "/snapshot", "/restore", "/snapshot-delete", "/session-stop", "/session-reset",
+            elif self.path in ("/start", "/reuse", "/check", "/restart", "/restart-target", "/list", "/doctor",
+                               "/snapshot", "/restore", "/snapshot-delete", "/session-stop", "/session-reset", "/kafka-offsets",
                                "/change-start", "/change-plan", "/change-doctor", "/change-status", "/change-gate"):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))

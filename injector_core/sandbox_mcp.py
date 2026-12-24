@@ -231,6 +231,20 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         """Read history or wait up to 20000 ms for one run. Only use verdict with intact evidenceStatus. Rerun unverified or invalid evidence with a new request ID."""
         return await asyncio.to_thread(call, "verifications", session=session, run=run, wait_ms=wait_ms)
 
+    @server.tool(annotations=read_only)
+    async def sandbox_scenario_draft(session: str, run: str, name: str | None = None) -> dict[str, Any]:
+        """Draft response expectations from an intact recorded HTTP run. Review them before rerunning."""
+        return await asyncio.to_thread(call, "scenario-draft", session=session, run=run, name=name)
+
+    @server.tool()
+    async def sandbox_kafka_offsets(session: str, node: str, topic: str, port: int = 9092,
+                                    layout: str = "apache", since: str | None = None,
+                                    record_partition: int | None = None, record_limit: int = 20) -> dict[str, Any]:
+        """Compare Kafka checkpoints. Set record_partition with since to sample committed record offsets."""
+        return await asyncio.to_thread(call, "kafka-offsets", session=session, broker=True, node=node, topic=topic,
+                                       port=port, layout=layout, since=since, record_partition=record_partition,
+                                       record_limit=record_limit)
+
     @server.tool()
     async def sandbox_stop(session: str, abandon: bool = False, wait_ms: int = 10000,
                            request_id: str | None = None) -> dict[str, Any]:

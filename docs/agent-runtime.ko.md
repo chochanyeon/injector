@@ -198,6 +198,26 @@ python <injector>/injector.py sandbox restart-target --session <id> --scenario <
 
 Injector는 요청을 접수할 때 기준 기록을 검증하고 원본 바이트를 실행 폴더에 보관한다. 응답의 `baseline`은 원본 경로를 유지하고, `baselineSnapshot`과 `baselineSha256`도 반환한다. 비교에는 보관본을 사용한다. 원본 파일 내용이 바뀌면 새 요청 ID를 사용한다. 기존 결과는 계속 조회할 수 있다.
 
+## Kafka 관측과 시나리오 초안
+
+마이그레이션 요청 전후로 Kafka 체크포인트를 남겨 로그 끝 오프셋의 변화량을 비교한다. `--record-partition`을 지정하면 해당 파티션의 비교 구간에서 커밋된 레코드 오프셋을 표본으로 읽는다. 표본 수는 `--record-limit`으로 제한하며 키, 값과 헤더는 출력에서 제외한다.
+
+```text
+python <injector>/injector.py sandbox kafka-offsets --session <id> --node kafka --topic orders
+python <injector>/injector.py sandbox kafka-offsets --session <id> --node kafka --topic orders --since <checkpoint-id> --record-partition 0
+```
+
+샌드박스가 소유한 Kafka 컨테이너의 Apache 또는 Bitnami CLI를 사용한다. 기본 내부 평문 리스너 포트는 9092이며 Bitnami는 `--layout bitnami`를 지정한다. MCP는 `sandbox_kafka_offsets`를 사용한다. 체크포인트 결과는 오프셋의 변화량이다. 특정 요청과의 상관관계 및 앱의 소비 처리는 기존 앱 trace에서 검사한다. 부분 표본은 관측한 범위까지만 증거로 사용한다. [Kafka 출력 형식](https://github.com/apache/kafka/blob/3.9.1/tools/src/main/java/org/apache/kafka/tools/consumer/DefaultMessageFormatter.java)
+
+검토한 요청 fixture를 `sandbox verify`로 실행한 뒤 받은 실행 ID로 응답 상태와 선택한 필드의 기대값 초안을 만든다. 저장된 요청과 의존성·trace 설정을 유지한다. 초안을 검증 계약으로 사용하기 전에 요청과 기대값을 검토한다.
+
+```text
+python <injector>/injector.py sandbox verify --session <id> --scenario <request-fixture.json> --wait-ms 10000
+python <injector>/injector.py sandbox scenario-draft --session <id> --run <run-id> --output <new-scenario.json>
+```
+
+MCP에서는 `sandbox_scenario_draft`가 초안을 반환한다. 검증이 진행 중이면 `sandbox_verifications`로 완료를 기다린다. 버전 1 시나리오는 기동 때 연결한 의존성 경로를 사용하고 버전 2는 선언한 trace 수집기를 사용한다. 초안을 만들려면 실제 응답이 관측돼야 하며 저장된 증거의 무결성이 확인돼야 한다.
+
 ## 재시작, 취소, 진단
 
 ```text

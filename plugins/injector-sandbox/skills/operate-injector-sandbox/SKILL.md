@@ -27,6 +27,8 @@ After restart, read past jobs by job ID. Treat a different or unknown `attempt` 
 
 Use compact status fields `focusNode`, `dependencyPath` and `focusHealth` to choose the first dependency to inspect. Check `slowestNodes` to distinguish a build delay from a readiness delay.
 
+Bracket a reviewed request with `sandbox_kafka_offsets` on a managed broker. Use its first checkpoint ID as `since` and select a `record_partition` to inspect visible offsets. Use app traces for per-request attribution. Call `sandbox_scenario_draft` on an intact observed verify run to draft expectations. Review any recorded behavior before approving the scenario.
+
 Independent dependencies start with four launch jobs by default. Set `jobs=1` for serial execution. After target-only changes, call `sandbox_reuse` with the same selection and `wait_ms=10000`. Changed dependency configuration or unhealthy dependencies require a full restart. Use explicit session IDs when `reuseCandidates` contains multiple matches.
 
 Before a migration rehearsal, call `sandbox_check` with the planned variant and settings. Inspect `springConfig` for missing imports and required `@Value` references. Use `snapshotCapability` to identify anonymous mounts before seeding a database. For `snapshot_volume_ownership`, inspect the owner and destination under `error.volumes`.

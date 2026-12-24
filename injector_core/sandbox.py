@@ -20,7 +20,7 @@ import psutil
 
 from . import runtime, sandbox_inventory, sandbox_snapshots
 from .observation import _plan_observation, _write_artifact
-from .observation_contract import MAX_OBSERVATION_BYTES, decode_document, read_document, read_document_bytes
+from .observation_contract import MAX_OBSERVATION_BYTES, decode_document, read_document, read_document_bytes, validate_document
 from .process_identity import is_same_process, record_process
 from .registry import (RegistryError, SourceProjectError, load_registry, partitioned_runtime_directory, registry_path,
                        runtime_directory, source_project)
@@ -33,7 +33,7 @@ from .strict_json import decode_json
 
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "reuse", "restart", "restart-target", "cancel", "list", "doctor",
-              "status", "logs", "verify", "verifications", "stop", "reset", "spring-values",
+              "status", "logs", "verify", "verifications", "scenario-draft", "kafka-offsets", "stop", "reset", "spring-values",
               "snapshot", "snapshots", "restore", "snapshot-delete", "data-status", "storage", "prune-logs")
 WAITABLE_ACTIONS = ("start", "reuse", "restart", "restart-target", "verify")
 DEFAULT_JOBS = 4
@@ -1105,6 +1105,34 @@ def verifications(session, run=None, wait_ms=0):
     return {"status": "ok", "runs": records, "latest": records[-1]["runId"] if records else None}
 
 
+def scenario_draft(session, run, name=None):
+    if not isinstance(run, str) or not re.fullmatch(r"[0-9a-f]{32}", run):
+        raise SandboxError("unknown_verification", "select a completed verification run ID")
+    record = verifications(session, run)
+    if record.get("evidenceStatus") != "intact":
+        raise SandboxError("scenario_draft_unavailable", "complete a verification run with intact evidence")
+    directory = session.directory_for_attempt(record["attempt"]) / "verifications" / run
+    pending = _verification_request(directory, record["attempt"])
+    if (not pending or record["evidenceSha256"] != _evidence_binding(
+            directory, pending, record["verdict"], record["evidence"])):
+        raise SandboxError("scenario_draft_unavailable", "verification inputs changed during export")
+    observed = directory / "observation.json"
+    runtime._artifact_path(directory, observed)
+    content = read_document_bytes(observed, "observation")
+    if sha256(content).hexdigest() != record["evidence"]["observation"]["sha256"]:
+        raise SandboxError("scenario_draft_unavailable", "verification observation changed during export")
+    observation = decode_document(content.decode("utf-8"), "observation")
+    target = observation["target"]
+    if observation["coverage"] != "observed" or target is None:
+        raise SandboxError("scenario_draft_unavailable", "the run needs a recorded response and complete observation")
+    draft = {**pending["document"], "expect": {"status": target["status"], "fields": target["fields"]}}
+    if name is not None:
+        draft["name"] = name
+    validate_document(draft, "scenario")
+    return {"status": "draft", "runId": run, "attempt": record["attempt"], "reviewRequired": True,
+            "draft": draft}
+
+
 def _latest_verification(session):
     directory = session.attempt_directory
     try:
@@ -1763,6 +1791,12 @@ def dispatch(operation, *, scope=None, **options):
                 result = verify(session, **options)
             elif operation == "verifications":
                 result = verifications(session, **options)
+            elif operation == "scenario-draft":
+                result = scenario_draft(session, **options)
+            elif operation == "kafka-offsets":
+                from .kafka_offsets import capture
+
+                result = capture(session, **options)
             elif operation == "stop":
                 result = _archive_session(session) if options.pop("abandon", False) else cleanup_action(session, operation, **options)
             elif operation == "reset":
@@ -1862,6 +1896,20 @@ def argument_parser():
     for flag in ("registry", "project", "session"):
         storage.add_argument("--" + flag)
     storage.add_argument("--limit", type=int, default=20)
+    draft = sub.add_parser("scenario-draft", help="draft expectations from a recorded HTTP verification")
+    draft.add_argument("--session", required=True)
+    draft.add_argument("--run", required=True)
+    draft.add_argument("--name")
+    draft.add_argument("--output", type=Path, help="write a new scenario JSON file")
+    kafka = sub.add_parser("kafka-offsets", help="capture or compare log-end offsets for an owned broker")
+    kafka.add_argument("--session", required=True)
+    kafka.add_argument("--node", required=True)
+    kafka.add_argument("--topic", required=True)
+    kafka.add_argument("--port", type=int, default=9092, help="plaintext listener port inside the broker container")
+    kafka.add_argument("--layout", choices=("apache", "bitnami"), default="apache")
+    kafka.add_argument("--since", help="previous Kafka checkpoint ID")
+    kafka.add_argument("--record-partition", type=int, help="sample committed record offsets in one changed partition")
+    kafka.add_argument("--record-limit", type=int, default=20, help="show up to 100 record offsets")
     for operation in ("status", "logs", "verify", "verifications", "stop", "reset", "cancel", "restart", "restart-target",
                       "snapshot", "snapshots", "restore", "snapshot-delete", "data-status", "prune-logs"):
         command = sub.add_parser(operation)
@@ -1928,6 +1976,13 @@ def main(argv):
         from .sandbox_broker import main as broker_main
         return broker_main(argv[1:])
     options = vars(argument_parser().parse_args(argv))
+    output = options.pop("output", None)
     result = dispatch(options.pop("operation"), **options)
+    if output is not None and result["status"] == "draft":
+        try:
+            _write_artifact(output, result["draft"], limit=MAX_OBSERVATION_BYTES)
+            result["output"] = str(output.resolve())
+        except (OSError, RegistryError) as error:
+            result.update(status="error", error={"code": "scenario_output_unavailable", "message": str(error)})
     print(json.dumps(result, ensure_ascii=True))
     return int(result.get("status") in ("error", "failed", "cleanup_failed", "restore_failed", "blocked"))

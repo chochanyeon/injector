@@ -198,6 +198,26 @@ A version 2 trace scenario can be selected after the headless sandbox is running
 
 Injector validates the baseline when accepting the request and saves its exact bytes under the run directory. The response keeps the source path in `baseline` and also returns `baselineSnapshot` and `baselineSha256`. The capture uses the saved copy. If the source contents change, submit a new request ID. Existing results remain readable.
 
+## Observe Kafka and draft scenarios
+
+Capture a Kafka checkpoint before a migration request. Capture another afterward to compare log-end offsets. Set `--record-partition` to sample commit-visible record offsets within that partition's checkpoint window. The sample includes at most `--record-limit` records and omits keys, values and headers.
+
+```text
+python <injector>/injector.py sandbox kafka-offsets --session <id> --node kafka --topic orders
+python <injector>/injector.py sandbox kafka-offsets --session <id> --node kafka --topic orders --since <checkpoint-id> --record-partition 0
+```
+
+Use a sandbox-owned Kafka container with an Apache or Bitnami CLI. The default internal plaintext listener port is 9092. To use the Bitnami paths, pass `--layout bitnami`. MCP exposes `sandbox_kafka_offsets`. A checkpoint comparison measures offset advances. Keep request attribution and consumer processing checks in the app trace. Treat a partial sample as limited evidence. [Kafka formatter](https://github.com/apache/kafka/blob/3.9.1/tools/src/main/java/org/apache/kafka/tools/consumer/DefaultMessageFormatter.java)
+
+Run a reviewed request fixture via `sandbox verify`, then use the returned run ID to draft the expected HTTP status and selected response fields. The export uses the request saved at admission and keeps the dependency or trace configuration. Review the request and expectations before treating the draft as a verification contract.
+
+```text
+python <injector>/injector.py sandbox verify --session <id> --scenario <request-fixture.json> --wait-ms 10000
+python <injector>/injector.py sandbox scenario-draft --session <id> --run <run-id> --output <new-scenario.json>
+```
+
+MCP exposes the draft with `sandbox_scenario_draft`. Use `sandbox_verifications` to wait for a pending run. A version 1 scenario uses the edge wired at launch. A version 2 scenario uses the declared trace collector. Exports require an observed response and intact evidence.
+
 ## Restart, cancel, and diagnose
 
 ```text

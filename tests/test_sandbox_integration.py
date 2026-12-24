@@ -345,6 +345,43 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         self.assertEqual(self.owned_project(session), (container, project))
         self.assertEqual(self.podman("exec", container, "cat", "/data/migration-marker"), ["seed"])
 
+    def test_kafka_offsets_observe_uninstrumented_publication(self):
+        import yaml
+
+        source = ROOT / "examples/demo/monorepo/infra/compose.yaml"
+        service = yaml.safe_load(source.read_bytes())["services"]["kafka"]
+        service.pop("ports")
+        service["environment"]["KAFKA_LISTENERS"] = "INTERNAL://:9092,CONTROLLER://:9093"
+        service["environment"]["KAFKA_ADVERTISED_LISTENERS"] = "INTERNAL://127.0.0.1:9092"
+        service["environment"]["KAFKA_LISTENER_SECURITY_PROTOCOL_MAP"] = "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT"
+        (self.project / "compose.json").write_text(json.dumps({"services": {"kafka": service}}), encoding="utf-8")
+        self.write_nodes(main=process_variant(free_port(), ["broker"]), broker={
+            "execution": {"type": "compose", "file": "compose.json", "service": "kafka", "projectName": "offset-test"},
+            "dependencies": [], "endpoints": {}, "readiness": {"type": "compose", "timeoutSeconds": 90},
+        })
+        session = self.start()
+        ready = self.wait(session, lambda result: result["status"] not in ACTIVE_START,
+                          "Kafka did not start", timeout=110)
+        self.assertEqual(ready["status"], "ready", ready)
+        container, = self.containers(session)
+        topic = "p3.offset-test"
+        self.podman("exec", container, "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "127.0.0.1:9092",
+                    "--create", "--topic", topic, "--partitions", "2", "--replication-factor", "1")
+        options = ("--session", session, "--node", "broker", "--topic", topic)
+        before = self.cli("kafka-offsets", *options)
+        self.assertEqual((before["status"], before["offsets"]), ("captured", [0, 0]), before)
+        producer = subprocess.run(["podman", "exec", "-i", container, "/opt/kafka/bin/kafka-console-producer.sh",
+                                   "--bootstrap-server", "127.0.0.1:9092", "--topic", topic],
+                                  input="isolated-test-record\n", capture_output=True, text=True, timeout=30)
+        self.assertEqual(producer.returncode, 0, producer.stderr)
+        after = self.cli("kafka-offsets", *options, "--since", before["checkpointId"])
+        self.assertEqual(after["comparison"]["totalAdvance"], 1, after)
+        partition = after["comparison"]["partitionAdvances"].index(1)
+        sampled = self.cli("kafka-offsets", *options, "--since", before["checkpointId"], "--record-partition", str(partition))
+        self.assertEqual(sampled["recordSample"]["offsets"], [0], sampled)
+        self.assertEqual(sampled["recordSample"]["status"], "complete", sampled)
+        self.assertNotIn("isolated-test-record", json.dumps(sampled))
+
     @unittest.skipUnless(os.getenv("INJECTOR_TEST_JAVA"), "set INJECTOR_TEST_JAVA for the Gradle build")
     def test_compose_boot_jar_rebuilds_image_after_source_change(self):
         build = self.project / "java build"
@@ -572,6 +609,10 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(report["status"], "complete", report)
             self.assertTrue(Path(report["report"]).is_file(), report)
             self.assertEqual(json.loads(Path(report["observation"]).read_bytes())["variants"], {"main": "local"})
+            no_broker = await call(client, "kafka_offsets", session=session, node="main", topic="orders")
+            self.assertEqual(no_broker["error"]["code"], "kafka_broker_unavailable", no_broker)
+            incomplete = await call(client, "scenario_draft", session=session, run=verification["runId"])
+            self.assertEqual(incomplete["error"]["code"], "scenario_draft_unavailable", incomplete)
             self.assertEqual(report["evidenceStatus"], "intact")
             Path(report["report"]).unlink()
             missing = await call(client, "verifications", session=session, run=verification["runId"])
