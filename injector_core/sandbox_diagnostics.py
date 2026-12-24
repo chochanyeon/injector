@@ -54,6 +54,8 @@ REMEDIATIONS = {
     "scenario_rewire_required": "Restart the target with the intended HTTP observation scenario.",
     "verification_evidence_invalid": "Review the recorded verdict and repeat verification with a new request ID.",
     "scenario_draft_unavailable": "Select an intact verification run with a complete HTTP observation.",
+    "recording_unavailable": "Start a ready process or Compose app, or restart a session launched before recorder support.",
+    "recording_active": "Read sandbox_record_status and finish the current recording with its recordingId.",
     "kafka_broker_unavailable": "Check sandbox status and select a running, session-owned Compose broker.",
     "kafka_query_failed": "Check the tool layout, plaintext listener inside the container and existing topic.",
     "invalid_kafka_checkpoint": "Capture a checkpoint for this session, broker, listener and topic.",

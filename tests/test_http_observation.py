@@ -6,6 +6,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -34,6 +35,86 @@ def artifact(coverage="observed"):
 
 
 class HTTPObservationTests(unittest.TestCase):
+    def test_manual_http_recording_from_empty_session_exports_a_replayable_suite(self):
+        from urllib.request import ProxyHandler, Request, build_opener
+        from urllib.error import HTTPError
+        from injector_core.observation_contract import read_document
+
+        registry = self.project / "registry.json"
+        with patch.dict(os.environ, INJECTOR_DEMO_WAREHOUSE="seoul"):
+            started = dispatch("start", registry=str(registry), target="orders", wait_ms=15000)
+        session = started["sessionId"]
+        try:
+            self.assertEqual(started["status"], "ready", started)
+            opened = self.cli("sandbox", "record-start", "--session", session, "--include-json")
+            self.assertEqual(opened.returncode, 0, opened.stdout or opened.stderr)
+            recording = json.loads(opened.stdout)
+            self.assertEqual(recording["status"], "recording", recording)
+            duplicate = dispatch("record-start", session=session)
+            self.assertEqual(duplicate["error"]["code"], "recording_active", duplicate)
+            url = recording["url"].rstrip("/") + "/orders"
+            client = build_opener(ProxyHandler({}))
+            with self.assertRaises(HTTPError) as rejected:
+                client.open(Request(url, headers={"Origin": "https://unapproved.test"}))
+            self.assertEqual(rejected.exception.code, 403)
+            rejected.exception.close()
+            for body in ({"product": "fixture", "authToken": "keep-out"}, {"product": "fixture"}):
+                request = Request(url, data=json.dumps(body).encode(),
+                                  headers={"Content-Type": "application/json", "Authorization": "Bearer keep-out"})
+                with client.open(request, timeout=8) as response:
+                    self.assertEqual((response.status, json.loads(response.read())), (201, {"accepted": True}))
+            progress = dispatch("record-status", session=session)
+            self.assertEqual(progress["recorded"], 1, progress)
+            completed = dispatch("record-stop", session=session, recording=recording["recordingId"])
+            self.assertEqual(completed["status"], "complete", completed)
+            self.assertEqual(completed["skipped"], {"sensitive_input": 1})
+            suite = Path(completed["suite"])
+            case, = read_document(suite, "suite")["cases"]
+            path = suite.parent / case["scenario"]
+            draft = read_document(path, "scenario")
+            self.assertEqual(draft["request"], {"method": "POST", "path": "/orders", "json": {"product": "fixture"}})
+            self.assertEqual(draft["expect"], {"status": 201, "fields": {"/accepted": True}})
+            self.assertNotIn("keep-out", "".join(f.read_text(encoding="utf-8") for f in suite.parent.glob("*.json")))
+            passed = dispatch("verify", session=session, scenario=path, wait_ms=15000)
+            self.assertEqual(passed["verdict"], "PASS", passed)
+            draft["expect"]["status"] = 202
+            path.write_text(json.dumps(draft), encoding="utf-8")
+            failed = dispatch("verify", session=session, scenario=path, wait_ms=15000)
+            self.assertEqual(failed["verdict"], "FAIL", failed)
+            private = dispatch("record-start", session=session)
+            self.assertEqual(private["status"], "recording", private)
+            orders = private["url"].rstrip("/") + "/orders"
+            request = Request(orders, data=b'{"product":"fixture"}', headers={"Content-Type": "application/json"})
+            with client.open(request, timeout=8) as response:
+                self.assertEqual(response.status, 201)
+            # The fixture accepts only the literal /orders path. Preserve its error on a query.
+            with self.assertRaises(HTTPError) as missing:
+                client.open(Request(orders + "?ref=keep-out", data=b"{}"), timeout=8)
+            self.assertEqual(missing.exception.code, 404)
+            missing.exception.close()
+            empty = dispatch("record-stop", session=session, recording=private["recordingId"])
+            self.assertEqual(empty["skipped"], {"request_body_disabled": 1, "query_not_selected": 1})
+            self.assertNotIn("suite", empty)
+            self.assertFalse(list(Path(empty["directory"]).glob("recorded-*.json")))
+            bounded = dispatch("record-start", session=session, limit=1, response_field=["/accepted"],
+                               include_json=True, query_key=["ref"])
+            self.assertEqual(bounded["status"], "recording", bounded)
+            request = Request(bounded["url"].rstrip("/") + "/orders", data=b'{"product":"second"}',
+                              headers={"Content-Type": "application/json"})
+            with client.open(request, timeout=8) as response:
+                self.assertEqual(response.status, 201)
+            automatic = dispatch("record-status", session=session)
+            for _ in range(40):
+                if automatic["status"] == "complete":
+                    break
+                time.sleep(0.1)
+                automatic = dispatch("record-status", session=session)
+            self.assertEqual(automatic["status"], "complete", automatic)
+            self.assertNotEqual(automatic["suite"], str(suite))
+            self.assertEqual(dispatch("record-status", session=session, recording=recording["recordingId"])["recorded"], 1)
+        finally:
+            dispatch("reset", session=session, confirm=True)
+
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

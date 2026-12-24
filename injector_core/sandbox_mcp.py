@@ -232,6 +232,26 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return await asyncio.to_thread(call, "verifications", session=session, run=run, wait_ms=wait_ms)
 
     @server.tool(annotations=read_only)
+    async def sandbox_record_status(session: str, recording: str | None = None) -> dict[str, Any]:
+        """Read the recording URL, request count, skipped requests or finished suite location."""
+        return await asyncio.to_thread(call, "record-status", session=session, recording=recording)
+
+    @server.tool()
+    async def sandbox_record_start(session: str, node: str | None = None, endpoint: str = "http",
+                                   seconds: int = 300, limit: int = 16, include_json: bool = False,
+                                   query_keys: list[str] | None = None, response_fields: list[str] | None = None,
+                                   origin: str | None = None) -> dict[str, Any]:
+        """Open a temporary loopback URL for manual interactions. Use test data. Enable include_json for request bodies."""
+        return await asyncio.to_thread(call, "record-start", session=session, node=node, endpoint=endpoint,
+                                       seconds=seconds, limit=limit, include_json=include_json,
+                                       query_key=query_keys, response_field=response_fields, origin=origin)
+
+    @server.tool()
+    async def sandbox_record_stop(session: str, recording: str, wait_ms: int = 10000) -> dict[str, Any]:
+        """Close the live recorder and return draft file locations. Review before replaying writes."""
+        return await asyncio.to_thread(call, "record-stop", session=session, recording=recording, wait_ms=wait_ms)
+
+    @server.tool(annotations=read_only)
     async def sandbox_scenario_draft(session: str, run: str, name: str | None = None) -> dict[str, Any]:
         """Draft response expectations from an intact recorded HTTP run. Review them before rerunning."""
         return await asyncio.to_thread(call, "scenario-draft", session=session, run=run, name=name)

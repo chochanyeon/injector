@@ -17,7 +17,9 @@ def _document_name(kind):
 
 def validate_document(data, kind):
     trace = isinstance(data, dict) and data.get("schemaVersion") == 2
-    definition = "trace" + kind.capitalize() if trace and kind in ("scenario", "observation") else kind
+    response = isinstance(data, dict) and data.get("schemaVersion") == 3
+    prefix = "trace" if trace else "response" if response else ""
+    definition = prefix + kind.capitalize() if prefix and kind in ("scenario", "observation") else kind
     error = next(_VALIDATOR.descend(data, _SCHEMA["$defs"][definition]), None)
     if error:
         location = "/".join(map(str, error.path)) or "document"
@@ -54,6 +56,9 @@ def validate_document(data, kind):
                         *(event["service"] for event in data["missingEvents"])}
             if not services <= data["variants"].keys():
                 raise RegistryError("trace service is outside the selected variants")
+        elif response:
+            if data["targetNode"] not in data["variants"]:
+                raise RegistryError("HTTP target is outside the selected variants")
         elif not all(data["edge"][key] in data["variants"] for key in ("caller", "dependency")):
             raise RegistryError("observation edge is outside the selected variants")
     return data

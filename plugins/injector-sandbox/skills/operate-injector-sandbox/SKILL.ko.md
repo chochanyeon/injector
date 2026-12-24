@@ -26,6 +26,8 @@ STOP과 확인된 RESET은 영속 MCP 작업이다. 진행 중이면 작업 ID�
 
 마이그레이션 리허설 전에 사용할 variant와 설정으로 `sandbox_check`를 실행한다. `springConfig`에서 누락된 import와 필수 `@Value` 참조를 확인한다. DB에 데이터를 넣기 전에 `snapshotCapability`에서 익명 마운트를 확인한다. `snapshot_volume_ownership` 오류가 나면 `error.volumes`의 서비스와 마운트 경로를 확인한다.
 
+시나리오가 없고 사용자가 직접 녹화를 원하면 준비된 테스트 세션에서 `sandbox_record_start`를 호출한다. 반환된 `url`을 앱 또는 API 기본 주소로 안내한다. JSON 본문 저장은 동의한 테스트 데이터에만 `include_json`으로 켠다. `sandbox_record_status`로 저장·생략 건수를 확인한 뒤 `sandbox_record_stop`에 `recordingId`를 전달한다. 파일을 검토하고 승인된 사례만 재실행한다. 쓰기가 중복될 수 있다.
+
 검토한 요청 전후에 관리 중인 브로커에서 `sandbox_kafka_offsets`를 호출한다. 첫 체크포인트 ID를 `since`로 전달하고 `record_partition`으로 표본을 조회한다. 특정 요청의 발행·소비 연결은 앱 trace에서 검증한다. 응답이 관측되고 증거가 온전한 검증 실행에 `sandbox_scenario_draft`를 호출한다. 관측한 동작을 검토한 뒤 기대값을 승인한다.
 
 실행 중인 세션의 variant를 바꾸려면 `sandbox_restart_target`에 `variants=["NODE=VARIANT"]`를 전달한다. group이면 다시 빌드할 멤버를 `node`로 지정한다. 대상 모듈 범위에 `sandbox_spring_values(inventory=true)`를 사용한다. 각 variant를 별도로 판정하려면 검토한 matrix로 `injector.py verify-matrix`를 실행한다.

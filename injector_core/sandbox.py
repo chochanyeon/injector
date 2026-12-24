@@ -33,7 +33,8 @@ from .strict_json import decode_json
 
 ROOT = Path(__file__).resolve().parents[1]
 OPERATIONS = ("capabilities", "check", "start", "reuse", "restart", "restart-target", "cancel", "list", "doctor",
-              "status", "logs", "verify", "verifications", "scenario-draft", "kafka-offsets", "stop", "reset", "spring-values",
+              "status", "logs", "verify", "verifications", "scenario-draft", "kafka-offsets",
+              "record-start", "record-status", "record-stop", "stop", "reset", "spring-values",
               "snapshot", "snapshots", "restore", "snapshot-delete", "data-status", "storage", "prune-logs")
 WAITABLE_ACTIONS = ("start", "reuse", "restart", "restart-target", "verify")
 DEFAULT_JOBS = 4
@@ -232,6 +233,8 @@ class Session:
                 raise SandboxError("fixture_path", "a declared Compose read-only bind source is missing")
 
     def dependency_signatures(self, prepared, plan, compose_configs, restart_node):
+        self.recording_masks = {mask for _, _, settings, _, _, environment in prepared if settings
+                                for mask in self.masks(settings, environment)}
         key_path = self.directory / "reuse.key"
         runtime._artifact_path(self.directory, key_path)
         if not key_path.exists():
@@ -533,6 +536,9 @@ def _variant_info(variant):
 def capabilities(registry=None, project=None, target=None, profile=None, variant=None, compact=False):
     result = {"variantSyntax": "NODE=VARIANT", "launchJobs": {"default": DEFAULT_JOBS, "min": 1, "max": 16},
               "reuse": {"operation": "reuse", "scope": "target-only"},
+              "httpRecording": {"start": "record-start", "status": "record-status", "stop": "record-stop",
+                                "defaultSeconds": 300, "maxSeconds": 1800, "maxCases": 16,
+                                "requiresScenario": False, "includeJson": False, "reviewRequired": True},
               "restartTarget": {"variantScope": "selected-node", "groupMemberArgument": "node"},
               "cleanupJobs": {"operations": ["stop", "reset"], "backgroundWaitMaxMs": 20000,
                               "statusOperation": "data-status", "resetRequiresConfirmation": True},
@@ -846,9 +852,12 @@ def _worker(session_id):
                 with session.control():
                     session.check_cancel()
                     session.update(status="debug-ready" if "runConfiguration" in result else "ready", result=result,
-                                   planFingerprint=fingerprint, verificationRuns=can_verify)
+                                   planFingerprint=fingerprint, verificationRuns=can_verify, httpRecording=can_verify)
             if can_verify:
-                _await_verifications(session, observation, data, plan)
+                from .sandbox_recording import LiveRecorder
+
+                with LiveRecorder(session, data, plan) as recorder:
+                    _await_verifications(session, observation, data, plan, recorder)
         # Keep Podman log subprocess handles until their containers exit.
         for logger in session.loggers:
             logger.wait()
@@ -1219,10 +1228,11 @@ def _capture_run(observation, data, plan, run, pending):
             "evidence": files, "evidenceSha256": _evidence_binding(run, pending, report["verdict"], files)}
 
 
-def _await_verifications(session, observation, data, plan):
+def _await_verifications(session, observation, data, plan, recorder):
     directory = session.attempt_directory
     completed = set()
     while (manifest := runtime._session(session.directory)) and manifest.get("attempt", 1) == session.attempt:
+        recorder.poll()
         queued = []
         for run in _run_directories(directory, excluding=completed):
             try:
@@ -1793,6 +1803,10 @@ def dispatch(operation, *, scope=None, **options):
                 result = verifications(session, **options)
             elif operation == "scenario-draft":
                 result = scenario_draft(session, **options)
+            elif operation in ("record-start", "record-status", "record-stop"):
+                from .sandbox_recording import control
+
+                result = control(session, operation, **options)
             elif operation == "kafka-offsets":
                 from .kafka_offsets import capture
 
@@ -1901,6 +1915,23 @@ def argument_parser():
     draft.add_argument("--run", required=True)
     draft.add_argument("--name")
     draft.add_argument("--output", type=Path, help="write a new scenario JSON file")
+    begin_recording = sub.add_parser("record-start", help="open a temporary local HTTP recording URL on a ready sandbox")
+    begin_recording.add_argument("--session", required=True)
+    begin_recording.add_argument("--node", help="select an app within a group")
+    begin_recording.add_argument("--endpoint", default="http")
+    begin_recording.add_argument("--seconds", type=int, default=300)
+    begin_recording.add_argument("--limit", type=int, default=16)
+    begin_recording.add_argument("--include-json", action="store_true", help="save reviewed JSON request bodies for replay")
+    begin_recording.add_argument("--response-field", action="append", help="response JSON pointer to assert")
+    begin_recording.add_argument("--query-key", action="append", help="allow a query parameter in saved requests")
+    begin_recording.add_argument("--origin", help="allow a local frontend origin that calls the recording URL")
+    begin_recording.add_argument("--wait-ms", type=int, default=5000)
+    for operation in ("record-status", "record-stop"):
+        command = sub.add_parser(operation)
+        command.add_argument("--session", required=True)
+        command.add_argument("--recording", required=operation == "record-stop")
+        if operation == "record-stop":
+            command.add_argument("--wait-ms", type=int, default=10000)
     kafka = sub.add_parser("kafka-offsets", help="capture or compare log-end offsets for an owned broker")
     kafka.add_argument("--session", required=True)
     kafka.add_argument("--node", required=True)

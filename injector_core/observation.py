@@ -1,5 +1,5 @@
 """Record local dependency behavior while Injector owns the session."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler
@@ -127,6 +127,53 @@ def _scenario_inputs(scenario):
     if body is not None and len(body) > _MAX_BODY:
         raise RegistryError("HTTP scenario input exceeds 1 MiB")
     return digest, body
+
+
+def _selected_http_target(data, plan, node, endpoint):
+    nodes = {item["id"]: item for item in data["nodes"]}
+    profile = data["profiles"][plan["profile"]]
+    root = plan["targets"][0]
+    target = node if node is not None else root
+    if target != root:
+        _, group = selected_variant(nodes, profile, root)
+        if group["execution"]["type"] != "group" or target not in plan["order"]:
+            raise RegistryError("requestNode must be a member of the selected group target")
+    _, application = selected_variant(nodes, profile, target)
+    if application["execution"]["type"] not in ("process", "compose"):
+        raise RegistryError("observation needs a running process or Compose target")
+    return target, _endpoint_url(application, endpoint)
+
+
+class ResponseObservation:
+    """Replay one captured interaction and check its public HTTP contract."""
+
+    def __init__(self, scenario):
+        self.scenario = scenario
+        self.digest, self.body = _scenario_inputs(scenario)
+
+    def _route(self, data, plan):
+        self.target_node, self.target = _selected_http_target(
+            data, plan, self.scenario.get("requestNode"), self.scenario["targetEndpoint"])
+
+    def proxy(self, data, plan):
+        self._route(data, plan)
+        return nullcontext()
+
+    def capture(self, plan):
+        request = self.scenario["request"]
+        headers = (("Content-Type", "application/json"),) if self.body is not None else ()
+        try:
+            status, _, content = _exchange(self.target, request["method"], request["path"], self.body, headers)
+        except (OSError, HTTPException, ValueError) as error:
+            raise RegistryError("could not replay the recorded HTTP request") from error
+        check = _response_check("response", "response", self.scenario["expect"], status, content)
+        return validate_document({
+            "schemaVersion": 3, "scenario": self.scenario["name"], "scenarioDigest": self.digest,
+            "profile": plan["profile"], "targetNode": self.target_node,
+            "variants": {step["node"]: step["variant"] for step in plan["steps"]},
+            "coverage": "observed", "target": {"status": status, "fields": check["actual"].get("fields", {})},
+            "checks": [check],
+        }, "observation")
 
 
 class HTTPObservation:
@@ -315,11 +362,13 @@ def _record_http(project, target, profile, observation, destination, registry, e
     result = prepare(project, target, profile, emit=emit, registry=registry, observation=observation,
                      node_projects=node_projects, checkout_source=checkout_source)
     _write_artifact(destination, result, limit=MAX_OBSERVATION_BYTES)
-    captured = "events" if "events" in result else "calls"
+    captured = "events" if "events" in result else "calls" if "calls" in result else "checks"
     return {"output": str(destination), "coverage": result["coverage"], captured: len(result[captured])}
 
 
 def _observation_for(scenario):
+    if scenario["schemaVersion"] == 3:
+        return ResponseObservation(scenario)
     if scenario["schemaVersion"] == 2:
         from .trace_observation import TraceObservation
         return TraceObservation(scenario)

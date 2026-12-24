@@ -198,6 +198,26 @@ A version 2 trace scenario can be selected after the headless sandbox is running
 
 Injector validates the baseline when accepting the request and saves its exact bytes under the run directory. The response keeps the source path in `baseline` and also returns `baselineSnapshot` and `baselineSha256`. The capture uses the saved copy. If the source contents change, submit a new request ID. Existing results remain readable.
 
+## Record an app by using it
+
+Start a headless sandbox without a scenario. Once ready, open a recording for a local HTTP endpoint. Select a group member with `--node APP` or another endpoint with `--endpoint NAME` (default `http`).
+
+```sh
+python <injector>/injector.py sandbox record-start --session <id> --include-json
+python <injector>/injector.py sandbox record-status --session <id>
+python <injector>/injector.py sandbox record-stop --session <id> --recording <recording-id>
+python <injector>/injector.py sandbox verify --session <id> --scenario <reviewed-case.json> --wait-ms 10000
+```
+
+Between start and stop, open the returned `url` if the app serves the UI, or set the client's API base to that URL. Only traffic through this listener is captured. For a separate frontend, supply its exact local `--origin http://localhost:5173` and configure CORS on the app. Writes take effect immediately. Use disposable data. Stop the recording before replaying anything.
+
+Read `recordingId`, `recorded` and `skipped` from status. The listener closes after 300 seconds or 16 cases by default. Set `--seconds` up to 1800 and `--limit` up to 16. With saved cases, the result points to `suite.json` and adjacent `recorded-01.json` files under the session's recordings directory. Review paths, data, errors and expected behavior before replay. Each case stands alone. Stateful flows need fixtures and explicit assertions. Replay can repeat a write.
+
+- JSON responses and 204 yield HTTP status checks. Default assertions include up to 16 top-level booleans. Repeat `--response-field /order/status` to select scalar JSON pointers instead. Missing selections skip that exchange.
+- Omit `--include-json` to skip requests with bodies. Allow each query parameter with `--query-key NAME`. Headers and cookies pass through live and stay out of files. Filtering common credential names and known secrets is best effort. Paths and selected JSON may contain private data.
+- Use local HTTP and bounded JSON (1 MiB). Version 3 checks the public response. Add dependency or trace checks separately for internal behavior. Replays requiring authentication need a test setup.
+- MCP exposes `sandbox_record_start`, `sandbox_record_status` and `sandbox_record_stop`. A queued start needs a status read. Keep verification within the operator-approved scenario scope.
+
 ## Observe Kafka and draft scenarios
 
 Capture a Kafka checkpoint before a migration request. Capture another afterward to compare log-end offsets. Set `--record-partition` to sample commit-visible record offsets within that partition's checkpoint window. The sample includes at most `--record-limit` records and omits keys, values and headers.

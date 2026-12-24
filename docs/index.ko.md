@@ -154,6 +154,7 @@
 | [T-1380](work-items/T-1380.ko.md) | variant 전환과 마이그레이션 리허설 | 완료 | 완료 | [검증](work-items/T-1380.ko.md#검증) |
 | [T-1390](work-items/T-1390.ko.md) | Linux 프로세스 식별 안정화 | 완료 | 완료 | [검증](work-items/T-1390.ko.md#검증) |
 | [T-1400](work-items/T-1400.ko.md) | Kafka 관측과 시나리오 초안 | 완료 | 구현 | [검증](work-items/T-1400.ko.md#검증) |
+| [T-1410](work-items/T-1410.ko.md) | 앱 직접 사용을 통한 HTTP 시나리오 녹화 | 완료 | 완료 | [검증](work-items/T-1410.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

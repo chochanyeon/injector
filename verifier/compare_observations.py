@@ -47,13 +47,15 @@ def compare_observations(baseline, candidate, *, prove_fix=None):
     if baseline["schemaVersion"] != candidate["schemaVersion"]:
         return {"verdict": "INCONCLUSIVE", "reason": "observation formats differ"}
     trace = baseline["schemaVersion"] == 2
-    location = "targetNode" if trace else "edge"
+    location = "edge" if baseline["schemaVersion"] == 1 else "targetNode"
     keys = ("scenario", "scenarioDigest", "profile", "variants", location)
     if any(baseline[key] != candidate[key] for key in keys):
-        scope = "target" if trace else "edge"
+        scope = "target" if location == "targetNode" else "edge"
         return {"verdict": "INCONCLUSIVE", "reason": f"scenario, profile, variants or {scope} differ"}
     result = {location: baseline[location], "profile": baseline["profile"], "variants": baseline["variants"]}
     compared = ("coverage", "target", "events", "missingEvents") if trace else ("coverage", "target", "calls")
+    if baseline["schemaVersion"] == 3:
+        compared = ("coverage", "target")
     for name, document in (("baseline", baseline), ("candidate", candidate)):
         result[name] = {key: document[key] for key in compared}
         if trace:

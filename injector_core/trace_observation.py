@@ -71,17 +71,10 @@ class TraceObservation:
     def _route(self, data, plan):
         nodes = {node["id"]: node for node in data["nodes"]}
         profile = data["profiles"][plan["profile"]]
-        root = plan["targets"][0]
-        target = self.scenario.get("requestNode", root)
-        if target != root:
-            _, group = selected_variant(nodes, profile, root)
-            if group["execution"]["type"] != "group" or target not in plan["order"]:
-                raise RegistryError("trace requestNode must be a member of the selected group target")
-        self.target_node = target
-        _, app = selected_variant(nodes, profile, target)
-        if app["execution"]["type"] not in ("process", "compose"):
-            raise RegistryError("trace observation requires an automatically started target")
-        self.target = _endpoint_url(app, self.scenario["targetEndpoint"])
+        from .observation import _selected_http_target
+
+        self.target_node, self.target = _selected_http_target(
+            data, plan, self.scenario.get("requestNode"), self.scenario["targetEndpoint"])
         if self.trace["node"] not in plan["order"]:
             raise RegistryError("trace collector must be in the target dependency plan")
         _, collector = selected_variant(nodes, profile, self.trace["node"])

@@ -2,8 +2,39 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Local dependency observation",
   "oneOf": [{"$ref": "#/$defs/scenario"}, {"$ref": "#/$defs/observation"},
-            {"$ref": "#/$defs/traceScenario"}, {"$ref": "#/$defs/traceObservation"}, {"$ref": "#/$defs/suite"}],
+            {"$ref": "#/$defs/traceScenario"}, {"$ref": "#/$defs/traceObservation"}, {"$ref": "#/$defs/suite"},
+            {"$ref": "#/$defs/responseScenario"}, {"$ref": "#/$defs/responseObservation"}],
   "$defs": {
+    "responseScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "name", "targetEndpoint", "request", "expect"],
+      "properties": {
+        "schemaVersion": {"const": 3},
+        "name": {"$ref": "#/$defs/name"},
+        "requestNode": {"$ref": "#/$defs/name"},
+        "targetEndpoint": {"$ref": "#/$defs/name"},
+        "request": {"$ref": "#/$defs/scenario/properties/request"},
+        "expect": {"$ref": "#/$defs/expectedResponse"}
+      }
+    },
+    "responseObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "scenario", "scenarioDigest", "profile", "variants", "targetNode",
+                   "coverage", "target", "checks"],
+      "properties": {
+        "schemaVersion": {"const": 3},
+        "scenario": {"$ref": "#/$defs/name"},
+        "scenarioDigest": {"$ref": "#/$defs/observation/properties/scenarioDigest"},
+        "profile": {"$ref": "#/$defs/name"},
+        "variants": {"$ref": "#/$defs/variantSelections"},
+        "targetNode": {"$ref": "#/$defs/name"},
+        "coverage": {"enum": ["observed", "incomplete"]},
+        "target": {"$ref": "#/$defs/observation/properties/target"},
+        "checks": {"$ref": "#/$defs/observation/properties/checks"}
+      }
+    },
     "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]+$"},
     "suite": {
       "type": "object",

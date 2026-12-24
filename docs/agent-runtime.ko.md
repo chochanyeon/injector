@@ -198,6 +198,26 @@ python <injector>/injector.py sandbox restart-target --session <id> --scenario <
 
 Injector는 요청을 접수할 때 기준 기록을 검증하고 원본 바이트를 실행 폴더에 보관한다. 응답의 `baseline`은 원본 경로를 유지하고, `baselineSnapshot`과 `baselineSha256`도 반환한다. 비교에는 보관본을 사용한다. 원본 파일 내용이 바뀌면 새 요청 ID를 사용한다. 기존 결과는 계속 조회할 수 있다.
 
+## 앱을 직접 사용하며 HTTP 녹화
+
+시나리오 없이 헤드리스 샌드박스를 시작한다. 준비 완료 후 로컬 HTTP 엔드포인트에 녹화를 시작한다. 그룹의 앱은 `--node APP`으로 선택하고 기본 엔드포인트 `http`는 `--endpoint NAME`으로 바꿀 수 있다.
+
+```sh
+python <injector>/injector.py sandbox record-start --session <id> --include-json
+python <injector>/injector.py sandbox record-status --session <id>
+python <injector>/injector.py sandbox record-stop --session <id> --recording <recording-id>
+python <injector>/injector.py sandbox verify --session <id> --scenario <reviewed-case.json> --wait-ms 10000
+```
+
+녹화를 시작한 뒤 앱이 화면을 제공하면 반환된 `url`을 연다. 별도 클라이언트가 있으면 API 기본 주소를 이 URL로 바꾼다. 이 주소를 거친 요청만 녹화한다. 별도 프런트엔드는 정확한 로컬 출처를 `--origin http://localhost:5173`으로 지정하고 앱에서 CORS를 설정한다. 쓰기는 즉시 반영되므로 폐기 가능한 데이터를 쓴다. 녹화를 종료한 뒤 검토한 요청을 재실행한다.
+
+상태에서 `recordingId`, `recorded`, `skipped`를 확인한다. 기본 300초 또는 16건에 자동 종료한다. `--seconds`는 최대 1800초, `--limit`는 최대 16건이다. 저장한 요청이 있으면 결과에 세션 recordings 디렉터리의 `suite.json` 경로가 표시된다. 같은 폴더의 `recorded-01.json` 등에서 경로, 데이터, 오류 응답과 기대 동작을 검토한다. 각 사례는 독립적이다. 상태가 이어지는 흐름은 초기 데이터와 검증 조건을 따로 준비한다. 재실행하면 쓰기가 반복될 수 있다.
+
+- JSON 응답과 204의 상태 코드를 검사한다. 기본으로 최상위 불리언 필드를 최대 16개 검사한다. 원하는 스칼라 값은 `--response-field /order/status`처럼 반복 지정한다. 선택한 필드가 빠진 응답은 건너뛴다.
+- 본문이 있는 요청은 `--include-json`을 지정해야 저장한다. 쿼리 키마다 `--query-key NAME`을 지정한다. 헤더와 쿠키는 실제 요청에 전달하고 파일에서 제외한다. 일반적인 인증 키와 알려진 비밀값을 걸러도 경로와 선택한 JSON에 개인정보가 남을 수 있다.
+- 로컬 HTTP와 1 MiB 이내 JSON을 사용한다. 버전 3은 외부 응답을 검사한다. 내부 동작은 의존성 또는 trace 검증을 추가한다. 인증이 필요한 재실행에는 테스트용 인증 환경을 준비한다.
+- MCP는 `sandbox_record_start`, `sandbox_record_status`, `sandbox_record_stop`을 제공한다. 시작 결과가 queued이면 상태를 다시 조회한다. MCP 검증에는 운영자가 승인한 시나리오 범위를 적용한다.
+
 ## Kafka 관측과 시나리오 초안
 
 마이그레이션 요청 전후로 Kafka 체크포인트를 남겨 로그 끝 오프셋의 변화량을 비교한다. `--record-partition`을 지정하면 해당 파티션의 비교 구간에서 커밋된 레코드 오프셋을 표본으로 읽는다. 표본 수는 `--record-limit`으로 제한하며 키, 값과 헤더는 출력에서 제외한다.
