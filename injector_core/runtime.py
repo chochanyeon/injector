@@ -975,7 +975,7 @@ def _reuse_input_digest(path):
 
 def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose_fingerprints=None,
                injection_urls=None, run_config_path=None, sandbox=None, java_runtimes=None, node_projects=None,
-               reuse_configs=None, port_migrations=None):
+               reuse_configs=None, port_migrations=None, input_digests=None):
     profile = plan["profile"]
     nodes = {node["id"]: node for node in data["nodes"]}
     selected = [(step["node"], selected_variant(nodes, data["profiles"][profile], step["node"])[1])
@@ -1171,10 +1171,10 @@ def _preflight(data, plan, root, target, registry, *, check_hosts=False, compose
                         raise RegistryError("compose readiness requires a healthcheck")
                 elif kind not in ("external", "alias", "group"):
                     raise RegistryError("unsupported runner")
-            if reuse_configs is not None and reuse_inputs:
+            if input_digests is not None and reuse_inputs:
                 code = "reuse_input_unavailable"
                 try:
-                    reuse_configs.setdefault(node, {"service": {}})["inputDigests"] = {
+                    input_digests[node] = {
                         str(path): _reuse_input_digest(path) for path in dict.fromkeys(reuse_inputs)}
                 except OSError as error:
                     raise RegistryError("cannot read a dependency reuse input") from error
@@ -1380,17 +1380,18 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
         _verify_session_engine(previous)
         compose_fingerprints = {} if before_launch is not None else None
         reuse_configs = {} if sandbox is not None else None
+        input_digests = {} if sandbox is not None else None
         prepared, artifact, write_config, compose_environment_resets = _preflight(
             data, plan, root, target, registry, check_hosts=True, compose_fingerprints=compose_fingerprints,
             injection_urls=injection_urls, run_config_path=run_config_path, sandbox=sandbox, node_projects=node_projects,
-            reuse_configs=reuse_configs)
+            reuse_configs=reuse_configs, input_digests=input_digests)
         daemon = _compose_conflicts(prepared, previous, root, bulk=sandbox is not None)
         cancel = sandbox.check_cancel if sandbox is not None else lambda: None
         restart_node = (sandbox.state.get("restartNode", target)
                         if sandbox is not None and sandbox.state.get("launchMode") == "target" else None)
         if sandbox is not None:
             sandbox.set_engine(daemon)
-            signatures = sandbox.dependency_signatures(prepared, plan, reuse_configs, restart_node or target)
+            signatures = sandbox.dependency_signatures(prepared, plan, reuse_configs, restart_node or target, input_digests)
         retained = [item for item in prepared if item[0] != restart_node]
         if restart_node is not None:
             old = previous.get("dependencySignatures") if previous else None

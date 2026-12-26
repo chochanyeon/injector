@@ -236,7 +236,7 @@ class Session:
                 fixtures.append(fixture_directory / source)
         return fixtures
 
-    def dependency_signatures(self, prepared, plan, compose_configs, restart_node):
+    def dependency_signatures(self, prepared, plan, compose_configs, restart_node, input_digests=None):
         self.recording_masks = {mask for _, _, settings, _, _, environment in prepared if settings
                                 for mask in self.masks(settings, environment)}
         key_path = self.directory / "reuse.key"
@@ -254,7 +254,10 @@ class Session:
         result = {}
         for node, variant, settings, command, working, _ in prepared:
             resolved = None if settings is None else [settings.env, settings.jvm_arguments(), settings.spring_properties]
-            result[node] = digest([choices[node], variant, command, str(working), resolved, compose_configs.get(node)])
+            config = compose_configs.get(node)
+            if input_digests and node in input_digests:
+                config = {**(config or {"service": {}}), "inputDigests": input_digests[node]}
+            result[node] = digest([choices[node], variant, command, str(working), resolved, config])
         # A target-only edit may change values it explicitly reads through fromEnv.
         # Declared dependency settings and Compose interpolation are fingerprinted above.
         normalize = str.upper if os.name == "nt" else str

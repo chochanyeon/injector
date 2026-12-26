@@ -450,6 +450,7 @@ class HTTPObservationTests(unittest.TestCase):
         }), encoding="utf-8")
         output = self.project / "matrix-report"
         result = self.cli("verify-matrix", matrix, "--registry", registry, "--output", output)
+        self.assertTrue(result.stdout.strip(), result.stderr)
         self.assertEqual(result.returncode, 1, result.stdout or result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["verdict"], "FAIL", report)
