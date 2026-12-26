@@ -159,6 +159,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1430](work-items/T-1430.md) | Prevent misleading passes during replay | Complete | Complete | [Verification](work-items/T-1430.md#verification) |
 | [T-1440](work-items/T-1440.md) | Detect changed dependency inputs on warm restart | Complete | Complete | [Verification](work-items/T-1440.md#verification) |
 | [T-1450](work-items/T-1450.md) | Replay ordered HTTP interactions | Complete | Complete | [Verification](work-items/T-1450.md#verification) |
+| [T-1460](work-items/T-1460.md) | Correlate Kafka publication and consumption by business ID | Complete | Complete | [Verification](work-items/T-1460.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

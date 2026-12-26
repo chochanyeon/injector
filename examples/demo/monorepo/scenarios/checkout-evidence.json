@@ -28,6 +28,10 @@
     "app": "injector-shop",
     "timeoutSeconds": 15,
     "settleSeconds": 2,
+    "kafkaLinks": [
+      {"id": "order-delivery", "publisher": "orders", "consumer": "notifications",
+       "topic": "shop.orders", "field": "orderId"}
+    ],
     "eventCounts": [
       {"id": "one-publish", "match": {"service": "orders", "event": "kafka_publish"}, "count": 1},
       {"id": "one-consume", "match": {"service": "notifications", "event": "kafka_consume"}, "count": 1}

@@ -26,11 +26,12 @@ def _selector(event):
     return event["service"], event["event"], event.get("dependency")
 
 
-def _events(content, request_id, services, sql_services=()):
+def _events(content, request_id, services, sql_services=(), links=()):
     document = _parse_json(content.decode("utf-8"))
     if document["status"] != "success" or document["data"]["resultType"] != "streams":
         raise ValueError("expected Loki stream data")
     events = []
+    correlations = {rule["id"]: (Counter(), Counter()) for rule in links}
     seen = 0
     for stream in document["data"]["result"]:
         service = stream["stream"].get("service")
@@ -48,12 +49,24 @@ def _events(content, request_id, services, sql_services=()):
             if kind in _EVENT_FIELDS:
                 event = {"service": service, "event": kind, **{field: details.get(field) for field in _EVENT_FIELDS[kind]}}
                 events.append(validate_document(event, "traceEvent"))
+                if kind in ("kafka_publish", "kafka_consume"):
+                    consumer = kind == "kafka_consume"
+                    for rule in links:
+                        if event["topic"] != rule["topic"] or service != rule["consumer" if consumer else "publisher"]:
+                            continue
+                        value = details.get(rule["field"])
+                        if type(value) not in (int, str) or not 1 <= len(str(value)) <= 256:
+                            raise ValueError("Kafka correlation value unavailable")
+                        correlations[rule["id"]][consumer][value] += 1
                 if kind == "http_request" and service in sql_services:
                     events.append(validate_document({"service": service, "event": "sql_count",
                                                      "count": details.get("sqlCount")}, "traceEvent"))
                 if len(events) > _MAX_EVENTS:
                     raise ValueError("too many correlated events")
-    return sorted(events, key=lambda event: json.dumps(event, sort_keys=True))
+    events.sort(key=lambda event: json.dumps(event, sort_keys=True))
+    if links:
+        return events, correlations
+    return events
 
 
 class TraceObservation:
@@ -62,6 +75,13 @@ class TraceObservation:
         self.trace = scenario["trace"]
         self.digest, self.body = _scenario_inputs(scenario)
         self.required = list(self.trace["requiredEvents"])
+        self.links = self.trace.get("kafkaLinks", [])
+        self.link_mismatches = {}
+        for rule in self.links:
+            for role, kind in (("publisher", "kafka_publish"), ("consumer", "kafka_consume")):
+                selector = {"service": rule[role], "event": kind}
+                if selector not in self.required:
+                    self.required.append(selector)
         for check in self.trace.get("eventCounts", []):
             match = check["match"]
             if match["event"] == "sql_count" and match not in self.required:
@@ -81,7 +101,7 @@ class TraceObservation:
         self.collector = _endpoint_url(collector, self.trace["endpoint"])
         steps = {step["node"]: step for step in plan["steps"] if step["kind"] == "application"}
         self.services = set(steps)
-        selectors = self.trace["requiredEvents"] + [check["match"] for check in self.trace.get("eventCounts", [])]
+        selectors = self.required + [check["match"] for check in self.trace.get("eventCounts", [])]
         for event in selectors:
             service, _, dependency = _selector(event)
             if service not in steps or dependency is not None and dependency not in steps[service]["dependencies"]:
@@ -108,6 +128,8 @@ class TraceObservation:
         deadline = time.monotonic() + self.trace["timeoutSeconds"]
         settling = self.trace.get("settleSeconds", 0.75)
         events, stable_since, reason = [], None, "query-unavailable"
+        previous = {}
+        self.link_mismatches = {}
         while (remaining := deadline - time.monotonic()) > 0:
             try:
                 status, _, content = _exchange(self.collector, "GET", route, timeout=min(2, remaining))
@@ -117,17 +139,24 @@ class TraceObservation:
                 stable_since, reason = None, "query-unavailable"
             else:
                 try:
-                    current = _events(content, request_id, self.services, self.sql_services)
+                    parsed = _events(content, request_id, self.services, self.sql_services, self.links)
+                    current, correlations = parsed if self.links else (parsed, {})
                 except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                     stable_since, reason = None, "invalid-events"
                 else:
                     now = time.monotonic()
-                    if current != events or stable_since is None:
+                    if current != events or correlations != previous or stable_since is None:
                         stable_since = now
+                    previous = correlations
                     events = current
-                    if self._missing(events):
+                    if self._missing(events) or any(not published or not consumed
+                                                    for published, consumed in correlations.values()):
                         reason = "missing-events"
                     elif now - stable_since >= settling:
+                        for identifier, (published, consumed) in correlations.items():
+                            self.link_mismatches[identifier] = sum(
+                                published[key] != 1 or consumed[key] != 1
+                                for key in published.keys() | consumed.keys())
                         return events, None
                     else:
                         reason = "unstable-events"
@@ -135,6 +164,13 @@ class TraceObservation:
         return events, reason
 
     def _event_checks(self, events, reason):
+        for rule in self.links:
+            evidence = {"id": rule["id"], "when": "trace", "expected": {"count": 0}}
+            differences = self.link_mismatches.get(rule["id"]) if not reason else None
+            if differences is None:
+                yield {**evidence, "verdict": "INCONCLUSIVE", "reason": "trace-incomplete"}
+                continue
+            yield {**evidence, "actual": {"count": differences}, "verdict": "FAIL" if differences else "PASS"}
         counts = Counter()
         for event in events:
             counts[_selector(event)] += event.get("count", 1)

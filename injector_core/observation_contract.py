@@ -64,7 +64,10 @@ def validate_document(data, kind):
     if kind == "scenario" and trace:
         trace_options = data["trace"]
         event_checks = trace_options.get("eventCounts", [])
-        identifiers = [check["id"] for checks in (data.get("stateChecks", []), event_checks)
+        links = trace_options.get("kafkaLinks", [])
+        if len({(link["publisher"], link["consumer"], link["topic"], link["field"]) for link in links}) != len(links):
+            raise RegistryError("Kafka links must be unique")
+        identifiers = [check["id"] for checks in (data.get("stateChecks", []), event_checks, links)
                        for check in checks]
         if "response" in identifiers or len(set(identifiers)) != len(identifiers):
             raise RegistryError("scenario check IDs must be unique and cannot use 'response'")

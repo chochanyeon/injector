@@ -432,6 +432,7 @@ def _validate_fix_check(scenario, prove_fix):
     if prove_fix is not None:
         checks = {check["id"] for check in scenario.get("stateChecks", []) if check["when"] == "after"}
         checks.update(check["id"] for check in scenario.get("trace", {}).get("eventCounts", []))
+        checks.update(link["id"] for link in scenario.get("trace", {}).get("kafkaLinks", []))
         if "expect" in scenario:
             checks.add("response")
         if prove_fix not in checks:

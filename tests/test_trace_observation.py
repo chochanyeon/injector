@@ -84,9 +84,14 @@ class TraceObservationTests(unittest.TestCase):
 
     def test_independent_request_ids_and_event_order_do_not_change_the_verdict(self):
         scenario = read_document(DEMO / "scenarios" / "checkout-trace.json", "scenario")
+        scenario["trace"]["settleSeconds"] = 1
+        contract = read_document(DEMO / "scenarios" / "checkout-evidence.json", "scenario")
+        scenario["trace"]["kafkaLinks"] = contract["trace"]["kafkaLinks"]
+        validate_document(scenario, "scenario")
         data, plan = select_plan(DEMO, "storefront", "mock")
 
-        def capture(*, reverse=False, omit_consumer=False):
+        def capture(*, reverse=False, omit_consumer=False, mismatch=False, duplicate=False, omit_key=False,
+                    topic="shop.orders"):
             observation = TraceObservation(scenario)
             observation._route(data, plan)
             request_id = None
@@ -106,13 +111,17 @@ class TraceObservationTests(unittest.TestCase):
                     if omit_consumer and event == "kafka_consume":
                         continue
                     details = ({"method": "GET", "path": "/sample", "status": 200}
-                               if event.startswith("http_") else {"topic": "shop.orders"})
+                               if event.startswith("http_") else {"topic": topic})
                     if "dependency" in expected:
                         details["dependency"] = expected["dependency"]
+                    if event.startswith("kafka_") and not omit_key:
+                        details["orderId"] = "wrong-id" if mismatch and event == "kafka_consume" else request_id
                     details["privateField"] = "must stay out of the recording"
                     line = {"event": event, "requestId": request_id, "details": details}
                     streams.append({"stream": {"service": service}, "values": [
                         ["123", json.dumps(line)], ["124", json.dumps({**line, "requestId": "other-request"})]]})
+                    if duplicate and event == "kafka_consume":
+                        streams[-1]["values"].append(["125", json.dumps(line)])
                 return 200, [], json.dumps({"status": "success",
                                             "data": {"resultType": "streams", "result": streams}}).encode()
 
@@ -133,6 +142,20 @@ class TraceObservationTests(unittest.TestCase):
         self.assertNotEqual(before_id, after_id)
         self.assertEqual(len(before["events"]), len(scenario["trace"]["requiredEvents"]))
         self.assertEqual(compare_observations(before, after)["verdict"], "PASS")
+        for options, count in (({"mismatch": True}, 2), ({"duplicate": True}, 1)):
+            failed, _ = capture(**options)
+            self.assertEqual(failed["checks"][0]["actual"], {"count": count})
+            self.assertEqual(compare_observations(failed, failed)["verdict"], "FAIL")
+            self.assertEqual(compare_observations(failed, before, prove_fix="order-delivery")["verdict"], "PASS")
+            self.assertNotIn("wrong-id", json.dumps(failed))
+        unlinked, _ = capture(omit_key=True)
+        self.assertEqual(compare_observations(unlinked, unlinked)["verdict"], "INCONCLUSIVE")
+        unrelated, _ = capture(topic="other.orders")
+        self.assertEqual(compare_observations(unrelated, unrelated)["verdict"], "INCONCLUSIVE")
+        repeated = json.loads(json.dumps(scenario))
+        repeated["trace"]["kafkaLinks"].append(dict(repeated["trace"]["kafkaLinks"][0]))
+        with self.assertRaisesRegex(RegistryError, "unique"):
+            validate_document(repeated, "scenario")
 
         after["events"].append(after["events"][0])
         self.assertEqual(compare_observations(before, after)["verdict"], "FAIL")
@@ -148,6 +171,7 @@ class TraceObservationTests(unittest.TestCase):
         observation._route(data, plan)
 
         def capture(initial_stock=10, final_stock=8, *, delivery_unavailable=False, extra_publish=False, trace_reason=None):
+            observation.link_mismatches = {"order-delivery": 0}
             checkout_sent = False
             delivery_reads = 0
             now = 0
