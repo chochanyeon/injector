@@ -226,6 +226,28 @@ python <injector>/injector.py sandbox verify --session <id> --scenario <reviewed
 - 로컬 HTTP와 1 MiB 이내 JSON을 사용한다. 버전 3은 외부 응답을 검사한다. 내부 동작은 의존성 또는 trace 검증을 추가한다. 인증이 필요한 재실행에는 테스트용 인증 환경을 준비한다.
 - MCP는 `sandbox_record_start`, `sandbox_record_status`, `sandbox_record_stop`을 제공한다. 시작 결과가 queued이면 상태를 다시 조회한다. MCP 검증에는 운영자가 승인한 시나리오 범위를 적용한다.
 
+## 순차 HTTP 재실행
+
+폐기 가능한 데이터로 `python injector.py sandbox record-start --session <id> --sequence --include-json --header X-VDC`를 실행한다. MCP는 `sandbox_record_start(sequence=true, include_json=true, headers=["x-vdc"], session=...)`를 사용한다. 앞 요청이 끝난 뒤 다음 요청을 보낸다. 동시 녹화 요청은 409를 받는다. 쓰기는 즉시 반영된다. 종료 후 `writeCases`, `statusOnlyCases`, `skipped`를 검토한다. 건너뛴 요청이 있으면 흐름을 내보내지 않는다. 성공하면 묶음은 `flow.json`을 한 번 실행한다. 개별 파일까지 재실행하면 쓰기가 중복될 수 있다.
+
+하나의 엔드포인트에서 이전 요청을 `setup`에 넣고 마지막 요청까지 총 16건을 실행한다. 각 단계의 상태와 선택한 필드를 검사하며 실패 시 중단한다. 마지막 응답에 안정적인 업무 필드를 선택하고 각 단계의 `expect`를 검토한다. 선택 가능한 헤더는 accept-language, x-vdc, x-tenant-id, x-locale, x-region, x-market이다. 인증은 테스트 환경에서 제공한다.
+
+녹화 파일에는 사용 당시 값이 저장된다. 새로 생성한 ID를 쓰려면 검토 시 후속 요청에 아래처럼 바인딩을 지정한다. 단계 번호는 1부터 시작한다. 첫 응답의 `/id`를 경로 두 번째 구간과 요청 본문에 동시에 사용한다.
+
+```json
+{
+  "method": "PATCH",
+  "path": "/orders/{value}",
+  "json": {"orderId": "{value}"},
+  "bindings": {
+    "/path/2": {"step": 1, "field": "/id"},
+    "/json/orderId": {"step": 1, "field": "/id"}
+  }
+}
+```
+
+앞선 응답의 JSON 포인터에서 정수 또는 비어 있지 않은 문자열을 읽는다. 경로에는 한 구간에 들어가는 ID만 쓴다. 실행마다 해당 실행의 응답을 읽는다. 바인딩 값은 검증 필드로 선택할 때 증거에 남는다. 검토한 파일을 `sandbox verify --session <id> --scenario <flow.json> --wait-ms 15000`으로 실행한다.
+
 ## Kafka 관측과 시나리오 초안
 
 마이그레이션 요청 전후로 Kafka 체크포인트를 남겨 로그 끝 오프셋의 변화량을 비교한다. `--record-partition`을 지정하면 해당 파티션의 비교 구간에서 커밋된 레코드 오프셋을 표본으로 읽는다. 표본 수는 `--record-limit`으로 제한하며 키, 값과 헤더는 출력에서 제외한다.

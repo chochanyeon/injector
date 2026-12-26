@@ -59,7 +59,10 @@ def compare_observations(baseline, candidate, *, prove_fix=None):
     compared = ("coverage", "target", "events", "missingEvents") if trace else ("coverage", "target", "calls")
     if baseline["schemaVersion"] == 3:
         compared = ("coverage", "target")
-        result["checked"] = ["status", *sorted(baseline["checks"][0]["expected"].get("fields", {}))]
+        result["checked"] = ["status", *sorted(baseline["checks"][-1]["expected"].get("fields", {}))]
+        if len(baseline["checks"]) > 1:
+            result["stepFields"] = {item["id"]: sorted(item["expected"].get("fields", {}))
+                                    for item in baseline["checks"]}
         result["unchecked"] = ["other response fields", "dependency calls", "state changes", "events"]
     for name, document in (("baseline", baseline), ("candidate", candidate)):
         result[name] = {key: document[key] for key in compared}
@@ -83,7 +86,7 @@ def compare_observations(baseline, candidate, *, prove_fix=None):
         return {**result, "verdict": "INCONCLUSIVE", "reason": "at least one behavior check could not be confirmed"}
     changes = list(_differences({key: result["baseline"][key] for key in compared},
                                 {key: result["candidate"][key] for key in compared}))
-    if baseline["schemaVersion"] == 3 and not changes and not baseline["checks"][0]["expected"].get("fields"):
+    if baseline["schemaVersion"] == 3 and not changes and not baseline["checks"][-1]["expected"].get("fields"):
         return {**result, "verdict": "INCONCLUSIVE",
                 "reason": "only HTTP status was checked; select response fields for replay"}
     return {**result, "verdict": "FAIL" if changes else "PASS", "changes": changes[:50],

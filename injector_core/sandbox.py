@@ -1948,6 +1948,8 @@ def argument_parser():
     draft.add_argument("--output", type=Path, help="write a new scenario JSON file")
     begin_recording = sub.add_parser("record-start", help="open a temporary local HTTP recording URL on a ready sandbox")
     begin_recording.add_argument("--session", required=True)
+    begin_recording.add_argument("--sequence", action="store_true", help="export one ordered replay for sequential requests")
+    begin_recording.add_argument("--header", action="append", help="retain a reviewed business header, e.g. x-vdc")
     begin_recording.add_argument("--node", help="select an app within a group")
     begin_recording.add_argument("--endpoint", default="http")
     begin_recording.add_argument("--seconds", type=int, default=300)

@@ -240,11 +240,13 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
     async def sandbox_record_start(session: str, node: str | None = None, endpoint: str = "http",
                                    seconds: int = 300, limit: int = 16, include_json: bool = False,
                                    query_keys: list[str] | None = None, response_fields: list[str] | None = None,
-                                   origin: str | None = None) -> dict[str, Any]:
-        """Open a temporary loopback URL for manual interactions. Use test data. Enable include_json for request bodies."""
+                                   origin: str | None = None, sequence: bool = False,
+                                   headers: list[str] | None = None) -> dict[str, Any]:
+        """Record test traffic. Use sequence for ordered replay and headers for selected business values like x-vdc."""
         return await asyncio.to_thread(call, "record-start", session=session, node=node, endpoint=endpoint,
                                        seconds=seconds, limit=limit, include_json=include_json,
-                                       query_key=query_keys, response_field=response_fields, origin=origin)
+                                       query_key=query_keys, response_field=response_fields, origin=origin,
+                                       sequence=sequence, header=headers)
 
     @server.tool()
     async def sandbox_record_stop(session: str, recording: str, wait_ms: int = 10000) -> dict[str, Any]:

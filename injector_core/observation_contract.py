@@ -22,6 +22,29 @@ def response_matches(expected, actual):
             and all(type(fields[key]) is type(value) and fields[key] == value for key, value in wanted.items()))
 
 
+def _binding_slot(request, pointer):
+    tokens = [item.replace("~1", "/").replace("~0", "~") for item in pointer[1:].split("/")]
+    if tokens[0] == "path" and len(tokens) == 2:
+        parent = request["path"].partition("?")[0].split("/")
+    elif tokens[0] == "json":
+        parent = request
+    else:
+        raise RegistryError("bind a JSON value or a path segment")
+    try:
+        for token in tokens[:-1] if tokens[0] == "json" else ():
+            parent = parent[int(token)] if isinstance(parent, list) and token.isdecimal() else parent[token]
+        key = tokens[-1]
+        if isinstance(parent, list):
+            if not key.isascii() or not key.isdecimal() or str(int(key)) != key or tokens[0] == "path" and key == "0":
+                raise ValueError
+            key = int(key)
+        if not isinstance(parent, (list, dict)) or parent[key] != "{value}":
+            raise ValueError
+    except (ValueError, TypeError, IndexError, KeyError, OverflowError) as error:
+        raise RegistryError("binding destination must select a {value} placeholder") from error
+    return parent, key
+
+
 def validate_document(data, kind):
     trace = isinstance(data, dict) and data.get("schemaVersion") == 2
     response = isinstance(data, dict) and data.get("schemaVersion") == 3
@@ -31,6 +54,13 @@ def validate_document(data, kind):
     if error:
         location = "/".join(map(str, error.path)) or "document"
         raise RegistryError(f"invalid {_document_name(kind)} at {location}")
+    if kind == "scenario" and response:
+        for index, step in enumerate([*data.get("setup", []), data]):
+            request = step["request"]
+            for pointer, source in request.get("bindings", {}).items():
+                if type(source["step"]) is not int or source["step"] > index:
+                    raise RegistryError("a binding must reference an earlier step")
+                _binding_slot(request, pointer)
     if kind == "scenario" and trace:
         trace_options = data["trace"]
         event_checks = trace_options.get("eventCounts", [])
@@ -76,7 +106,16 @@ def validate_document(data, kind):
         elif response:
             if data["targetNode"] not in data["variants"]:
                 raise RegistryError("HTTP target is outside the selected variants")
-            check = data["checks"][0]
+            checks = data["checks"]
+            order = [f"setup-{index}" for index in range(1, len(checks))] + ["response"]
+            if checks[-1]["id"] != "response":
+                order[-1] = f"setup-{len(checks)}"
+                if checks[-1]["verdict"] == "PASS":
+                    raise RegistryError("missing final replay check")
+            if ([check["id"] for check in checks] != order
+                    or any(check["verdict"] != "PASS" for check in checks[:-1])):
+                raise RegistryError("invalid replay step order")
+            check = checks[-1]
             actual = check.get("actual")
             if actual is not None and not response_matches(data["target"], actual):
                 raise RegistryError("HTTP check differs from the recorded target response")

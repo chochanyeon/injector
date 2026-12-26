@@ -5,6 +5,28 @@
             {"$ref": "#/$defs/traceScenario"}, {"$ref": "#/$defs/traceObservation"}, {"$ref": "#/$defs/suite"},
             {"$ref": "#/$defs/responseScenario"}, {"$ref": "#/$defs/responseObservation"}],
   "$defs": {
+    "replayRequest": {
+      "type": "object", "additionalProperties": false, "required": ["method", "path"],
+      "properties": {
+        "method": {"$ref": "#/$defs/method"}, "path": {"$ref": "#/$defs/path"}, "json": true,
+        "headers": {
+          "type": "object", "minProperties": 1, "maxProperties": 6,
+          "propertyNames": {"enum": ["accept-language", "x-vdc", "x-tenant-id", "x-locale", "x-region", "x-market"]},
+          "additionalProperties": {"type": "string", "pattern": "^[ -~]{1,256}$"}
+        },
+        "bindings": {
+          "type": "object", "minProperties": 1, "maxProperties": 16,
+          "propertyNames": {"$ref": "#/$defs/pointer"},
+          "additionalProperties": {
+            "type": "object", "additionalProperties": false, "required": ["step", "field"],
+            "properties": {
+              "step": {"type": "integer", "minimum": 1, "maximum": 15},
+              "field": {"$ref": "#/$defs/pointer"}
+            }
+          }
+        }
+      }
+    },
     "responseScenario": {
       "type": "object",
       "additionalProperties": false,
@@ -14,7 +36,11 @@
         "name": {"$ref": "#/$defs/name"},
         "requestNode": {"$ref": "#/$defs/name"},
         "targetEndpoint": {"$ref": "#/$defs/name"},
-        "request": {"$ref": "#/$defs/scenario/properties/request"},
+        "setup": {"type": "array", "minItems": 1, "maxItems": 15, "items": {
+          "type": "object", "additionalProperties": false, "required": ["request", "expect"],
+          "properties": {"request": {"$ref": "#/$defs/replayRequest"}, "expect": {"$ref": "#/$defs/expectedResponse"}}
+        }},
+        "request": {"$ref": "#/$defs/replayRequest"},
         "expect": {"$ref": "#/$defs/expectedResponse"}
       }
     },
@@ -32,7 +58,11 @@
         "targetNode": {"$ref": "#/$defs/name"},
         "coverage": {"enum": ["observed", "incomplete"]},
         "target": {"$ref": "#/$defs/observation/properties/target"},
-        "checks": {"$ref": "#/$defs/observation/properties/checks"}
+        "checks": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
+          "allOf": [{"$ref": "#/$defs/checkEvidence"}, {
+            "properties": {"id": {"pattern": "^(response|setup-([1-9]|1[0-5]))$"}, "when": {"const": "response"}}
+          }]
+        }}
       }
     },
     "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]+$"},

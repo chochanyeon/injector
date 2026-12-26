@@ -11,7 +11,7 @@ from uuid import uuid4
 from . import runtime, sandbox
 from .loopback import LoopbackHTTPServer
 from .observation import _MAX_BODY, _filtered, _project_fields, _scenario_inputs, _selected_http_target
-from .observation_contract import validate_document
+from .observation_contract import _SCHEMA, validate_document
 from .registry import RegistryError, _parse_json
 from .resolution import _SECRET_NAME
 
@@ -76,10 +76,15 @@ def _status(session, identifier):
 
 
 def control(session, action, *, recording=None, node=None, endpoint="http", seconds=300, limit=16,
-            include_json=False, query_key=None, response_field=None, origin=None, wait_ms=5000):
+            include_json=False, query_key=None, response_field=None, origin=None, wait_ms=5000,
+            sequence=False, header=None):
     sandbox._validate_wait(wait_ms)
     if action == "record-start":
         query, fields = query_key or [], response_field or []
+        allowed = _SCHEMA["$defs"]["replayRequest"]["properties"]["headers"]["propertyNames"]["enum"]
+        if (type(sequence) is not bool or header is not None and
+                (not isinstance(header, list) or any(not isinstance(key, str) or key.lower() not in allowed for key in header))):
+            raise sandbox.SandboxError("invalid_recording", "select business headers from " + ", ".join(allowed))
         if (type(seconds) is not int or not 1 <= seconds <= 1800 or type(limit) is not int or not 1 <= limit <= 16
                 or type(include_json) is not bool or not isinstance(query, list) or not isinstance(fields, list)
                 or len(query) > 16 or len(fields) > 16 or not isinstance(endpoint, str)
@@ -113,6 +118,7 @@ def control(session, action, *, recording=None, node=None, endpoint="http", seco
                                                        "status": "queued", "directory": str(directory)})
             sandbox._write(fresh.attempt_directory / "http-recorder.json", {
                 "recordingId": recording, "node": node, "endpoint": endpoint, "seconds": seconds,
+                "sequence": sequence, "headers": sorted({key.lower() for key in header or []}),
                 "limit": limit, "includeJson": include_json, "queryKeys": query, "responseFields": fields, "origin": origin,
             })
     elif action == "record-stop":
@@ -137,6 +143,16 @@ def _handler(recorder):
             pass
 
         def relay(self):
+            if recorder.options.get("sequence") and self.command not in ("HEAD", "OPTIONS"):
+                if not recorder.sequence_lock.acquire(blocking=False):
+                    return self.send_error(409, "wait for the previous recorded response")
+                try:
+                    return self.forward()
+                finally:
+                    recorder.sequence_lock.release()
+            return self.forward()
+
+        def forward(self):
             host = f"127.0.0.1:{self.server.server_port}"
             origin = self.headers.get("Origin")
             if (self.headers.get_all("Host") != [host] or len(self.headers.get_all("Origin", [])) > 1
@@ -172,7 +188,8 @@ def _handler(recorder):
                 with client.getresponse() as reply:
                     content = reply.read(_MAX_BODY + 1)
                     if self.command not in ("HEAD", "OPTIONS"):
-                        recorder.record(self.command, self.path, self.headers.get_content_type(), body, reply, content)
+                        recorder.record(self.command, self.path, self.headers.get_content_type(), body, reply, content,
+                                        self.headers)
                     self.send_response_only(reply.status)
                     responded = True
                     self.close_connection = True
@@ -206,6 +223,7 @@ class LiveRecorder:
         self.control_path = session.attempt_directory / "http-recorder.json"
         self.modified = None
         self.lock = Lock()
+        self.sequence_lock = Lock()
 
     def __enter__(self):
         return self
@@ -223,6 +241,8 @@ class LiveRecorder:
                 and manifest and manifest.get("attempt", 1) == current.attempt and manifest["id"] == current.id)
 
     def persist(self, status, **extra):
+        extra.update(statusOnlyCases=self.status_only, writeCases=self.writes,
+                     sequence=self.options.get("sequence", False))
         sandbox._write(self.folder / "status.json", {"status": status, "recordingId": self.identifier,
                        "attempt": self.session.attempt, "directory": str(self.folder),
                        "recorded": len(self.cases), "skipped": dict(self.skipped), "reviewRequired": True, **extra})
@@ -246,6 +266,9 @@ class LiveRecorder:
         self.identifier = options["recordingId"]
         self.folder = _directory(self.session, self.identifier)
         self.cases, self.skipped = [], Counter()
+        self.status_only = []
+        self.writes = []
+        self.steps = []
         try:
             self.node, self.upstream = _selected_http_target(self.data, self.plan, options["node"], options["endpoint"])
             self.deadline = time.monotonic() + options["seconds"]
@@ -269,12 +292,24 @@ class LiveRecorder:
         self.server.server_close()
         self.server = None
         summary = {}
+        if self.options.get("sequence") and self.skipped:
+            self.persist("failed", error={"code": "recording_sequence_incomplete",
+                                          "message": "review skipped requests before replaying a flow"})
+            return
         if self.cases:
             suite = {"schemaVersion": 1, "name": "recorded", "target": self.plan["targets"][0],
                      "profile": self.plan["profile"], "cases": self.cases}
             if overrides := sandbox._effective_input(self.session.state)["variants"]:
                 suite["variantOverrides"] = overrides
             try:
+                if self.steps:
+                    sequence = {**self.steps[-1], "name": "recorded-flow"}
+                    if len(self.steps) > 1:
+                        sequence["setup"] = [{"request": item["request"], "expect": item["expect"]}
+                                             for item in self.steps[:-1]]
+                    sandbox._write(self.folder / "flow.json", validate_document(sequence, "scenario"))
+                    suite["cases"] = [{"scenario": "flow.json"}]
+                    summary["flow"] = str(self.folder / "flow.json")
                 sandbox._write(self.folder / "suite.json", validate_document(suite, "suite"))
             except (OSError, RegistryError):
                 self.persist("failed", error={"code": "recording_export_failed",
@@ -283,15 +318,21 @@ class LiveRecorder:
             summary["suite"] = str(self.folder / "suite.json")
         self.persist("complete", **summary)
 
-    def record(self, method, path, content_type, body, reply, content):
+    def record(self, method, path, content_type, body, reply, content, headers):
         with self.lock:
             if len(self.cases) >= self.options["limit"]:
                 return
             try:
-                document = self._draft(method, path, content_type, body, reply, content)
+                document = self._draft(method, path, content_type, body, reply, content, headers)
                 filename = document["name"] + ".json"
                 sandbox._write(self.folder / filename, document)
                 self.cases.append({"scenario": filename})
+                if not document["expect"]["fields"]:
+                    self.status_only.append(filename)
+                if method not in ("GET", "HEAD", "OPTIONS"):
+                    self.writes.append(filename)
+                if self.options.get("sequence"):
+                    self.steps.append(document)
             except _Skip as reason:
                 self.skipped[str(reason)] += 1
             except OSError:
@@ -304,12 +345,18 @@ class LiveRecorder:
                 # The upstream may have committed a write. Preserve its response.
                 self.skipped["status_write_failed"] += 1
 
-    def _draft(self, method, path, content_type, body, reply, content):
+    def _draft(self, method, path, content_type, body, reply, content, headers=None):
         parsed = urlsplit(path)
         if parsed.query and any(key not in self.options["queryKeys"] for key, _ in parse_qsl(
                 parsed.query, keep_blank_values=True, strict_parsing=True, max_num_fields=32)):
             raise _Skip("query_not_selected")
         request = {"method": method, "path": path}
+        for key in self.options.get("headers", []):
+            values = headers.get_all(key, [])
+            if len(values) > 1:
+                raise _Skip("duplicate_header")
+            if values:
+                request.setdefault("headers", {})[key] = values[0]
         if body:
             if not self.options["includeJson"]:
                 raise _Skip("request_body_disabled")

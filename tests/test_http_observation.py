@@ -35,6 +35,45 @@ def artifact(coverage="observed"):
 
 
 class HTTPObservationTests(unittest.TestCase):
+    def test_order_flow_uses_live_ids_and_stops_after_a_failed_check(self):
+        from injector_core.observation import ResponseObservation
+        from injector_core.observation_contract import validate_document
+
+        link = {"step": 1, "field": "/id"}
+        creation = {"request": {"method": "POST", "path": "/orders", "json": {"product": "sample"}},
+                    "expect": {"status": 201, "fields": {"/accepted": True}}}
+        flow = {"schemaVersion": 3, "name": "follow-order", "targetEndpoint": "http", "setup": [creation],
+                "request": {"method": "PATCH", "path": "/orders/{value}?mode=test", "json": {"items": ["{value}"]},
+                            "headers": {"x-vdc": "global"}, "bindings": {"/path/2": link, "/json/items/0": link}},
+                "expect": {"status": 200, "fields": {"/updated": True}}}
+        observation = ResponseObservation(validate_document(flow, "scenario"))
+        observation.target_node, observation.target = "orders", None
+        plan = {"profile": "local", "steps": [{"node": "orders", "variant": "local"}]}
+        for identifier in (123, "test-456"):
+            created = json.dumps({"id": identifier, "accepted": True}).encode()
+            with patch("injector_core.observation._exchange", side_effect=[
+                    (201, [], created), (200, [], b'{"updated":true}')]) as exchange:
+                captured = observation.capture(plan)
+                self.assertEqual(compare_observations(captured, captured)["verdict"], "PASS")
+                _, _, path, body, headers = exchange.call_args.args
+                self.assertEqual(path, f"/orders/{identifier}?mode=test")
+                self.assertEqual(json.loads(body), {"items": [identifier]})
+                self.assertIn(("x-vdc", "global"), headers)
+                self.assertNotIn(str(identifier), json.dumps(captured["checks"]))
+        with patch("injector_core.observation._exchange", return_value=(409, [], b"{}")) as exchange:
+            failed = observation.capture(plan)
+            self.assertEqual(compare_observations(failed, failed)["verdict"], "FAIL")
+            self.assertEqual(exchange.call_count, 1)
+        for body in (b'{"accepted":true}', b'{"accepted":true,"id":"../orders"}'):
+            with patch("injector_core.observation._exchange", return_value=(201, [], body)) as exchange:
+                with self.assertRaises(RegistryError):
+                    observation.capture(plan)
+                self.assertEqual(exchange.call_count, 1)
+        for change in ({"headers": {"authorization": "anything"}}, {"headers": {"x-vdc": "bad\r\n"}},
+                       {"bindings": {"/path/2": {"step": 2, "field": "/id"}}}):
+            with self.assertRaises(RegistryError):
+                validate_document({**flow, "request": {**flow["request"], **change}}, "scenario")
+
     def test_recorder_filters_decoded_values(self):
         from email.message import Message
         from types import SimpleNamespace
@@ -117,6 +156,8 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual(duplicate["error"]["code"], "recording_active", duplicate)
             url = recording["url"].rstrip("/") + "/orders"
             client = build_opener(ProxyHandler({}))
+            denied = dispatch("record-start", session=session, header=["authorization"])
+            self.assertEqual(denied["error"]["code"], "invalid_recording")
             with self.assertRaises(HTTPError) as rejected:
                 client.open(Request(url, headers={"Origin": "https://unapproved.test"}))
             self.assertEqual(rejected.exception.code, 403)
@@ -168,6 +209,23 @@ class HTTPObservationTests(unittest.TestCase):
             self.assertEqual(empty["skipped"], {"request_body_disabled": 1, "query_not_selected": 1})
             self.assertNotIn("suite", empty)
             self.assertFalse(list(Path(empty["directory"]).glob("recorded-*.json")))
+            flow = dispatch("record-start", session=session, sequence=True, include_json=True, header=["X-VDC"])
+            for product in ("apple", "orange"):
+                request = Request(flow["url"].rstrip("/") + "/orders", data=json.dumps({"product": product}).encode(),
+                                  headers={"Content-Type": "application/json", "X-VDC": "global"})
+                with client.open(request, timeout=8) as response:
+                    self.assertEqual(response.status, 201)
+            saved = dispatch("record-stop", session=session, recording=flow["recordingId"])
+            chain = read_document(Path(saved["flow"]), "scenario")
+            self.assertEqual(saved["writeCases"], ["recorded-01.json", "recorded-02.json"])
+            self.assertEqual(saved["statusOnlyCases"], [])
+            self.assertEqual(chain["setup"][0]["request"]["json"], {"product": "apple"})
+            self.assertEqual(chain["request"]["json"], {"product": "orange"})
+            self.assertEqual(chain["request"]["headers"], {"x-vdc": "global"})
+            replay = dispatch("verify", session=session, scenario=saved["flow"], wait_ms=15000)
+            self.assertEqual(replay["verdict"], "PASS", replay)
+            checks = read_document(Path(replay["observation"]), "observation")["checks"]
+            self.assertEqual([entry["id"] for entry in checks], ["setup-1", "response"])
             blocked_export = dispatch("record-start", session=session, include_json=True)
             (Path(blocked_export["directory"]) / "suite.json").mkdir()
             request = Request(blocked_export["url"].rstrip("/") + "/orders", data=b'{"product":"fixture"}',

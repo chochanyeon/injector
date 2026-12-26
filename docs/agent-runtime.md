@@ -226,6 +226,28 @@ Inspect `checked` and `unchecked` in the comparison report. Version 3 returns `I
 - Use local HTTP and bounded JSON (1 MiB). Version 3 checks the public response. Add dependency or trace checks separately for internal behavior. Replays requiring authentication need a test setup.
 - MCP exposes `sandbox_record_start`, `sandbox_record_status` and `sandbox_record_stop`. A queued start needs a status read. Keep verification within the operator-approved scenario scope.
 
+## Ordered HTTP replay
+
+Use disposable test data. Run `python injector.py sandbox record-start --session <id> --sequence --include-json --header X-VDC`. In MCP choose `sandbox_record_start(sequence=true, include_json=true, headers=["x-vdc"], session=...)`. Complete one request before sending the next. Concurrent recorded requests receive 409. The proxy forwards writes immediately. Stop capture and review `writeCases`, `statusOnlyCases` and `skipped`. A skipped exchange blocks sequence export. If successful, the suite runs `flow.json` once. Replaying individual files too can duplicate writes.
+
+The flow holds earlier requests in `setup` followed by the final request, with up to 16 total interactions against one endpoint. Each step checks its own status and selected fields, stopping on failure. Select stable business fields on the final response. Review each step's `expect` before replay. The header allowlist contains accept-language, x-vdc, x-tenant-id, x-locale, x-region and x-market. Supply test authentication through the fixture.
+
+Review generated values before sharing. To reuse the ID from the first response, edit the following request in the flow. Step numbers start at 1. The example uses the same live ID twice.
+
+```json
+{
+  "method": "PATCH",
+  "path": "/orders/{value}",
+  "json": {"orderId": "{value}"},
+  "bindings": {
+    "/path/2": {"step": 1, "field": "/id"},
+    "/json/orderId": {"step": 1, "field": "/id"}
+  }
+}
+```
+
+The recorder saves literals. Reviewers assign bindings explicitly. Use an earlier JSON pointer yielding an integer or a nonempty string. Path IDs occupy one segment. Each replay reads its own responses. Bound values appear in evidence only when selected for assertions. Replay the reviewed file with `sandbox verify --session <id> --scenario <flow.json> --wait-ms 15000`.
+
 ## Observe Kafka and draft scenarios
 
 Capture a Kafka checkpoint before a migration request. Capture another afterward to compare log-end offsets. Set `--record-partition` to sample commit-visible record offsets within that partition's checkpoint window. The sample includes at most `--record-limit` records and omits keys, values and headers.

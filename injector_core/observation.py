@@ -1,5 +1,6 @@
 """Record local dependency behavior while Injector owns the session."""
 from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler
@@ -11,6 +12,7 @@ import threading
 from urllib.parse import parse_qsl, urlsplit
 
 from .loopback import LoopbackHTTPServer
+from .observation_contract import _binding_slot
 from .observation_contract import MAX_OBSERVATION_BYTES, read_document, response_matches, validate_document
 from .registry import RegistryError, _parse_json
 from .resolution import _address_value, selected_variant
@@ -143,12 +145,40 @@ def _selected_http_target(data, plan, node, endpoint):
     return target, _endpoint_url(application, endpoint)
 
 
+def _bound_request(template, responses):
+    if "bindings" not in template:
+        return template
+    request = deepcopy(template)
+    for pointer, source in request.pop("bindings").items():
+        field = source["field"]
+        values = _project_fields(responses[source["step"] - 1], [field])
+        value = values.get(field)
+        if type(value) not in (str, int) or value == "":
+            raise RegistryError("replay requires a nonempty string or integer from an earlier response")
+        parent, key = _binding_slot(request, pointer)
+        if pointer.startswith("/path/"):
+            segment = str(value)
+            if (not segment.isascii() or len(segment) > 256 or segment in (".", "..")
+                    or not all(char.isalnum() or char in "-._~" for char in segment)):
+                raise RegistryError("replay ID must fit a single path segment")
+            parent[key] = segment
+            suffix = request["path"].partition("?")
+            request["path"] = "/".join(parent) + suffix[1] + suffix[2]
+            if len(request["path"]) > 2048:
+                raise RegistryError("bound path exceeds 2048 characters")
+        else:
+            parent[key] = value
+    return request
+
+
 class ResponseObservation:
-    """Replay one captured interaction and check its public HTTP contract."""
+    """Replay ordered interactions within a single target session."""
 
     def __init__(self, scenario):
         self.scenario = scenario
-        self.digest, self.body = _scenario_inputs(scenario)
+        self.digest, _ = _scenario_inputs(scenario)
+        for step in scenario.get("setup", []):
+            _scenario_inputs(step)
 
     def _route(self, data, plan):
         self.target_node, self.target = _selected_http_target(
@@ -159,19 +189,29 @@ class ResponseObservation:
         return nullcontext()
 
     def capture(self, plan):
-        request = self.scenario["request"]
-        headers = (("Content-Type", "application/json"),) if self.body is not None else ()
-        try:
-            status, _, content = _exchange(self.target, request["method"], request["path"], self.body, headers)
-        except (OSError, HTTPException, ValueError) as error:
-            raise RegistryError("could not replay the recorded HTTP request") from error
-        check = _response_check("response", "response", self.scenario["expect"], status, content)
+        checks, responses = [], []
+        for number, step in enumerate([*self.scenario.get("setup", []), self.scenario], 1):
+            request = _bound_request(step["request"], responses)
+            _, body = _scenario_inputs({"request": request})
+            headers = list(request.get("headers", {}).items())
+            if body is not None:
+                headers.append(("Content-Type", "application/json"))
+            try:
+                status, _, content = _exchange(self.target, request["method"], request["path"], body, headers)
+            except (OSError, HTTPException, ValueError) as error:
+                raise RegistryError(f"could not replay HTTP step {number}") from error
+            identifier = "response" if step is self.scenario else f"setup-{number}"
+            check = _response_check(identifier, "response", step["expect"], status, content)
+            checks.append(check)
+            if check["verdict"] != "PASS":
+                break
+            responses.append(content)
         return validate_document({
             "schemaVersion": 3, "scenario": self.scenario["name"], "scenarioDigest": self.digest,
             "profile": plan["profile"], "targetNode": self.target_node,
             "variants": {step["node"]: step["variant"] for step in plan["steps"]},
             "coverage": "observed", "target": {"status": status, "fields": check["actual"].get("fields", {})},
-            "checks": [check],
+            "checks": checks,
         }, "observation")
 
 
