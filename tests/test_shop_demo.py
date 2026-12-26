@@ -140,11 +140,17 @@ class ShopIntegrationTests(unittest.TestCase):
                 self.assertEqual(report["verdict"], "PASS", report)
                 self.assertEqual(report["counts"]["PASS"], 2)
                 self.assertTrue((output / "summary.md").is_file())
-                for entry, expected in zip(report["cases"], (1, 0)):
+                expected_counts = [
+                    {"one-publish": 1, "one-consume": 1, "order-delivery": 0},
+                    {"no-publish": 0, "no-consume": 0},
+                ]
+                self.assertEqual(len(report["cases"]), len(expected_counts))
+                for entry, expected in zip(report["cases"], expected_counts):
                     detail = json.loads((output / entry["report"]).read_bytes())
                     for side in ("baseline", "candidate"):
-                        counts = [check["actual"]["count"] for check in detail[side]["checks"] if check["when"] == "trace"]
-                        self.assertEqual(counts, [expected, expected])
+                        counts = {check["id"]: check["actual"]["count"] for check in detail[side]["checks"]
+                                  if check["when"] == "trace"}
+                        self.assertEqual(counts, expected, (entry, side))
             finally:
                 stop(candidate)
                 stop(baseline)
