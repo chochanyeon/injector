@@ -85,6 +85,18 @@ Run `sandbox spring-values --project <checkout> --spring-source <module>/src/mai
 
 `sandbox check` reports `springConfig` by node when it finds conventional Java or Gradle resource roots or the variant declares `springConfig`. It checks local YAML and simple properties imports, including `classpath:`, checkout-local `file:` and import-relative files. It resolves Spring placeholders such as `${_COUPANG_VDC:VDC_KR}` from the selected settings and walks imported files. A missing required import blocks the check before any build or start. Results include literal required `@Value` references that the inspected config and runtime settings do not supply.
 
+Run one migration preflight for the selected environment and both simulated regions.
+
+```sh
+python injector.py sandbox check --registry <registry> --target <app> --spring-vdc VDC_KR --spring-vdc VDC_GLOBAL
+```
+
+MCP accepts `sandbox_check(target="app", spring_vdcs=["VDC_KR", "VDC_GLOBAL"])`. Compare `springConfig` for the real selection with `springVdcChecks.VDC_GLOBAL.<node>` for the simulation. Each region overrides the effective `_COUPANG_VDC` environment value in memory after Compose settings are merged. JVM and application arguments retain their precedence. Use the Spring form `${_COUPANG_VDC:VDC_KR}`. A literal `$(...)` produces `spring_import_placeholder_syntax`.
+
+Repeat the flag for up to 16 regions. Review `imports` for required files and `missingValueReferences.references` for source paths, lines and keys. A strict simulation blocks when configuration or source evidence is missing, partial or unresolved. The configured selection also needs to pass. Explicit simulation leaves the registry and launch environment intact. For the real launch set the node's environment and run the normal check again.
+
+Read `snapshotCapability` even on a blocked Spring result. An unsupported volume is a rehearsal warning. Declare a named project volume covering each reported destination before seeding. A snapshot ownership failure lists all rejected names and their mounts together.
+
 For a custom monorepo layout, set `springConfig.resourceRoots` and optionally `springConfig.sources` on the registry 1.1 variant. These paths are relative to the selected node checkout. Enable `springConfig.requireValueKeys` to block on missing references or partial evidence. Remote providers, custom loaders, container filesystem imports, advanced profile activation and config locations can produce partial results. Treat this report as a source check and use a runtime probe for application-defined property sources and bean activation.
 
 For Compose nodes, `snapshotCapability` reports explicit anonymous mounts and image-declared volumes without a covering mount. It uses the locally available image and reports `unknown` for missing images and build services. Check for `supported` before planning a snapshot-based rehearsal. A failed capture with `snapshot_volume_ownership` reports `error.volumes` with the recorded node, service and destination when available.

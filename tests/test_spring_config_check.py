@@ -43,15 +43,32 @@ class SpringConfigCheckTests(unittest.TestCase):
                 "profiles": {"local": {"targets": ["app"], "selections": {"app": "local"}}}}
             registry = project / "registry.json"
 
-            def check():
+            def check(*flags):
                 write_registry(project, data)
                 process = subprocess.run([sys.executable, str(ROOT / "injector.py"), "sandbox", "check",
-                                          "--target", "app", "--registry", str(registry)],
+                                          "--target", "app", "--registry", str(registry), *flags],
                                          cwd=ROOT, capture_output=True, text=True, timeout=20)
                 self.assertTrue(process.stdout, process.stderr)
                 return process.returncode, json.loads(process.stdout)
 
             choice["env"]["_COUPANG_VDC"] = "VDC_MISSING"
+            code, matrix = check("--spring-vdc", "VDC_KR", "--spring-vdc", "VDC_GLOBAL",
+                                 "--spring-vdc", "VDC_MISSING")
+            self.assertEqual(code, 1, matrix)
+            regions = matrix["springVdcChecks"]
+            self.assertEqual(regions["VDC_KR"]["app"]["status"], "checked")
+            self.assertEqual(regions["VDC_GLOBAL"]["app"]["missingValueReferences"]["references"][0]["key"],
+                             "region.required")
+            self.assertEqual(regions["VDC_MISSING"]["app"]["imports"][0]["status"], "missing")
+            self.assertEqual(regions["VDC_MISSING"]["app"]["imports"][0]["file"],
+                             "app/src/main/resources/infra/VDC_MISSING/region.yml")
+            self.assertNotIn("file", matrix["springConfig"]["app"]["imports"][0])
+            self.assertEqual(matrix["springConfig"]["app"]["imports"][0]["status"], "missing")
+            self.assertEqual(choice["env"]["_COUPANG_VDC"], "VDC_MISSING")
+            from injector_core import spring_values
+            with patch.object(spring_values, "_references", wraps=spring_values._references) as parse:
+                sandbox.dispatch("check", registry=registry, target="app", spring_vdc=["VDC_KR", "VDC_GLOBAL"])
+            self.assertEqual(parse.call_count, 1)
             code, blocked = check()
             self.assertEqual((code, blocked["status"]), (1, "blocked"), blocked)
             self.assertEqual([item["status"] for item in blocked["springConfig"]["app"]["imports"]],
@@ -71,6 +88,23 @@ class SpringConfigCheckTests(unittest.TestCase):
             code, ready = check()
             self.assertEqual((code, ready["status"]), (0, "ready"), ready)
             self.assertNotIn("from-the-environment", json.dumps(ready))
+            code, green = check("--spring-vdc", "VDC_KR", "--spring-vdc", "VDC_GLOBAL")
+            self.assertEqual((code, green["status"]), (0, "ready"), green)
+            self.assertTrue(all(group["app"]["status"] == "checked" for group in green["springVdcChecks"].values()))
+            self.assertNotIn("from-the-environment", json.dumps(green))
+            self.assertEqual(check("--spring-vdc", "../GLOBAL")[1]["error"]["code"], "invalid_spring_vdc")
+            choice["execution"]["command"].append("-D_COUPANG_VDC=VDC_KR")
+            code, pinned = check("--spring-vdc", "VDC_GLOBAL")
+            self.assertEqual(code, 1, pinned)
+            self.assertIn("spring_vdc_overridden", [item["code"] for item in
+                          pinned["springVdcChecks"]["VDC_GLOBAL"]["app"]["issues"]])
+            choice["execution"]["command"].pop()
+            (resources / "application.yml").write_text(
+                "spring.config.import: classpath:infra/$(_COUPANG_VDC:VDC_KR)/region.yml\n", encoding="utf-8")
+            code, typo = check("--spring-vdc", "VDC_GLOBAL")
+            self.assertEqual(code, 1, typo)
+            self.assertIn("spring_import_placeholder_syntax", [issue["code"] for issue in
+                          typo["springVdcChecks"]["VDC_GLOBAL"]["app"]["issues"]])
             self.assertFalse((project / ".local").exists())
 
             (resources / "application.yml").write_text("spring.config.import: vault://secret\n", encoding="utf-8")

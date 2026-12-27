@@ -46,7 +46,7 @@ def _references(source, *, inventory=False):
             depth += 1
 
 
-def scan(project, sources, *, select=None, inventory=False):
+def scan(project, sources, *, select=None, inventory=False, cache=None):
     root = Path(project).resolve()
     scopes = [_project_path(root, source, "Spring source path").resolve() for source in sources]
     if not scopes or any(not (path.is_dir() or path.is_file() and path.suffix in _SOURCE_TYPES) for path in scopes):
@@ -61,12 +61,20 @@ def scan(project, sources, *, select=None, inventory=False):
             return
         files.add(path)
         name = path.relative_to(root).as_posix()
-        with path.open("rb") as stream:
-            content = stream.read(_READ_LIMIT + 1)
-        if len(content) > _READ_LIMIT:
+        if cache is not None and path in cache:
+            hits = cache[path]
+        else:
+            with path.open("rb") as stream:
+                content = stream.read(_READ_LIMIT + 1)
+            hits = _references(content.decode("utf-8-sig", errors="replace"), inventory=inventory)
+            if len(content) > _READ_LIMIT:
+                hits = None
+            if cache is not None:
+                cache[path] = hits = list(hits) if hits is not None else None
+        if hits is None:
             issues.append({"code": "source_too_large", "path": name})
             return
-        for hit in _references(content.decode("utf-8-sig", errors="replace"), inventory=inventory):
+        for hit in hits:
             if select is not None and not select(hit):
                 continue
             count += 1

@@ -24,6 +24,8 @@ STOP과 확인된 RESET은 영속 MCP 작업이다. 진행 중이면 작업 ID�
 
 독립 의존성은 기본 4개까지 기동한다. 순차 실행은 `jobs=1`을 지정한다. 대상만 변경한 경우 같은 실행 선택과 `wait_ms=10000`으로 `sandbox_reuse`를 호출한다. 의존성 설정 또는 상태가 바뀌면 전체 재시작이 필요하다. `reuseCandidates`에 후보가 여러 개면 명시적 세션 ID로 실행한다.
 
+VDC 마이그레이션은 `sandbox_check(target=app, spring_vdcs=["VDC_KR","VDC_GLOBAL"])`로 검사한다. 현재 `springConfig`와 `springVdcChecks`의 지역별 노드를 대조한다. 누락한 import의 선언 파일, 필수 키의 소스 위치, 부분 검사 항목을 보고한다. 시뮬레이션에서만 `_COUPANG_VDC`를 적용한다. Spring 설정 때문에 차단돼도 `snapshotCapability`의 서비스와 마운트 경로를 확인한다. `unknown`은 저장소 확인 대기로 처리한다.
+
 마이그레이션 리허설 전에 사용할 variant와 설정으로 `sandbox_check`를 실행한다. `springConfig`에서 누락된 import와 필수 `@Value` 참조를 확인한다. DB에 데이터를 넣기 전에 `snapshotCapability`에서 익명 마운트를 확인한다. `snapshot_volume_ownership` 오류가 나면 `error.volumes`의 서비스와 마운트 경로를 확인한다.
 
 시나리오가 없고 사용자가 직접 녹화를 원하면 준비된 테스트 세션에서 `sandbox_record_start`를 호출한다. 반환된 `url`을 앱 또는 API 기본 주소로 안내한다. JSON 본문 저장은 동의한 테스트 데이터에만 `include_json`으로 켠다. `sandbox_record_status`로 저장·생략 건수를 확인한 뒤 `sandbox_record_stop`에 `recordingId`를 전달한다. 파일을 검토하고 승인된 사례만 재실행한다. 쓰기가 중복될 수 있다.

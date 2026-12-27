@@ -109,6 +109,16 @@ class MCPConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SandboxContractTests(unittest.TestCase):
+    def test_snapshot_metadata_without_image_config_stays_unknown(self):
+        from injector_core import sandbox_snapshots
+
+        service = {"image": "localhost/mysql-fixture:test"}
+        prepared = [("db", {"execution": {"service": "db"}}, None, None, ROOT, {})]
+        for response in ('[{}]', '[{"Config":{"Volumes":["/data"]}}]', '[{"Config":{"Volumes":{"data":{}}}}]'):
+            with self.subTest(response=response), patch.object(runtime, "_podman", return_value=response):
+                result = sandbox_snapshots.check_compose(prepared, {"db": {"service": service}})
+                self.assertEqual(result["db"]["status"], "unknown", result)
+
     def test_unavailable_snapshot_image_does_not_hide_explicit_anonymous_mount(self):
         from injector_core import sandbox_snapshots
 

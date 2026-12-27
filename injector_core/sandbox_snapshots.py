@@ -53,8 +53,14 @@ def check_compose(prepared, configs):
                 try:
                     value, = json.loads(runtime._podman(["image", "inspect", "--", image],
                                                        env=environment, cwd=working, timeout=8))
-                    volumes = (value.get("Config") or {}).get("Volumes") or {}
-                    images[key] = set(volumes)
+                    metadata = value.get("Config") if isinstance(value, dict) else None
+                    if not isinstance(metadata, dict):
+                        raise ValueError("image configuration unavailable")
+                    volumes = metadata.get("Volumes")
+                    if volumes is not None and (not isinstance(volumes, dict)
+                                                or any(not path.startswith("/") for path in volumes)):
+                        raise ValueError("invalid image volume declaration")
+                    images[key] = set(volumes or {})
                 except (OSError, ValueError, TypeError):
                     images[key] = None
             if images[key] is not None:
@@ -192,7 +198,18 @@ def _storage(session, resources, *, restoring=False):
             raise SnapshotError("engine_changed", "select the original Podman connection")
         if runtime._containers("io.injector.session=" + session.id):
             raise SnapshotError("snapshot_requires_stop", "remove remaining session containers before capturing data")
-        return [_inspect_volume(session, name) for name in sorted(set(resources(session, kinds=("volumes",))["volumes"]))]
+        owned, rejected = [], []
+        for name in sorted(set(resources(session, kinds=("volumes",))["volumes"])):
+            try:
+                owned.append(_inspect_volume(session, name))
+            except SnapshotError as error:
+                if error.code != "snapshot_volume_ownership":
+                    raise
+                rejected.extend(error.volumes)
+        if rejected:
+            raise SnapshotError("snapshot_volume_ownership", "snapshot requires project-owned named local volumes",
+                                volumes=rejected)
+        return owned
     return []
 
 

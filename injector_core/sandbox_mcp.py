@@ -134,10 +134,12 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
     @server.tool()
     def sandbox_check(target: str, profile: str | None = None,
                       variants: list[str] | None = None, scenario: str | None = None,
-                      project: str | None = None, spring_sources: list[str] | None = None) -> dict[str, Any]:
-        """Check launch requirements without starting a session. Read springConfig for local import and @Value results, and snapshotCapability for Compose volume warnings. Use NODE=VARIANT overrides."""
+                      project: str | None = None, spring_sources: list[str] | None = None,
+                      spring_vdcs: list[str] | None = None) -> dict[str, Any]:
+        """Check launch requirements. Set spring_vdcs to VDC_KR and VDC_GLOBAL for strict springVdcChecks. Read springConfig for current imports and @Value, snapshotCapability for Compose warnings."""
         return call("check", project=project, scenario=scenario, broker=True, target=target, profile=profile,
-                    variant=variants, **({"spring_source": spring_sources} if spring_sources else {}))
+                    variant=variants, **({"spring_source": spring_sources} if spring_sources else {}),
+                    **({"spring_vdc": spring_vdcs} if spring_vdcs is not None else {}))
 
     @server.tool(annotations=read_only)
     def sandbox_spring_values(sources: list[str], project: str | None = None,

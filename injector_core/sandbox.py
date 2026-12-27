@@ -491,8 +491,12 @@ def _launch_plan(session, spec):
 
 
 def check(registry, target, profile=None, project=None, scenario=None, variant=None, *,
-          java_runtimes=None, owner_scope=None, spring_sources=None):
+          java_runtimes=None, owner_scope=None, spring_sources=None, spring_vdc=None):
     from . import spring_config_check
+
+    if spring_vdc is not None and (not isinstance(spring_vdc, list) or not 1 <= len(spring_vdc) <= 16
+            or not all(isinstance(item, str) and re.fullmatch(r"VDC_[A-Z0-9_]{1,60}", item) for item in spring_vdc)):
+        raise SandboxError("invalid_spring_vdc", "select 1 to 16 VDC names such as VDC_KR or VDC_GLOBAL")
 
     spec = _inputs(registry, target, profile, project, scenario, variant)
     session = Session(uuid.uuid4().hex)
@@ -503,25 +507,35 @@ def check(registry, target, profile=None, project=None, scenario=None, variant=N
     prepared, _, _, _ = runtime._preflight(data, plan, root, target, spec["registry"], check_hosts=True,
                                            sandbox=session, java_runtimes=java_runtimes, reuse_configs=compose)
     report = {"status": "ready", "project": str(root), "plan": plan}
+    if compose:
+        report["snapshotCapability"] = sandbox_snapshots.check_compose(prepared, compose)
     spring = {}
+    simulations = {key: {} for key in spring_vdc or []}
     for node, choice, settings, command, working, environment in prepared:
         project_root = runtime._node_project(root, data, node, None)
         try:
-            result = spring_config_check.inspect(project_root, choice, working, settings, environment, command,
-                                                 compose.get(node, {}).get("service"),
-                                                 sources_override=spring_sources if node == target and project_root == root else None)
+            arguments = (project_root, choice, working, settings, environment, command, compose.get(node, {}).get("service"))
+            sources = spring_sources if node == target and project_root == root else None
+            source_cache = {} if simulations else None
+            result = spring_config_check.inspect(*arguments, sources_override=sources, source_cache=source_cache)
+            if result is not None:
+                for region, results in simulations.items():
+                    results[node] = spring_config_check.inspect(*arguments, sources_override=sources, vdc=region,
+                                                               source_cache=source_cache)
         except (OSError, RegistryError) as error:
             raise runtime.ExecutionRequirementError(node, str(error), code="spring_config_preflight") from error
         if result is not None:
             spring[node] = result
+    if simulations:
+        if not spring:
+            raise SandboxError("spring_config_unavailable", "select a Spring node with source resource roots")
+        report["springVdcChecks"] = simulations
     if spring:
         report["springConfig"] = spring
-        if any(result["status"] == "blocked" for result in spring.values()):
+        if any(item["status"] == "blocked" for group in (spring, *simulations.values()) for item in group.values()):
             report.update(status="blocked", error={"code": "spring_config_preflight",
-                                                  "message": "Inspect springConfig for missing or unverified inputs."})
+                                                  "message": "Review springConfig and springVdcChecks for missing or unverified inputs."})
             return report
-    if compose:
-        report["snapshotCapability"] = sandbox_snapshots.check_compose(prepared, compose)
     engine = runtime._compose_conflicts(prepared, None, root, bulk=True)
     try:
         runtime._check_host_ports(prepared, None)
@@ -1922,6 +1936,7 @@ def argument_parser():
             begin.add_argument("--request-id")
             begin.add_argument("--retry", action="store_true")
         elif operation == "check":
+            begin.add_argument("--spring-vdc", action="append", help="also simulate _COUPANG_VDC for each selected VDC")
             begin.add_argument("--spring-source", action="append", help="scan a checkout-relative Java or Kotlin source path")
     for operation in ("list", "doctor"):
         command = sub.add_parser(operation)

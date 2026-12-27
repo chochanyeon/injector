@@ -303,7 +303,7 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
 
     def test_snapshot_preflight_explains_image_volume_and_runtime_owner(self):
         dockerfile = self.project / "Dockerfile"
-        dockerfile.write_text("FROM docker.io/library/busybox:1.37.0\nVOLUME /data /implicit\n", encoding="utf-8")
+        dockerfile.write_text("FROM docker.io/library/busybox:1.37.0\nVOLUME /data /implicit /other\n", encoding="utf-8")
         image = f"localhost/injector-snapshot-{uuid4().hex}:test"
         self.addCleanup(self.podman, "rmi", "--ignore", image)
         self.podman("build", "-t", image, str(self.project))
@@ -316,7 +316,8 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         self.assertEqual(checked["status"], "ready", checked)
         self.assertEqual(checked["snapshotCapability"]["probe"], {
             "status": "unsupported", "service": "probe",
-            "issues": [{"code": "image_anonymous_volume", "destination": "/implicit"}],
+            "issues": [{"code": "image_anonymous_volume", "destination": "/implicit"},
+                       {"code": "image_anonymous_volume", "destination": "/other"}],
         })
         session = self.start()
         ready = self.finished(session)
@@ -324,9 +325,11 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         self.assertEqual(self.cli("stop", "--session", session)["status"], "stopped")
         report = self.cli("snapshot", "--session", session, "--wait-ms", "20000")
         self.assertEqual(report["error"]["code"], "snapshot_volume_ownership", report)
-        volume, = report["error"]["volumes"]
-        self.assertTrue(volume["name"])
-        self.assertEqual(volume["mounts"], [{"node": "probe", "service": "probe", "destination": "/implicit"}])
+        volumes = report["error"]["volumes"]
+        self.assertEqual(len({volume["name"] for volume in volumes}), 2, volumes)
+        self.assertCountEqual([mount for volume in volumes for mount in volume["mounts"]],
+                              [{"node": "probe", "service": "probe", "destination": destination}
+                               for destination in ("/implicit", "/other")])
 
     def test_variant_switch_keeps_compose_container_and_data(self):
         self.write_compose(free_port())
@@ -389,10 +392,11 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         wrapper.mkdir(parents=True)
         for name in ("gradle-wrapper.jar", "gradle-wrapper.properties"):
             shutil.copyfile(ROOT / "verifier" / name, wrapper / name)
-        (build / "settings.gradle").write_text("rootProject.name = 'probe'\ninclude 'app', 'unused'\n", encoding="utf-8")
+        (build / "settings.gradle").write_text(
+            "rootProject.name = 'probe'\ninclude 'platform:app', 'unused'\n", encoding="utf-8")
         (build / "gradle.properties").write_text("org.gradle.configureondemand=true\n", encoding="utf-8")
-        app = build / "app"
-        app.mkdir()
+        app = build / "platform/app"
+        app.mkdir(parents=True)
         unused = build / "unused"
         unused.mkdir()
         (unused / "build.gradle").write_text("throw new GradleException('unrelated project configured')\n", encoding="utf-8")
@@ -408,7 +412,7 @@ tasks.register('bootJar', Jar) {
         revision.write_text("before", encoding="utf-8")
         jar = app / "build/libs/probe-1.0.jar"
         (build / "Dockerfile").write_text(
-            "FROM docker.io/library/busybox:1.37.0\nADD app/build/libs/probe-*.jar /app.jar\n"
+            "FROM docker.io/library/busybox:1.37.0\nADD platform/app/build/libs/probe-*.jar /app.jar\n"
             'CMD ["sleep", "600"]\n', encoding="utf-8")
         image = f"localhost/injector-boot-{uuid4().hex}:test"
         self.addCleanup(self.podman, "rmi", "--ignore", image)
@@ -419,11 +423,32 @@ tasks.register('bootJar', Jar) {
         java_home = str(Path(os.environ["INJECTOR_TEST_JAVA"]).resolve().parent.parent)
         self.write_nodes(main={
             "execution": {"type": "compose", "file": "compose.json", "service": "app", "projectName": "acceptance",
-                          "gradleBootJar": {"buildRoot": build.name, "task": ":app:bootJar"}},
+                          "gradleBootJar": {"buildRoot": build.name, "task": ":platform:app:bootJar"}},
             "env": {"JAVA_HOME": java_home}, "dependencies": [], "endpoints": {},
             "readiness": {"type": "compose", "timeoutSeconds": 75},
         })
         args = ("--registry", str(self.registry), "--target", "main")
+        resources = app / "src/main/resources"
+        source = app / "src/main/java/Probe.java"
+        source.parent.mkdir(parents=True)
+        source.write_text('@Value("${region.service}")', encoding="utf-8")
+        fallback = resources / "infra/VDC_KR/service.yml"
+        fallback.parent.mkdir(parents=True)
+        fallback.write_text("region.service: test", encoding="utf-8")
+        (resources / "application.yml").write_text(
+            "spring.config.import: classpath:infra/${_COUPANG_VDC:VDC_KR}/service.yml\n", encoding="utf-8")
+        blocked = self.cli("check", *args, "--spring-vdc", "VDC_GLOBAL")
+        self.assertEqual(blocked["status"], "blocked", blocked)
+        self.assertEqual(blocked["springVdcChecks"]["VDC_GLOBAL"]["main"]["imports"][0]["status"], "missing")
+        self.assertEqual(blocked["snapshotCapability"]["main"]["status"], "unknown")
+        self.assertFalse(jar.exists())
+        self.assertFalse((build / ".gradle").exists())
+        destination = resources / "infra/VDC_GLOBAL/service.yml"
+        destination.parent.mkdir(parents=True)
+        destination.write_text("region.service: test", encoding="utf-8")
+        fixed = self.cli("check", *args, "--spring-vdc", "VDC_KR", "--spring-vdc", "VDC_GLOBAL")
+        self.assertEqual(fixed["status"], "ready", fixed)
+        self.assertFalse((build / ".gradle").exists())
         checked = self.cli("check", *args)
         self.assertEqual(checked["status"], "ready", checked)
         self.assertFalse(jar.exists())
@@ -555,6 +580,9 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(checked["status"], "blocked", checked)
             self.assertEqual(checked["springConfig"]["main"]["imports"][0]["status"], "missing")
             (self.project / "probe.yml").write_text("probe.url: local\n", encoding="utf-8")
+            matrix = await call(client, "check", target="main", spring_vdcs=["VDC_KR", "VDC_GLOBAL"])
+            self.assertEqual(matrix["status"], "ready", matrix)
+            self.assertEqual(set(matrix["springVdcChecks"]), {"VDC_KR", "VDC_GLOBAL"})
             checked = await call(client, "check", target="main")
             self.assertEqual(checked["status"], "ready", checked)
             started = await call(client, "start", target="main", request_id=uuid4().hex, wait_ms=50)

@@ -33,6 +33,8 @@ Bracket a reviewed request with `sandbox_kafka_offsets` on a managed broker. Use
 
 Independent dependencies start with four launch jobs by default. Set `jobs=1` for serial execution. After target-only changes, call `sandbox_reuse` with the same selection and `wait_ms=10000`. Changed dependency configuration or unhealthy dependencies require a full restart. Use explicit session IDs when `reuseCandidates` contains multiple matches.
 
+For VDC migration call `sandbox_check(target=app, spring_vdcs=["VDC_KR","VDC_GLOBAL"])`. Compare the selected `springConfig` and every node in `springVdcChecks`. Report missing import sources, required key locations and partial checks. The simulations set `_COUPANG_VDC` for analysis only. Check each `snapshotCapability` service and destination even if Spring blocked startup. Treat `unknown` as a pending storage check.
+
 Before a migration rehearsal, call `sandbox_check` with the planned variant and settings. Inspect `springConfig` for missing imports and required `@Value` references. Use `snapshotCapability` to identify anonymous mounts before seeding a database. For `snapshot_volume_ownership`, inspect the owner and destination under `error.volumes`.
 
 To switch a warm session's variant, use `sandbox_restart_target` with `variants=["NODE=VARIANT"]`. For a group, set `node` to the member to rebuild. Use `sandbox_spring_values(inventory=true)` with the intended module scopes and run `injector.py verify-matrix` with a reviewed matrix when each selection needs an independent verdict.

@@ -112,7 +112,8 @@ def _module(project, execution, working):
     return working or project
 
 
-def inspect(project, variant, working, settings, environment, command, compose_service, *, sources_override=None):
+def inspect(project, variant, working, settings, environment, command, compose_service, *, sources_override=None,
+            vdc=None, source_cache=None):
     execution = variant["execution"]
     options = variant.get("springConfig", {})
     runner = execution["type"]
@@ -139,6 +140,8 @@ def inspect(project, variant, working, settings, environment, command, compose_s
         if isinstance(container, list):
             container = dict((item.split("=", 1) + [None])[:2] for item in container)
         environment = {**container, **settings.env}
+    if vdc is not None:
+        environment = {**environment, "_COUPANG_VDC": vdc}
     supplied = dict(_flatten(settings.spring_properties))
     for option in [*settings.jvm_arguments(), *(command[1:] if runner == "process" else [])]:
         prefix = "-D" if option.startswith("-D") else "--"
@@ -146,6 +149,8 @@ def inspect(project, variant, working, settings, environment, command, compose_s
             key, value = option[len(prefix):].split("=", 1)
             supplied[key] = value
     values, seen, issues, imports = {}, set(), [], []
+    if vdc is not None and supplied.get("_COUPANG_VDC", vdc) != vdc:
+        issues.append({"code": "spring_vdc_overridden", "property": "_COUPANG_VDC"})
     profiles, deferred, base_imports = [], [], {}
 
     def lookup(key, local=None):
@@ -203,6 +208,9 @@ def inspect(project, variant, working, settings, environment, command, compose_s
                 continue
             raw = raw.strip()
             optional = raw.startswith("optional:")
+            if "$(" in raw:
+                issues.append({"code": "spring_import_placeholder_syntax", "source": entry["source"],
+                               "document": index, "index": number, "hint": "Use ${KEY:default} for Spring imports."})
             if placeholders := sorted(set(_PLACEHOLDER_NAME.findall(raw))):
                 entry["placeholders"] = placeholders
             location, missing = _expand(raw.removeprefix("optional:"), lambda key: lookup(key, local))
@@ -239,8 +247,16 @@ def inspect(project, variant, working, settings, environment, command, compose_s
                 continue
             match = next((path for path in safe if path.is_file()), safe[0])
             entry["status"] = visit(match, optional=optional)
-            if entry["status"] in ("missing", "optional-missing") and "${" not in raw:
-                entry["file"] = match.resolve().relative_to(project).as_posix()
+            if entry["status"] in ("missing", "optional-missing"):
+                # Only display a computed path if the operator can reconstruct it from the
+                # source and explicitly selected region. Other placeholders can be secrets.
+                visible = "${" not in raw
+                if not visible and vdc and "_COUPANG_VDC" in entry.get("placeholders", []):
+                    reviewed, _ = _expand(raw.removeprefix("optional:"),
+                                          lambda key: vdc if key == "_COUPANG_VDC" else None)
+                    visible = reviewed == location
+                if visible:
+                    entry["file"] = match.relative_to(project).as_posix()
             if entry["status"] == "found":
                 entry["file"] = match.resolve().relative_to(project).as_posix()
                 if profiles:
@@ -295,12 +311,17 @@ def inspect(project, variant, working, settings, environment, command, compose_s
             return bool(missing)
         return False
 
-    references = scan(project, sources, select=missing_value) if sources else None
+    references = scan(project, sources, select=missing_value, cache=source_cache) if sources else None
+    if vdc is not None:
+        if not seen:
+            issues.append({"code": "spring_config_files_missing"})
+        if not references or not references["filesScanned"]:
+            issues.append({"code": "spring_sources_missing"})
     if references:
         issues.extend(references["issues"])
     missing = [item for item in imports if item["status"] in ("missing", "unresolved") and not item["optional"]]
     partial = bool(issues or any(item["status"] in ("unverified", "unresolved") for item in imports))
-    strict = options.get("requireValueKeys", False)
+    strict = options.get("requireValueKeys", False) or vdc is not None
     blocked = bool(missing or strict and (partial or not references or references["referenceCount"]))
     return {"status": "blocked" if blocked else "partial" if partial else "checked", "imports": imports,
             "issues": issues, "configFiles": sorted(path.relative_to(project).as_posix() for path in seen),

@@ -85,6 +85,18 @@ python <injector>/injector.py sandbox restore --session <id> --snapshot <snapsho
 
 `sandbox check`는 Java 또는 Gradle 기본 리소스 경로를 찾았거나 variant에 `springConfig`가 있으면 노드별 결과를 반환한다. YAML과 기본 형식의 properties import를 검사하며 `classpath:`, 체크아웃 안의 `file:`, 선언 파일 기준 상대 경로를 지원한다. 선택된 설정으로 `${_COUPANG_VDC:VDC_KR}` 같은 Spring 플레이스홀더를 해석하고 가져온 파일도 확인한다. 필수 import가 없으면 빌드나 기동 전에 검사를 차단한다. 검사한 설정이 제공하지 않는 필수 `@Value` 참조는 소스 위치와 함께 보고한다.
 
+한 번의 검사로 현재 환경과 두 지역의 마이그레이션 준비 상태를 확인한다.
+
+```sh
+python injector.py sandbox check --registry <registry> --target <app> --spring-vdc VDC_KR --spring-vdc VDC_GLOBAL
+```
+
+MCP는 `sandbox_check(target="app", spring_vdcs=["VDC_KR", "VDC_GLOBAL"])`를 호출한다. 현재 설정은 `springConfig`, 시뮬레이션은 `springVdcChecks.VDC_GLOBAL.<노드>`에서 확인한다. 각 지역은 Compose 환경 설정을 합친 뒤 메모리에서 `_COUPANG_VDC` 환경변수를 바꿔 계산한다. JVM 옵션과 앱 인자의 우선순위가 더 높다. Spring 표기는 `${_COUPANG_VDC:VDC_KR}`이다. `$(...)` 구문을 발견하면 `spring_import_placeholder_syntax`를 표시한다.
+
+지역을 최대 16개까지 반복 지정할 수 있다. `imports`에서 필수 파일을, `missingValueReferences.references`에서 소스 파일·줄·키를 확인한다. 지역별 엄격 검사에서는 설정 파일이나 소스 근거가 부족하거나 일부만 확인되면 차단한다. 현재 설정도 통과해야 한다. 시뮬레이션 값은 메모리에서만 쓴다. 실제 기동할 때는 해당 노드의 환경을 지정하고 기본 검사를 다시 실행한다.
+
+Spring 검사로 차단된 경우에도 `snapshotCapability`를 확인한다. 지원 불가 볼륨은 리허설 경고다. 시드 데이터를 넣기 전에 표시된 마운트 경로마다 프로젝트 소유의 이름 있는 볼륨을 지정한다. 소유권 오류에는 문제가 있는 볼륨 이름과 마운트 정보를 함께 표시한다.
+
 모노레포의 디렉터리 구조에 맞춰 registry 1.1 variant에 `springConfig.resourceRoots`와 선택 항목인 `springConfig.sources`를 지정한다. 경로는 해당 노드의 체크아웃을 기준으로 한다. 누락된 키나 부분적으로만 검사된 설정도 차단하려면 `springConfig.requireValueKeys`를 켠다. 원격 설정, 사용자 정의 로더, 컨테이너 내부 파일, 복잡한 프로필 활성화나 설정 위치는 일부만 검사할 수 있다. 앱 코드가 등록하는 설정과 빈 활성화는 실행 후 검사로 확인한다.
 
 Compose의 `snapshotCapability`는 명시적 익명 마운트와 다른 마운트로 덮이지 않은 이미지 볼륨 선언을 표시한다. 로컬에 있는 이미지를 확인하며 이미지가 없거나 빌드가 필요한 서비스는 `unknown`이다. 스냅샷 리허설 계획 전에 `supported`를 확인한다. `snapshot_volume_ownership` 오류의 `error.volumes`에는 기록이 있는 경우 해당 노드, 서비스와 마운트 경로가 들어간다.
