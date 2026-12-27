@@ -346,6 +346,10 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         switched = self.cli("restart-target", "--session", session, "--variant", "main=global", "--wait-ms", "20000")
         self.assertEqual((switched["status"], switched["variants"]), ("ready", {"main": "global"}), switched)
         self.assertEqual(self.owned_project(session), (container, project))
+        restored = self.cli("reuse", "--registry", str(self.registry), "--target", "main", "--wait-ms", "20000")
+        self.assertEqual((restored["status"], restored["sessionId"], restored["reuseDecision"]),
+                         ("ready", session, "variant-switch"), restored)
+        self.assertEqual(self.owned_project(session), (container, project))
         self.assertEqual(self.podman("exec", container, "cat", "/data/migration-marker"), ["seed"])
 
     def test_kafka_offsets_observe_uninstrumented_publication(self):
@@ -658,6 +662,9 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
             reused = await call(client, "reuse", target="main", variants=["main=global"], wait_ms=10000)
             self.assertEqual((reused["status"], reused["sessionId"], reused["reuseDecision"]),
                              ("ready", session, "target-restart"), reused)
+            restored = await call(client, "reuse", target="main", wait_ms=10000)
+            self.assertEqual((restored["status"], restored["sessionId"], restored["reuseDecision"]),
+                             ("ready", session, "variant-switch"), restored)
             stop_request = uuid4().hex
             stopped = await call(client, "stop", session=session, wait_ms=0, request_id=stop_request)
             stopped = await call(client, "data_status", session=session, job=stopped["jobId"], wait_ms=10000)

@@ -847,6 +847,28 @@ class SandboxTests(unittest.TestCase):
             finally:
                 dispatch("reset", session=session, confirm=True)
 
+    def test_reuse_switch_requires_one_live_candidate_with_matching_peer_overrides(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox, "ROOT", Path(folder).resolve()):
+            spec = sandbox._inputs(None, "main", None, folder, None, [])
+
+            def candidate(name, variants):
+                return Mock(id=name, directory=name, state={"status": "ready", "input": {**spec, "variants": variants}})
+
+            first = candidate("first", {"main": "global"})
+            second = candidate("second", {"main": "other"})
+            peer = candidate("peer", {"dependency": "global"})
+            exact = candidate("exact", {})
+            sessions = [peer, first, second]
+            with patch.object(sandbox, "_inventory_sessions", return_value=sessions), \
+                    patch.object(runtime, "_session", return_value={"resources": [{}]}), \
+                    patch.object(sandbox, "restart", return_value={}) as restart:
+                result = sandbox.reuse(None, "main", project=folder)
+                self.assertEqual(result["reuseCandidates"], ["first", "second"])
+                restart.assert_not_called()
+                sessions.append(exact)
+                self.assertEqual(sandbox.reuse(None, "main", project=folder)["reuseDecision"], "target-restart")
+                self.assertIs(restart.call_args.args[0], exact)
+
     def test_switch_variant_and_restart_group_member_preserves_peer_processes(self):
         from urllib.request import urlopen
 
@@ -910,6 +932,17 @@ class SandboxTests(unittest.TestCase):
                         verified = dispatch("verify", session=session, scenario=scenario, wait_ms=10000)
                         self.assertEqual(verified["status"], "complete", verified)
                         self.assertEqual(json.loads(Path(verified["observation"]).read_bytes())["targetNode"], "main")
+                    for variants, expected in (([], b"VDC_KR"), (["main=global"], b"GVDC")):
+                        previous = runtime._session(directory)["resources"]
+                        refreshed = dispatch("reuse", registry=request["registry"], target=target,
+                                             variant=variants, wait_ms=15000, **arguments)
+                        self.assertEqual((refreshed["status"], refreshed.get("sessionId"), refreshed.get("reuseDecision")),
+                                         ("ready", session, "variant-switch"), refreshed)
+                        current = runtime._session(directory)["resources"]
+                        self.assertEqual([r for r in previous if r["node"] != "main"],
+                                         [r for r in current if r["node"] != "main"])
+                        with urlopen(f"http://127.0.0.1:{port}/", timeout=3) as reply:
+                            self.assertEqual(reply.read(), expected)
                 finally:
                     dispatch("reset", session=session, confirm=True)
 

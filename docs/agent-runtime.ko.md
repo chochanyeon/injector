@@ -47,6 +47,8 @@ stdout의 JSON 응답 한 개를 읽는다. `check`와 `start`에 같은 프로�
 
 대상만 수정했다면 `sandbox reuse` 또는 `sandbox_reuse(target=..., wait_ms=10000)`를 사용한다. 같은 registry, checkout, 대상, 프로필, variant와 시나리오로 세션을 선택한다. 정지 세션은 기존 데이터를 유지해 재개한다. 활성 세션은 의존성 설정과 준비 상태가 일치할 때 대상만 교체한다. 의존성 소스나 fixture를 변경했거나 서명이 없는 경우 전체 재시작을 한다. 여러 세션이 일치하면 `reuseCandidates`에서 ID를 골라 restart-target을 호출한다.
 
+KR → GVDC 전환은 `sandbox reuse --registry <file> --target both --node main --variant main=global --wait-ms 20000`으로 실행한다. 프로필 기본값으로 돌아갈 때는 `--variant`를 뺀다. 단독 앱은 `--node`를 생략한다. 유지할 노드의 override는 동일하게 전달한다. 활성 세션 중 정확히 일치하는 세션이 우선이며 호환 세션 하나를 전환하면 `reuseDecision=variant-switch`를 반환한다. 다른 앱의 override를 자동 유지하려면 `restart-target --session <id> --node main --variant main=global`을 쓴다.
+
 의존성 서명은 선언된 실제 설정과 상속 환경 변경을 확인한다. 대상이 명시적으로 읽는 환경 참조의 값이 바뀌더라도 의존성 설정과 Compose 구성이 동일하면 재사용할 수 있다. PATH, JAVA_HOME, Gradle, Spring, Podman 등 실행 관련 변수는 계속 검사한다. 공유 환경 입력은 이를 사용하는 모든 의존성에 선언한다. 이전 형식의 서명을 가진 세션은 전체 재시작을 한 번 수행한다.
 
 ```text

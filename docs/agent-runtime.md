@@ -47,6 +47,8 @@ Sandbox reuse checks Python entry scripts and Compose read-only bind sources by 
 
 After target-only edits, use `sandbox reuse` or `sandbox_reuse(target=..., wait_ms=10000)`. The same registry, checkout, target, profile, variants and scenario select the warm session. A stopped match resumes with preserved data. An active match refreshes its target when dependency configuration and live health permit. Use a full restart after changing dependency sources or fixtures, or when the dependency signature is missing. If multiple sessions match, select the intended ID from `reuseCandidates` and use restart-target.
 
+For a KR → GVDC round trip, run `sandbox reuse --registry <file> --target both --node main --variant main=global --wait-ms 20000`, then repeat without `--variant` for the profile default. Omit `--node` for a standalone app. Keep overrides for all retained nodes identical. An active exact match takes priority. A single compatible live session returns `reuseDecision=variant-switch`. To keep peer overrides implicitly, use `restart-target --session <id> --node main --variant main=global`.
+
 The dependency signature checks declared effective settings and inherited environment changes. A changed environment reference explicitly consumed by the target can be reused when it leaves dependency settings and Compose configuration identical. Protected launch variables such as PATH, JAVA_HOME, Gradle, Spring and Podman settings remain checked. Declare shared environment inputs in every consuming dependency. Sessions recorded by the earlier signature format require one full restart.
 
 ```text

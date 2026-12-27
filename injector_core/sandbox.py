@@ -730,24 +730,26 @@ def start(registry, target, profile=None, project=None, request_id=None, scenari
         return _begin(session, "full", launch_source)
 
 
-def restart(session, *, target_only=False, scenario=None, launch_source="cli", jobs=None, node=None, variant=None):
+def restart(session, *, target_only=False, scenario=None, launch_source="cli", jobs=None, node=None, variant=None,
+            reuse_variants=None):
     _validate_jobs(jobs)
     overrides = runtime.parse_variants(variant or [])
-    if (node is not None or overrides) and not target_only:
+    changing = node is not None or overrides or reuse_variants is not None
+    if changing and not target_only:
         raise SandboxError("restart_target_unavailable", "select a node or variant with restart-target")
     _require_idle_data(session)
     if session.state["status"] in STARTING and _worker_alive(session.state):
-        if node is not None or overrides:
+        if changing:
             raise SandboxError("busy", "wait for the current attempt before changing the restart selection")
         return _status(session)
     attempt = session.attempt
     with runtime._lock(session.directory):
         session = _session(session.id)
-        if session.attempt != attempt and (node is not None or overrides):
+        if session.attempt != attempt and changing:
             raise SandboxError("attempt_changed", "read sandbox status before changing the restart selection")
         status = _status(session)["status"]
         if status in (*STARTING, "cancelling"):
-            if node is not None or overrides:
+            if changing:
                 raise SandboxError("busy", "wait for the current attempt before changing the restart selection")
             return _status(session)
         if status == "reset":
@@ -769,9 +771,15 @@ def restart(session, *, target_only=False, scenario=None, launch_source="cli", j
             if overrides.keys() - {node}:
                 raise SandboxError("invalid_restart_variant", "override only the node being restarted")
             selection["restartNode"] = node
-            if overrides:
-                selection["variants"] = {**_effective_input(session.state)["variants"], **overrides}
-                spec = {**_effective_input(session.state), **selection}
+            if overrides or reuse_variants is not None:
+                current = _effective_input(session.state)
+                variants = {**current["variants"], **overrides}
+                if reuse_variants is not None:
+                    if _retained_variants(current["variants"], node) != _retained_variants(reuse_variants, node):
+                        raise SandboxError("attempt_changed", "read sandbox status before switching variants")
+                    variants = reuse_variants
+                selection["variants"] = variants
+                spec = {**current, **selection}
                 runtime.select_plan(spec["project"], target, spec["profile"],
                                     registry=spec["registry"], variants=spec["variants"])
         if scenario is not None:
@@ -786,9 +794,13 @@ def _effective_input(state):
     return {**selection, **{field: state[field] for field in ("variants", "scenario") if field in state}}
 
 
+def _retained_variants(variants, replacement):
+    return {key: value for key, value in variants.items() if key != replacement}
+
+
 def reuse(registry, target, profile=None, project=None, scenario=None, variant=None, launch_source="cli", jobs=None,
           node=None):
-    """Find a warm session for this exact selection, or create a new one."""
+    """Prefer an exact session, then a warm stack differing only at the replacement node."""
     _validate_jobs(jobs)
     spec = _inputs(registry, target, profile, project, scenario, variant)
     if node is not None:
@@ -797,22 +809,34 @@ def reuse(registry, target, profile=None, project=None, scenario=None, variant=N
         runners = {step["node"]: step["runner"] for step in plan["steps"]}
         if runners.get(target) != "group" or runners.get(node) not in ("process", "compose"):
             raise SandboxError("restart_target_unavailable", "select a managed process or Compose member of the group")
-    key = sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+    scope = spec.copy()
+    variants = scope.pop("variants")
+    replacement = node or target
+    retained = _retained_variants(variants, replacement)
+    key = sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
     lock = ROOT / ".local" / "sandboxes" / ".reuse" / key
     runtime._artifact_path(ROOT, lock)
     lock.mkdir(parents=True, exist_ok=True)
     with _launch_lock(lock, timeout=5):
         matches = []
         active = []
+        switches = []
         for session in _inventory_sessions({"registry": spec["registry"], "project": spec["project"]}, None):
             state = session.state
-            if (_effective_input(state) != spec
-                    or state["status"] == "reset" or state.get("archivedAt") is not None):
+            if state["status"] == "reset" or state.get("archivedAt") is not None:
+                continue
+            current = _effective_input(state)
+            selected = current.pop("variants")
+            if current != scope:
+                continue
+            if selected != variants:
+                if _retained_variants(selected, replacement) == retained and runtime._session(session.directory):
+                    switches.append(session)
                 continue
             matches.append(session)
             if state["status"] in STARTING or runtime._session(session.directory):
                 active.append(session)
-        candidates = active or matches
+        candidates = active or switches or matches
         if len(candidates) > 1:
             return {"status": "blocked", "error": {"code": "reuse_ambiguous",
                     "message": "select a session explicitly"}, "reuseCandidates": [item.id for item in candidates]}
@@ -821,10 +845,17 @@ def reuse(registry, target, profile=None, project=None, scenario=None, variant=N
                            launch_source=launch_source, jobs=jobs)
             return {**result, "reuseDecision": "new"}
         session = candidates[0]
+        switching = candidates is switches
         if session.state["status"] in STARTING and _worker_alive(session.state):
+            if switching:
+                raise SandboxError("busy", "wait for the current attempt before switching variants")
             return {**_status(session), "reuseDecision": "pending"}
         manifest = runtime._session(session.directory)
         target_only = bool(manifest and manifest.get("resources"))
+        if switching:
+            result = restart(session, target_only=True, launch_source=launch_source, jobs=jobs,
+                             node=node, reuse_variants=variants)
+            return {**result, "reuseDecision": "variant-switch"}
         result = restart(session, target_only=target_only, launch_source=launch_source, jobs=jobs,
                          node=node if target_only else None)
         return {**result, "reuseDecision": "target-restart" if target_only else "resume"}
