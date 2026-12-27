@@ -144,6 +144,8 @@ python <injector>/injector.py sandbox spring-values --project <checkout> --sprin
 
 MCP에서는 `sandbox_restart_target`에 `node`와 `variants=["vendor=gvdc"]`를 전달한다. group의 버전 2 trace 시나리오는 요청을 받을 멤버를 `requestNode`로 지정한다. 인벤토리는 `vdc-kr-default`, `required`, `other-default`별 개수와 소스 위치를 반환한다.
 
+모듈마다 `--spring-source`를 한 번씩 지정한다. `springValues.keysByScope`에서 경로별 `vdc-kr-default`와 `required` 키를 우선 확인한다. 각 값은 소스에 등장한 횟수다. `truncated`는 위치 목록에만 적용된다. 경로가 겹치면 첫 번째 경로에만 집계한다. `issues`가 있으면 누락된 파일을 확인한다.
+
 `JAVA_HOME`은 `fromEnv`로 지정한다. 경로를 합성하려면 `env`, `vmProperties` 또는 registry 1.1의 `springProperties`에 `{"envTemplate":"${INJECTOR_FIXTURES}/truststore.p12"}`를 선언한다. 참조할 변수는 CLI 또는 브로커 환경에 설정한다.
 
 ```text

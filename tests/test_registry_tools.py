@@ -8,10 +8,39 @@ from injector_core import runtime, sandbox
 from injector_core.registry import load_registry
 from injector_core.registry_tools import migrate_ports, scaffold
 from injector_core.resolution import resolve_node
+from injector_core.spring_values import scan
 from test_runtime import fixture, free_port, process_variant, write_registry
 
 
 class RegistryToolsTests(unittest.TestCase):
+    def test_inventory_and_preflight_share_cache_without_leaking_categories(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "Config.java").write_text('@Value("${region:VDC_KR}")', encoding="utf-8")
+            cache = {}
+            plain = scan(root, ["Config.java"], cache=cache)
+            inventory = scan(root, ["Config.java"], cache=cache, inventory=True)
+            self.assertEqual(inventory["counts"]["vdc-kr-default"], 1)
+            self.assertNotIn("category", plain["references"][0])
+            self.assertEqual(scan(root, ["Config.java"], cache=cache), plain)
+
+    def test_inventory_keeps_late_module_keys_and_counts_overlapping_sources_once(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for module, source in (("first", '@Value("${shared:private}")\n' * 201),
+                                   ("second", '@Value("${region:VDC_KR}") @Value("${shared}")')):
+                (root / module).mkdir()
+                (root / module / "Config.java").write_text(source, encoding="utf-8")
+            result = sandbox.dispatch("spring-values", project=root, inventory=True,
+                                      spring_source=["first", "second", "second/Config.java"])
+            report = result["springValues"]
+            self.assertTrue(report["truncated"])
+            self.assertEqual(report["referenceCount"], 203)
+            self.assertEqual(report["keysByScope"]["first"]["other-default"], {"shared": 201})
+            self.assertEqual(report["keysByScope"]["second"]["vdc-kr-default"], {"region": 1})
+            self.assertEqual(report["keysByScope"]["second"]["required"], {"shared": 1})
+            self.assertNotIn("private", json.dumps(report))
+
     def test_templates_and_migration_inventory_do_not_publish_values(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

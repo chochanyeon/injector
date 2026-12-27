@@ -19,6 +19,7 @@ _KEY = re.compile(r"\$\{([A-Za-z0-9_.-]+)([}:])")
 _BRACE = re.compile(r"\$\{|}")
 _READ_LIMIT = 1024 * 1024
 _OUTPUT_LIMIT = 200
+_CATEGORIES = ("vdc-kr-default", "required", "other-default")
 
 
 def _references(source, *, inventory=False):
@@ -54,15 +55,17 @@ def scan(project, sources, *, select=None, inventory=False, cache=None):
     files, issues, matches = set(), [], []
     count = 0
     categories = Counter()
+    keys_by_scope = {}
 
-    def read(path):
+    def read(path, scope_keys):
         nonlocal count
         if path.suffix not in _SOURCE_TYPES or path in files or path.is_symlink() or not path.is_file():
             return
         files.add(path)
         name = path.relative_to(root).as_posix()
-        if cache is not None and path in cache:
-            hits = cache[path]
+        cache_key = (path, inventory)
+        if cache is not None and cache_key in cache:
+            hits = cache[cache_key]
         else:
             with path.open("rb") as stream:
                 content = stream.read(_READ_LIMIT + 1)
@@ -70,7 +73,7 @@ def scan(project, sources, *, select=None, inventory=False, cache=None):
             if len(content) > _READ_LIMIT:
                 hits = None
             if cache is not None:
-                cache[path] = hits = list(hits) if hits is not None else None
+                cache[cache_key] = hits = list(hits) if hits is not None else None
         if hits is None:
             issues.append({"code": "source_too_large", "path": name})
             return
@@ -80,6 +83,7 @@ def scan(project, sources, *, select=None, inventory=False, cache=None):
             count += 1
             if inventory:
                 categories[hit["category"]] += 1
+                scope_keys[hit["category"]][hit["key"]] += 1
             if len(matches) < _OUTPUT_LIMIT:
                 matches.append({"path": name, **hit})
 
@@ -87,8 +91,13 @@ def scan(project, sources, *, select=None, inventory=False, cache=None):
         raise error
 
     for scope in scopes:
+        scope_keys = None
+        if inventory:
+            scope_keys = keys_by_scope.setdefault(scope.relative_to(root).as_posix(), {
+                name: Counter() for name in _CATEGORIES
+            })
         if scope.is_file():
-            read(scope)
+            read(scope, scope_keys)
         else:
             for path, directories, names in os.walk(scope, onerror=walk_error):
                 directory = Path(path)
@@ -96,9 +105,10 @@ def scan(project, sources, *, select=None, inventory=False, cache=None):
                                         and (name != "test" or directory.name != "src")
                                         and (directory / name).resolve() == directory / name)
                 for name in sorted(names):
-                    read(directory / name)
+                    read(directory / name, scope_keys)
     result = {"scopes": [path.relative_to(root).as_posix() for path in scopes], "filesScanned": len(files),
               "references": matches, "referenceCount": count, "issues": issues, "truncated": count > len(matches)}
     if inventory:
-        result["counts"] = {name: categories[name] for name in ("vdc-kr-default", "required", "other-default")}
+        result["counts"] = {name: categories[name] for name in _CATEGORIES}
+        result["keysByScope"] = keys_by_scope
     return result

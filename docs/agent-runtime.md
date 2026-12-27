@@ -144,6 +144,8 @@ python <injector>/injector.py sandbox spring-values --project <checkout> --sprin
 
 Pass `node` and `variants=["vendor=gvdc"]` to MCP `sandbox_restart_target`. Version 2 trace scenarios for a group use `requestNode` to select the receiving member. The inventory reports source locations and counts for `vdc-kr-default`, `required` and `other-default`.
 
+Pass one `--spring-source` per module. Review `vdc-kr-default` and `required` in `springValues.keysByScope` first. Each key maps to its occurrence count. `truncated` applies only to source locations. The first matching scope owns each file. Check `issues` for incomplete scans.
+
 Use `fromEnv` for `JAVA_HOME` and `{"envTemplate":"${INJECTOR_FIXTURES}/truststore.p12"}` to compose a value under `env`, `vmProperties` or registry 1.1 `springProperties`. Supply the variables in the CLI or broker environment.
 
 ```text

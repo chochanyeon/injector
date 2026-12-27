@@ -41,6 +41,8 @@ Before a migration rehearsal, call `sandbox_check` with the planned variant and 
 
 To switch a warm session's variant, use `sandbox_restart_target` with `variants=["NODE=VARIANT"]`. For a group, set `node` to the member to rebuild. Use `sandbox_spring_values(inventory=true)` with the intended module scopes and run `injector.py verify-matrix` with a reviewed matrix when each selection needs an independent verdict.
 
+Call `sandbox_spring_values(sources=["vendor/src/main","admin/src/main"], inventory=true)` and review `springValues.keysByScope` for required keys and KR defaults per module. Inspect files flagged in `issues`.
+
 For reproducible test data, stop the session, capture `sandbox_snapshot`, then restart. To return to that data, stop again, preview `sandbox_restore` and confirm the intended restoration. RESET retains snapshots. On `restore_pending`, list snapshots and restore the recovery or intended snapshot before launching. Snapshot payloads may contain secrets. Keep them local and preview deletion before confirming.
 
 Data mutations return a durable job ID and wait up to ten seconds by default in MCP. Use `request_id` for idempotent submission, follow `nextAction` to `sandbox_data_status` while pending, then retain the snapshot ID and recovery ID. On `data_operation_busy`, wait for the identified job. The CLI supports `--wait-ms` and `--request-id` for the same behavior.

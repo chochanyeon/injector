@@ -36,6 +36,8 @@ VDC 마이그레이션은 `sandbox_check(target=app, spring_vdcs=["VDC_KR","VDC_
 
 실행 중인 세션의 variant를 바꾸려면 `sandbox_restart_target`에 `variants=["NODE=VARIANT"]`를 전달한다. group이면 다시 빌드할 멤버를 `node`로 지정한다. 대상 모듈 범위에 `sandbox_spring_values(inventory=true)`를 사용한다. 각 variant를 별도로 판정하려면 검토한 matrix로 `injector.py verify-matrix`를 실행한다.
 
+`sandbox_spring_values(sources=["vendor/src/main","admin/src/main"], inventory=true)`의 `springValues.keysByScope`로 모듈별 필수 키와 KR 기본값을 조사한다. `issues`가 있으면 해당 파일 검토가 필요하다.
+
 재현 가능한 테스트 데이터가 필요하면 세션을 정지하고 `sandbox_snapshot`으로 저장한 후 재시작한다. 원래 데이터로 돌아가려면 다시 정지하고 `sandbox_restore` 미리보기를 확인해 적용한다. RESET은 스냅샷을 보존한다. `restore_pending`이면 스냅샷 목록에서 대상 또는 복구용 스냅샷으로 복원을 완료한 뒤 실행한다. 스냅샷에는 비밀값이 포함될 수 있으므로 로컬에 보관하고 삭제는 미리보기 확인 후 적용한다.
 
 데이터 변경은 MCP에서 영속 작업 ID를 반환하고 기본 10초까지 대기한다. `request_id`로 중복 접수를 방지하고 진행 중이면 `nextAction`의 `sandbox_data_status`를 호출한다. 완료 후 스냅샷과 복구용 ID를 보관한다. `data_operation_busy`면 응답이 가리키는 작업을 기다린다. CLI는 `--wait-ms`와 `--request-id`로 같은 흐름을 사용한다.
