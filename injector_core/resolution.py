@@ -4,7 +4,7 @@ import ipaddress
 import json
 import os
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import yaml
 
@@ -221,6 +221,26 @@ def validate_injection_keys(node_id, variant, layers):
         seen[channel, key] = f"injections/{index}"
 
 
+def _check_local_policy(policy, env, node_id):
+    for key, required in policy.get("envEquals", {}).items():
+        if env.get(key) != required:
+            raise RegistryError(f"{node_id}/localPolicy: {key} does not match the required local setting")
+    for key in policy.get("loopbackEndpoints", []):
+        value = env.get(key, "")
+        try:
+            if "://" in value:
+                address = urlsplit(value)
+                if (address.scheme not in ("http", "https") or address.username is not None
+                        or address.password is not None or address.port == 0 or address.fragment
+                        or any(c.isspace() or c == "\\" for c in value)):
+                    raise ValueError
+                value = address.hostname
+            if not ipaddress.ip_address(value).is_loopback:
+                raise ValueError
+        except ValueError:
+            raise RegistryError(f"{node_id}/localPolicy: {key} needs a loopback IP or HTTP URL") from None
+
+
 def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=False, *, injection_urls=None,
                  log_secrets_from=None):
     """Accept a validated registry and return actual values plus provenance."""
@@ -286,6 +306,8 @@ def resolve_node(data, profile_name, node_id, environ=None, defer_spring_env=Fal
         if explicit - marked:
             raise RegistryError(f"secretKeys/{channel}: unknown setting {sorted(explicit - marked)[0]}")
         secret_keys[channel] = protected
+    if policy := variant.get("localPolicy"):
+        _check_local_policy(policy, maps["env"], node_id)
     if log_secrets_from is not None:
         secrets.update(_file_secret(source, log_secrets_from) for source in variant.get("logSecrets", []))
     spring_keys = list(maps["springProperties"])

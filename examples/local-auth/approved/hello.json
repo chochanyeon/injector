@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 3,
+  "name": "hello",
+  "targetEndpoint": "http",
+  "request": {
+    "method": "GET",
+    "path": "/hello"
+  },
+  "expect": {
+    "status": 200,
+    "fields": {
+      "/path": "/hello",
+      "/public": true
+    }
+  }
+}

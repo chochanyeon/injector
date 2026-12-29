@@ -18,6 +18,8 @@ Use schema 1.1 for Spring YAML or declarative fixtures. Preserve existing IDs, p
 
 For required local files, set `execution.fixtureManifest` relative to the declaring registry. Store sample templates beside the manifest and specify destinations relative to the app checkout. Preview paths with `registry-tools scaffold`. `sandbox start` creates only missing files.
 
+For every local Redis cluster, put both <cluster>.ips and <cluster>.variables.json in the reviewed manifest. Start from [the paired example](../../../examples/local-auth/fixtures.json). Confirm address syntax and required JSON keys from the loader. Keep unknown fields open for review. Use a dedicated local variant with localPolicy.envEquals for stage, region, profile and refresh toggles, and loopbackEndpoints for injected URLs and Redis hosts. Trace the effective configuration source for the gateway and upstream independently. Record the review in onboarding/findings.md.
+
 For missing `@Value` keys include dependency modules declaring `@PropertySource` in `springConfig.sources`. Review paths and unverified declarations in the `sandbox check` report's `propertySources` before requesting user inputs. [Agent guide](../../../docs/agent-runtime.md)
 
 Set IntelliJ `projectPath` to the directory opened by the IDE. When IntelliJ opens the full monorepo, use its root and distinguish services by module. Confirm per-app project roots from the actual workflow.

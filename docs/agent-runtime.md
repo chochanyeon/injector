@@ -159,6 +159,8 @@ python <injector>/injector.py registry-tools migrate-ports platform --registry <
 python <injector>/injector.py verify-matrix matrix.json --registry <registry> --project <checkout> --output <new-report-dir>
 ```
 
+See [local gateway and Redis](../examples/local-auth/README.md) for registry 1.1 localPolicy, a paired Redis manifest, independent upstream selection and the HTTP v3 verification matrix. Use expect.location with a single reviewed absolute path on this origin for a redirect. The replay compares one Location header exactly and follows no redirect. A missing, different or repeated header fails without saving the observed URL. Query strings and external origins are excluded.
+
 A scaffold manifest uses `{"schemaVersion":1,"files":[{"path":".injector-local/config.yml","template":"templates/config.example.yml"}]}`. Template paths are relative to the manifest. Destination paths are relative to the checkout. Existing files are preserved. Use sample values in shared templates.
 
 For registry 1.1 add `"fixtureManifest":"fixtures/files.json"` under the selected process, intellij, compose or group execution. `prepare` and `sandbox start` create missing files before launch checks. `sandbox check` stays read-only. Resolve the manifest from the declaring registry even for imports, templates from the manifest directory and destinations from the node checkout.

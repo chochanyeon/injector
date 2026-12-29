@@ -49,6 +49,8 @@ python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --mcp-config --registry "$INJECT
 
 `sandbox broker status`와 `sandbox_doctor`는 시작 당시의 Git 리비전과 실행 소스의 SHA-256을 현재 checkout과 비교한다. `runtime.sourceDigest`는 기동 시점, `checkoutSourceDigest`는 조회 시점의 값이다. `sourceChanged: true`이면 커밋 전 수정도 감지한 것이다. `stale: true`일 때 의도한 환경의 셸에서 `refreshCommand`를 실행한 뒤 다시 조회한다. `null`은 비교할 정보가 부족하다는 의미다. 이전 버전의 브로커는 리비전만 비교한다.
 
+CLI와 MCP의 status에서 `sessionIdentity.scopeId`, sessionId, attempt, 노드 PID와 createdAt을 비교한다. MCP 응답의 `controlPlane.warnings`를 확인한다. `stale_adapter`면 MCP를 다시 연결하고 `stale_broker`면 브로커를 갱신한다. 세션 목록과 상태는 현재 checkout에서 읽는다. 세션이나 프로세스 식별이 달라졌으면 변경 명령 재시도 전에 상태와 소유권을 다시 확인한다.
+
 Windows의 Verifier MCP는 브로커가 실행 중이면 그 환경에서 계획, 실행 상태, 승인 여부를 확인한다. 계획 진단이나 실패 체크아웃 보존을 사용하기 전에 이전 브로커를 갱신한다. 실제로 검증하려는 환경이 설정된 셸에서 브로커를 시작한다.
 
 `sandbox_capabilities` 또는 `sandbox_doctor`에서 `changeVerification.configured: false`가 나오면 [검증 정책](change-verification.ko.md)을 초안으로 만들고 검토한다. 기존 플래그에 `--change-policy POLICY`를 더해 MCP 항목을 다시 생성한다. 샌드박스 기본 프로젝트가 서비스 디렉터리라면 `--change-only --mcp-config --project GIT_ROOT --change-policy POLICY`로 별도 Verifier 항목을 생성한다. Devin이 실행되는 머신에서 생성한 항목을 설정에 합치고 다시 연결한 뒤, 실행 전에 `change_doctor`로 정책을 확인한다.

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "target": "gateway",
+  "profile": "local",
+  "cases": [
+    {
+      "name": "hello",
+      "scenario": "approved/hello.json"
+    },
+    {
+      "name": "hello_ops",
+      "scenario": "approved/hello_ops.json"
+    },
+    {
+      "name": "protected",
+      "scenario": "approved/protected.json"
+    },
+    {
+      "name": "oidc",
+      "scenario": "approved/oidc.json"
+    },
+    {
+      "name": "routes",
+      "scenario": "approved/routes.json"
+    },
+    {
+      "name": "unknown-market",
+      "scenario": "approved/unknown-market.json"
+    },
+    {
+      "name": "session-kr",
+      "scenario": "approved/session-kr.json",
+      "variants": {
+        "platform": "upstream"
+      }
+    },
+    {
+      "name": "session-tw",
+      "scenario": "approved/session-tw.json",
+      "variants": {
+        "platform": "upstream"
+      }
+    }
+  ]
+}

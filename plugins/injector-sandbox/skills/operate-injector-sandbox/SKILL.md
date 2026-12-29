@@ -25,6 +25,8 @@ STOP and confirmed RESET are durable MCP jobs. While pending, follow `nextAction
 
 After restart, read past jobs by job ID. Treat a different or unknown `attempt` compared with `currentAttempt` as history. On `data_request_stale`, inspect `sandbox_status` before deciding whether the new attempt needs a new request.
 
+Compare sessionIdentity.scopeId, sessionId, attempt and process PID plus creation time across CLI and MCP. For stale_adapter reconnect stdio. For stale_broker use the returned refreshCommand. Recheck identity before any retry. Review [local auth](../../../../examples/local-auth/README.md) before registering HTTP checks with an explicit scenario allowlist. Require the upstream selection for Redis login evidence.
+
 Use compact status fields `focusNode`, `dependencyPath` and `focusHealth` to choose the first dependency to inspect. Check `slowestNodes` to distinguish a build delay from a readiness delay.
 
 For manual recording from scratch, call `sandbox_record_start` on a ready test session. Give the operator the returned `url` as the app or API base. Enable `include_json` only for approved fixture bodies. Check `sandbox_record_status` for skipped cases and pass the `recordingId` to `sandbox_record_stop`. Review files and replay approved cases only. Replaying writes can duplicate them.

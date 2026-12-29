@@ -39,7 +39,7 @@ def _prove_fix(baseline, candidate, check_id):
         return "FAIL", "the candidate failed an expected behavior check"
     if candidate["coverage"] != "observed" or any(check["verdict"] != "PASS" for check in candidate["checks"]):
         return "INCONCLUSIVE", "the candidate has incomplete evidence"
-    if candidate["schemaVersion"] == 3 and not after["expected"].get("fields"):
+    if candidate["schemaVersion"] == 3 and not (after["expected"].get("fields") or "location" in after["expected"]):
         return "INCONCLUSIVE", "only HTTP status was checked; select response fields for replay"
     return "PASS", "the baseline reproduced the failure and the candidate passed"
 
@@ -60,6 +60,8 @@ def compare_observations(baseline, candidate, *, prove_fix=None):
     if baseline["schemaVersion"] == 3:
         compared = ("coverage", "target")
         result["checked"] = ["status", *sorted(baseline["checks"][-1]["expected"].get("fields", {}))]
+        if "location" in baseline["checks"][-1]["expected"]:
+            result["checked"].append("location")
         if len(baseline["checks"]) > 1:
             result["stepFields"] = {item["id"]: sorted(item["expected"].get("fields", {}))
                                     for item in baseline["checks"]}
@@ -86,7 +88,7 @@ def compare_observations(baseline, candidate, *, prove_fix=None):
         return {**result, "verdict": "INCONCLUSIVE", "reason": "at least one behavior check could not be confirmed"}
     changes = list(_differences({key: result["baseline"][key] for key in compared},
                                 {key: result["candidate"][key] for key in compared}))
-    if baseline["schemaVersion"] == 3 and not changes and not baseline["checks"][-1]["expected"].get("fields"):
+    if baseline["schemaVersion"] == 3 and not changes and result["checked"] == ["status"]:
         return {**result, "verdict": "INCONCLUSIVE",
                 "reason": "only HTTP status was checked; select response fields for replay"}
     return {**result, "verdict": "FAIL" if changes else "PASS", "changes": changes[:50],

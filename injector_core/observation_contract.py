@@ -19,6 +19,7 @@ def response_matches(expected, actual):
     fields = actual.get("fields", {})
     wanted = expected.get("fields", {})
     return (actual["status"] == expected["status"] and fields.keys() == wanted.keys()
+            and actual.get("location") == expected.get("location")
             and all(type(fields[key]) is type(value) and fields[key] == value for key, value in wanted.items()))
 
 
@@ -62,6 +63,8 @@ def validate_document(data, kind):
                     raise RegistryError("a binding must reference an earlier step")
                 _binding_slot(request, pointer)
     if kind == "scenario" and trace:
+        if any("location" in step.get("expect", {}) for step in [data, *data.get("stateChecks", [])]):
+            raise RegistryError("location checks require a schemaVersion 3 HTTP scenario")
         trace_options = data["trace"]
         event_checks = trace_options.get("eventCounts", [])
         links = trace_options.get("kafkaLinks", [])

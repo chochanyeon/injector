@@ -49,6 +49,8 @@ Add one or more `--project-root <directory>` entries to approve alternate checko
 
 `sandbox broker status` and `sandbox_doctor` compare the startup Git revision and SHA-256 of executable sources against the current checkout. Compare `runtime.sourceDigest` with `checkoutSourceDigest`. `sourceChanged: true` includes uncommitted edits. For `stale: true`, run the returned `refreshCommand` from the intended shell and recheck status. A null comparison means evidence was unavailable. Legacy brokers fall back to revision checks.
 
+Compare CLI status and MCP status using `sessionIdentity.scopeId`, sessionId, attempt and the node PID plus createdAt. Check `controlPlane.warnings` on MCP replies. For `stale_adapter` reconnect MCP. For `stale_broker` use the broker refresh command. Inventory reads use the current checkout. For a session or process identity change read status again and inspect ownership before retrying any mutation.
+
 On Windows, Verifier MCP uses the worker's broker for planning, status and gates when it is running. Refresh an older broker before using plan diagnostics or failed checkout retention. Start the broker from the environment you intend to verify.
 
 If `sandbox_capabilities` or `sandbox_doctor` reports `changeVerification.configured: false`, draft and review a [verification policy](change-verification.md). Regenerate the existing entry with the same flags and `--change-policy POLICY`. If the sandbox entry uses a service directory as its default project, generate a separate Verifier entry with `--change-only --mcp-config --project GIT_ROOT --change-policy POLICY`. Merge the generated entry on the machine where Devin runs, reconnect, and use `change_doctor` to check the policy before starting a run.

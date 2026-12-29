@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from injector_core import runtime, sandbox
-from injector_core.registry import load_registry
+from injector_core.registry import RegistryError, load_registry
 from injector_core.registry_tools import migrate_ports, scaffold
 from injector_core.resolution import resolve_node
 from injector_core.spring_values import scan
@@ -13,6 +13,66 @@ from test_runtime import fixture, free_port, process_variant, write_registry
 
 
 class RegistryToolsTests(unittest.TestCase):
+    def test_local_auth_matrix_uses_reviewed_cases_and_real_session_owner(self):
+        from injector_core.observation_contract import read_document
+
+        example = Path(__file__).resolve().parents[1] / "examples/local-auth"
+        matrix = json.loads((example / "matrix.json").read_bytes())
+        files = {example / case["scenario"] for case in matrix["cases"]}
+        self.assertEqual(files, set((example / "approved").glob("*.json")))
+        self.assertEqual(len(files), len(matrix["cases"]))
+        for case in matrix["cases"]:
+            with self.subTest(case=case["name"]):
+                scenario = read_document(example / case["scenario"], "scenario")
+                self.assertEqual(scenario["name"], case["name"])
+                choices = case.get("variants", {})
+                _, plan = runtime.select_plan(example, matrix["target"], matrix["profile"], variants=choices)
+                selected = {step["node"]: step for step in plan["steps"]}
+                self.assertEqual(set(selected), {"gateway", "redis", "platform"})
+                if case["name"].startswith("session-"):
+                    self.assertEqual(selected["platform"]["variant"], "upstream")
+                    self.assertIn("redis", selected["platform"]["dependencies"])
+                else:
+                    self.assertEqual(selected["platform"]["variant"], "stub")
+
+    def test_local_contract_checks_resolved_configuration_without_printing_values(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            data["schemaVersion"] = "1.1"
+            variant = data["nodes"][0]["variants"]["local"]
+            variant["env"] = {"REGION": {"fromEnv": "SELECTED"}, "ENDPOINT": {"fromEnv": "TEST_URL"}}
+            variant["localPolicy"] = {"envEquals": {"REGION": "local"}, "loopbackEndpoints": ["ENDPOINT"]}
+            write_registry(root, data)
+            registry = load_registry(root)
+            for address in ("127.0.0.1", "::1", "http://127.0.0.1:18080", "https://[::1]:9000/catalog"):
+                settings = resolve_node(registry, "dummy", "main", {"SELECTED": "local", "TEST_URL": address})
+                self.assertEqual(settings.env["ENDPOINT"], address)
+            for region, address in (("dev", "127.0.0.1"), ("local", "https://example.org/private"),
+                                    ("local", "https://127.0.0.1@external.invalid"), ("local", "0.0.0.0"),
+                                    ("local", "http://127.0.0.1:99999")):
+                with self.subTest(region=region, address=address), self.assertRaises(RegistryError) as error:
+                    resolve_node(registry, "dummy", "main", {"SELECTED": region, "TEST_URL": address})
+                self.assertIn("localPolicy", str(error.exception))
+                self.assertNotIn(address, str(error.exception))
+
+    def test_redis_manifest_restores_missing_pair_and_preserves_user_values(self):
+        manifest = Path(__file__).resolve().parents[1] / "examples/local-auth/fixtures.json"
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            sample = root / ".injector-local/redis/session.ips"
+            variables = sample.with_suffix(".variables.json")
+            self.assertEqual(len(scaffold(manifest, root)["files"]), 2)
+            self.assertFalse(sample.exists())
+            scaffold(manifest, root, apply=True)
+            self.assertEqual(sample.read_text().strip(), "127.0.0.1")
+            self.assertEqual(json.loads(variables.read_bytes()), {})
+            variables.write_bytes(b'{"demo":"edited"}')
+            sample.unlink()
+            scaffold(manifest, root, apply=True)
+            self.assertTrue(sample.is_file())
+            self.assertEqual(variables.read_bytes(), b'{"demo":"edited"}')
+
     def test_inventory_and_preflight_share_cache_without_leaking_categories(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

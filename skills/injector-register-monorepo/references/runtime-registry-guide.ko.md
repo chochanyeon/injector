@@ -26,6 +26,8 @@ Spring 설정이나 실행별 fixtureManifest가 필요하면 검토 후 v1.1로
 
 로컬 파일이 필요하면 선택한 실행의 `execution.fixtureManifest`를 선언 registry 기준으로 지정한다. 샘플만 manifest 옆에 두고 목적지는 앱 checkout 기준으로 적는다. `registry-tools scaffold` 미리보기로 목적지를 확인한다. `sandbox start`는 없는 파일만 생성한다.
 
+로컬 Redis 클러스터마다 <cluster>.ips와 <cluster>.variables.json을 [두 파일이 포함된 예제](../../../examples/local-auth/fixtures.json)처럼 manifest에 함께 선언한다. 주소 문법과 필수 JSON 키는 로더에서 확인한다. 모르는 키는 검토 대상으로 남긴다. 전용 로컬 variant에서 localPolicy.envEquals로 stage·region·프로필·refresh 설정을, loopbackEndpoints로 주입된 URL과 Redis 호스트를 검사한다. 게이트웨이와 upstream의 최종 설정 출처를 각각 추적해 onboarding/findings.md에 남긴다.
+
 `@Value`가 누락되면 `springConfig.sources`에 `@PropertySource`를 선언한 의존 모듈도 포함한다. `sandbox check`의 `propertySources`에서 발견 경로와 미확인 선언을 확인한 후 필요한 키를 결정한다. [실행 가이드](../../../docs/agent-runtime.ko.md)
 
 IntelliJ의 projectPath는 .run을 읽는 IDE 프로젝트 루트이며 서비스 소스 폴더와 같다고 단정하지 않는다. 모노레포 전체를 하나의 프로젝트로 열면 보통 projectPath는 루트이고 module이 서비스를 구분한다. 서비스를 별도 프로젝트로 여는 흐름이면 그 프로젝트 경로를 지정한다. 실제 IDE 실행 방식을 확인해 XML이 잘못된 하위 폴더에 생성되지 않게 한다.

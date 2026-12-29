@@ -159,6 +159,8 @@ python <injector>/injector.py registry-tools migrate-ports platform --registry <
 python <injector>/injector.py verify-matrix matrix.json --registry <registry> --project <checkout> --output <new-report-dir>
 ```
 
+[로컬 게이트웨이와 Redis](../examples/local-auth/README.ko.md)에 registry 1.1 localPolicy, Redis 파일 쌍, upstream 선택과 HTTP v3 검증 매트릭스 예제가 있다. 리다이렉트의 expect.location에는 현재 서비스의 검토한 절대 경로 하나를 지정한다. 요청을 자동으로 따라가지 않고 Location 헤더 한 개와 정확히 대조한다. 누락·불일치·중복은 실패하며 수신 URL을 저장하지 않는다. 쿼리와 외부 주소는 제외한다.
+
 fixture manifest는 `{"schemaVersion":1,"files":[{"path":".injector-local/config.yml","template":"templates/config.example.yml"}]}` 형식이다. 템플릿은 manifest, 목적지는 체크아웃 기준 상대 경로다. 기존 파일은 보존된다. 공유 템플릿에는 샘플 값만 사용한다.
 
 registry 1.1에서 선택한 process, intellij, compose 또는 group의 `execution`에 `"fixtureManifest":"fixtures/files.json"`을 추가한다. `prepare`와 `sandbox start`는 실행 요건 검사 전에 누락된 파일만 생성한다. `sandbox check`는 파일을 생성하지 않는다. import한 경우에도 manifest는 선언한 registry 기준, template은 manifest 폴더 기준, path는 해당 노드의 소스 checkout 기준이다.

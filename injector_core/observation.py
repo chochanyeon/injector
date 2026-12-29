@@ -102,13 +102,18 @@ def _project_fields(body, pointers):
     return fields
 
 
-def _response_check(check_id, phase, expected, status, content):
+def _response_check(check_id, phase, expected, status, content, headers=()):
     evidence = {"id": check_id, "when": phase, "expected": expected, "verdict": "INCONCLUSIVE"}
     if status is None:
         return {**evidence, "reason": "response-unavailable"}
     actual = evidence["actual"] = {"status": status}
     expected_fields = expected.get("fields", {})
     if status == expected["status"]:
+        # Retain only the exact reviewed local destination. Never persist a raw redirect or follow it.
+        if "location" in expected:
+            locations = [value for key, value in headers if key.lower() == "location"]
+            if locations == [expected["location"]]:
+                actual["location"] = expected["location"]
         try:
             actual["fields"] = _project_fields(content, expected_fields)
         except (ValueError, RecursionError):
@@ -197,11 +202,11 @@ class ResponseObservation:
             if body is not None:
                 headers.append(("Content-Type", "application/json"))
             try:
-                status, _, content = _exchange(self.target, request["method"], request["path"], body, headers)
+                status, response_headers, content = _exchange(self.target, request["method"], request["path"], body, headers)
             except (OSError, HTTPException, ValueError) as error:
                 raise RegistryError(f"could not replay HTTP step {number}") from error
             identifier = "response" if step is self.scenario else f"setup-{number}"
-            check = _response_check(identifier, "response", step["expect"], status, content)
+            check = _response_check(identifier, "response", step["expect"], status, content, response_headers)
             checks.append(check)
             if check["verdict"] != "PASS":
                 break
@@ -210,7 +215,7 @@ class ResponseObservation:
             "schemaVersion": 3, "scenario": self.scenario["name"], "scenarioDigest": self.digest,
             "profile": plan["profile"], "targetNode": self.target_node,
             "variants": {step["node"]: step["variant"] for step in plan["steps"]},
-            "coverage": "observed", "target": {"status": status, "fields": check["actual"].get("fields", {})},
+            "coverage": "observed", "target": {"fields": {}, **check["actual"]},
             "checks": checks,
         }, "observation")
 

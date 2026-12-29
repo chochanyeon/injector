@@ -35,6 +35,29 @@ def artifact(coverage="observed"):
 
 
 class HTTPObservationTests(unittest.TestCase):
+    def test_redirect_compares_exact_reviewed_location_and_never_exports_unknown_headers(self):
+        from injector_core.observation import ResponseObservation
+        from injector_core.observation_contract import validate_document
+
+        scenario = {"schemaVersion": 3, "name": "redirect", "targetEndpoint": "http",
+                    "request": {"method": "GET", "path": "/protected"},
+                    "expect": {"status": 302, "location": "/login"}}
+        runner = ResponseObservation(validate_document(scenario, "scenario"))
+        runner.target_node, runner.target = "gateway", None
+        plan = {"profile": "local", "steps": [{"node": "gateway", "variant": "local"}]}
+        for locations, verdict in ((["/login"], "PASS"), ([], "FAIL"), (["/login", "/login"], "FAIL"),
+                                   (["https://outside.invalid/login?code=hidden"], "FAIL")):
+            headers = [("location", path) for path in locations] + [("Set-Cookie", "hidden")]
+            with patch("injector_core.observation._exchange", return_value=(302, headers, b"")) as exchange:
+                report = runner.capture(plan)
+            self.assertEqual(exchange.call_count, 1)
+            self.assertNotIn("hidden", json.dumps(report))
+            self.assertEqual(report["checks"][0]["verdict"], verdict)
+            self.assertEqual(compare_observations(report, report)["verdict"], verdict)
+        for path in ("//untrusted", "/login?code=secret", "https://outside.invalid", "/login#id"):
+            with self.assertRaises(RegistryError):
+                validate_document({**scenario, "expect": {"status": 302, "location": path}}, "scenario")
+
     def test_order_flow_uses_live_ids_and_stops_after_a_failed_check(self):
         from injector_core.observation import ResponseObservation
         from injector_core.observation_contract import validate_document

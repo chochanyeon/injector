@@ -236,6 +236,41 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
                 return result
         self.fail(f"data operation did not finish: {result}")
 
+    def test_local_auth_verifies_approved_routes_and_sessions_with_upstream(self):
+        import yaml
+
+        shutil.copytree(ROOT / "examples/local-auth", self.project, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns(".injector-local", ".local", "__pycache__"))
+        registry = json.loads(self.registry.read_bytes())
+        compose = self.project / "infra/compose.yaml"
+        config = yaml.safe_load(compose.read_bytes())
+        for node in registry["nodes"]:
+            port = free_port()
+            for variant in node["variants"].values():
+                endpoint, = variant["endpoints"].values()
+                endpoint["addresses"]["host"]["port"] = port
+                if node["id"] == "redis":
+                    config["services"]["redis"]["ports"] = [f"127.0.0.1:{port}:6379"]
+                else:
+                    endpoint["bind"]["port"] = port
+                    variant["env"]["APP_PORT"] = str(port)
+        compose.write_text(yaml.safe_dump(config), encoding="utf-8")
+        self.registry.write_text(json.dumps(registry), encoding="utf-8")
+        result = self.cli("start", "--registry", self.registry, "--target", "gateway", "--profile", "upstream")
+        session = result["sessionId"]
+        self.addCleanup(self.reset, session)
+        ready = self.wait(session, lambda item: item["status"] not in ACTIVE_START, "gateway did not start", timeout=150)
+        self.assertEqual(ready["status"], "ready", ready)
+        self.assertEqual(set(ready["nodes"]), {"platform", "gateway", "redis"})
+        for case in json.loads((self.project / "matrix.json").read_bytes())["cases"]:
+            with self.subTest(case=case["name"]):
+                report = self.cli("verify", "--session", session, "--scenario", self.project / case["scenario"],
+                                  "--wait-ms", "20000")
+                self.assertEqual(report.get("evidenceStatus"), "intact", report)
+                evidence = Path(report["observation"]).read_text(encoding="utf-8")
+                self.assertEqual(report["verdict"], "PASS", evidence)
+                self.assertNotIn("demo:", evidence)
+
     def test_local_state_recovers_service_data_in_session_volumes(self):
         import yaml
 

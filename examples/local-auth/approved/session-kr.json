@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 3,
+  "name": "session-kr",
+  "targetEndpoint": "http",
+  "request": {
+    "method": "POST",
+    "path": "/session",
+    "json": {
+      "id": "{value}"
+    },
+    "bindings": {
+      "/json/id": {
+        "step": 1,
+        "field": "/id"
+      }
+    }
+  },
+  "expect": {
+    "status": 200,
+    "fields": {
+      "/exists": true,
+      "/role": "domestic"
+    }
+  },
+  "setup": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/login",
+        "headers": {
+          "x-market": "KR"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "fields": {
+          "/role": "domestic",
+          "/source": "local-platform"
+        }
+      }
+    }
+  ]
+}

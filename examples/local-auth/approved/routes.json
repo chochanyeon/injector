@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 3,
+  "name": "routes",
+  "targetEndpoint": "http",
+  "request": {
+    "method": "GET",
+    "path": "/routes"
+  },
+  "expect": {
+    "status": 200,
+    "fields": {
+      "/routeCount": 5,
+      "/loginFilter": "login",
+      "/protectedFilter": "session",
+      "/region": "local"
+    }
+  }
+}

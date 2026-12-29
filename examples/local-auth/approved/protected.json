@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 3,
+  "name": "protected",
+  "targetEndpoint": "http",
+  "request": {
+    "method": "GET",
+    "path": "/protected"
+  },
+  "expect": {
+    "status": 302,
+    "location": "/login"
+  }
+}

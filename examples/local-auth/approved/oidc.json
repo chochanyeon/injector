@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 3,
+  "name": "oidc",
+  "targetEndpoint": "http",
+  "setup": [
+    {
+      "request": {"method": "GET", "path": "/login"},
+      "expect": {"status": 302, "location": "/oidc/authorize"}
+    }
+  ],
+  "request": {"method": "GET", "path": "/oidc/authorize"},
+  "expect": {"status": 200, "fields": {"/provider": "local-oidc"}}
+}

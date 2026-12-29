@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "files": [
+    {"path": ".injector-local/redis/session.ips", "template": "templates/session.ips"},
+    {"path": ".injector-local/redis/session.variables.json", "template": "templates/session.variables.json"}
+  ]
+}

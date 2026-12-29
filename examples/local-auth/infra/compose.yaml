@@ -1,0 +1,14 @@
+services:
+  redis:
+    image: docker.io/library/redis:7.4.6
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:19853:6379"]
+    volumes: ["sessions:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  sessions: {}
