@@ -96,6 +96,25 @@ class SandboxFixture:
 
 
 class BrokerLifecycleTest(SandboxFixture, unittest.TestCase):
+    def test_broker_refresh_updates_source_digest_after_a_worktree_edit(self):
+        self.addCleanup(self.cli, "broker", "stop")
+        started = self.cli("broker", "start")
+        self.assertEqual(started["status"], "running", started)
+        self.assertFalse(self.cli("broker", "status")["stale"])
+        with (self.checkout / "injector_core/sandbox.py").open("ab") as stream:
+            stream.write(b"\n# local checkout edit\n")
+        status = self.cli("broker", "status")
+        doctor = self.cli("doctor")["broker"]
+        for report in (status, doctor):
+            self.assertTrue(report["stale"], report)
+            self.assertNotEqual(report["checkoutSourceDigest"], report["runtime"]["sourceDigest"])
+            self.assertEqual(report["refreshCommand"][-3:], ["sandbox", "broker", "refresh"])
+        self.cli("broker", "refresh")
+        refreshed = self.cli("broker", "status")
+        self.assertFalse(refreshed["stale"], refreshed)
+        self.assertEqual(refreshed["runtime"]["sourceDigest"], status["checkoutSourceDigest"])
+        self.assertNotIn("refreshCommand", refreshed)
+
     def test_concurrent_broker_starts_share_one_owner_and_ignore_stale_public_record(self):
         directory = self.checkout / ".local/sandbox-broker"
         directory.mkdir(parents=True)

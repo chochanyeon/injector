@@ -47,7 +47,7 @@ python3 "$INJECTOR_ROOT/scripts/devin_setup.py" --mcp-config --registry "$INJECT
 
 `--project-root <directory>`를 한 번 이상 추가해 다른 체크아웃을 승인할 수 있다. check, start, list, doctor의 `project` 인자로 선택한다. 기본 체크아웃은 항상 포함된다. 검증에 사용할 `--scenario <file>`, `--baseline <file>`도 승인한다. 기본값을 선택하려면 승인 경로를 `--default-scenario` 또는 `--default-baseline`으로 추가한다. 첫 실행 요청에서 MCP 프로세스의 환경으로 브로커를 시작한다. `sandbox_doctor`에서 브로커 연결과 시작 정보를 확인한다. 환경변수 변경을 반영하려면 해당 셸에서 `sandbox broker refresh`를 실행한다. Windows에서 `broker_external_required`가 나오면 그 셸에서 `sandbox broker start`를 실행한 뒤 MCP 도구를 사용한다.
 
-`sandbox_doctor`와 `sandbox broker status`는 브로커가 시작할 때의 리비전을 현재 Injector 체크아웃과 비교한다. `stale: true`이면 원하는 환경이 설정된 셸에서 응답의 `refreshCommand`를 실행한다. `null`은 비교에 필요한 리비전을 확인할 수 없다는 뜻이다.
+`sandbox broker status`와 `sandbox_doctor`는 시작 당시의 Git 리비전과 실행 소스의 SHA-256을 현재 checkout과 비교한다. `runtime.sourceDigest`는 기동 시점, `checkoutSourceDigest`는 조회 시점의 값이다. `sourceChanged: true`이면 커밋 전 수정도 감지한 것이다. `stale: true`일 때 의도한 환경의 셸에서 `refreshCommand`를 실행한 뒤 다시 조회한다. `null`은 비교할 정보가 부족하다는 의미다. 이전 버전의 브로커는 리비전만 비교한다.
 
 Windows의 Verifier MCP는 브로커가 실행 중이면 그 환경에서 계획, 실행 상태, 승인 여부를 확인한다. 계획 진단이나 실패 체크아웃 보존을 사용하기 전에 이전 브로커를 갱신한다. 실제로 검증하려는 환경이 설정된 셸에서 브로커를 시작한다.
 

@@ -14,6 +14,48 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SpringConfigCheckTests(unittest.TestCase):
+    def test_additional_classpath_file_overrides_defaults_without_loading_profile_siblings(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            resources = root / "resources"
+            region = resources / "infra/VDC_KR"
+            region.mkdir(parents=True)
+            (resources / "application.yml").write_text("region.key: ${absent}\n", encoding="utf-8")
+            (region / "application.yml").write_text(
+                "region.key: local-only-value\nspring.config.import: shared.properties\n", encoding="utf-8")
+            (region / "shared.properties").write_text("region.other=ok\n", encoding="utf-8")
+            (region / "application-local.yml").write_text(
+                "spring.config.import: deliberately-missing.yml\n", encoding="utf-8")
+            (root / "App.java").write_text('@Value("${region.key}") @Value("${region.other}")', encoding="utf-8")
+            variant = process_variant(free_port())
+            variant["springConfig"] = {"resourceRoots": ["resources"], "sources": ["App.java"],
+                                       "requireValueKeys": True}
+            variant["env"] = {"SPRING_PROFILES_ACTIVE": "local"}
+
+            def check(location):
+                variant["env"]["SPRING_CONFIG_ADDITIONAL_LOCATION"] = location
+                write_registry(root, {"schemaVersion": "1.1", "nodes": [
+                    {"id": "app", "kind": "application", "variants": {"local": variant}}],
+                    "profiles": {"local": {"targets": ["app"], "selections": {"app": "local"}}}})
+                report = sandbox.dispatch("check", registry=str(root / "registry.json"), target="app")
+                self.assertNotIn("local-only-value", json.dumps(report))
+                self.assertIn("springConfig", report, report)
+                return report["springConfig"]["app"]
+
+            exact = "classpath:/infra/VDC_KR/application.yml"
+            checked = check(exact + ",optional:classpath:absent.yml")
+            self.assertEqual(checked["status"], "checked", checked)
+            self.assertEqual([item["status"] for item in checked["additionalLocations"]], ["found", "optional-missing"])
+            self.assertIn("resources/infra/VDC_KR/shared.properties", checked["configFiles"])
+            self.assertNotIn("resources/infra/VDC_KR/application-local.yml", checked["configFiles"])
+            self.assertEqual(check("classpath:absent.yml")["additionalLocations"][0]["status"], "missing")
+            for location in ("classpath:/infra/VDC_KR/", "classpath:/infra/*/application.yml", "classpath*:all.yml",
+                             "file:resources/application.yml", "classpath:/../application.yml"):
+                with self.subTest(location=location):
+                    result = check(exact + "," + location)
+                    self.assertEqual(result["additionalLocations"][1]["status"], "unverified")
+                    self.assertEqual(result["status"], "blocked")
+
     def test_dependency_property_sources_satisfy_values_and_flag_dynamic_locations(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

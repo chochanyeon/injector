@@ -164,6 +164,7 @@ Follow the order below. T-130, T-131, and T-140 were prioritized after T-040 at 
 | [T-1480](work-items/T-1480.md) | Switch a target or group member in a warm session | Complete | Complete | [Verification](work-items/T-1480.md#verification) |
 | [T-1490](work-items/T-1490.md) | Report VDC migration keys by source scope | Complete | Complete | [Verification](work-items/T-1490.md#verification) |
 | [T-1500](work-items/T-1500.md) | Prepare declared fixtures and check Spring property defaults | Complete | Complete | [Verification](work-items/T-1500.md#verification) |
+| [T-1510](work-items/T-1510.md) | Detect broker source edits and resolve exact Spring additional files | Complete | Complete | [Verification](work-items/T-1510.md#verification) |
 
 Completion applies to the scope documented in each row. Drafts define scope and acceptance criteria. Detailed designs follow.
 

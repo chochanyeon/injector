@@ -47,7 +47,7 @@ Merge the generated `mcpServers` entry into `~/.config/devin/mcp_config.json` on
 
 Add one or more `--project-root <directory>` entries to approve alternate checkouts. Use `project` in check, start, list, or doctor to select one. The default checkout is always included. Add reviewed `--scenario <file>` and `--baseline <file>` entries for verification. To select defaults, also pass `--default-scenario` or `--default-baseline` with an approved path. The first launch request starts the broker with the MCP process's environment. Check `sandbox_doctor` for broker health and startup metadata. To apply changed environment variables, run `sandbox broker refresh` from the intended shell. If Windows reports `broker_external_required`, run `sandbox broker start` from that shell before calling the MCP tools.
 
-`sandbox_doctor` and `sandbox broker status` compare the running broker's startup revision with the current Injector checkout. If `stale: true`, run the returned `refreshCommand` from the intended shell. A null value means a revision was unavailable.
+`sandbox broker status` and `sandbox_doctor` compare the startup Git revision and SHA-256 of executable sources against the current checkout. Compare `runtime.sourceDigest` with `checkoutSourceDigest`. `sourceChanged: true` includes uncommitted edits. For `stale: true`, run the returned `refreshCommand` from the intended shell and recheck status. A null comparison means evidence was unavailable. Legacy brokers fall back to revision checks.
 
 On Windows, Verifier MCP uses the worker's broker for planning, status and gates when it is running. Refresh an older broker before using plan diagnostics or failed checkout retention. Start the broker from the environment you intend to verify.
 

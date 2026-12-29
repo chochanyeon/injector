@@ -101,6 +101,8 @@ Spring 검사로 차단된 경우에도 `snapshotCapability`를 확인한다. �
 
 모노레포의 디렉터리 구조에 맞춰 registry 1.1 variant에 `springConfig.resourceRoots`와 선택 항목인 `springConfig.sources`를 지정한다. 경로는 해당 노드의 체크아웃을 기준으로 한다. 누락된 키나 부분적으로만 검사된 설정도 차단하려면 `springConfig.requireValueKeys`를 켠다. 원격 설정, 사용자 정의 로더, 컨테이너 내부 파일, 복잡한 프로필 활성화나 설정 위치는 일부만 검사할 수 있다. 앱 코드가 등록하는 설정과 빈 활성화는 실행 후 검사로 확인한다.
 
+`spring.config.additional-location`에 `classpath:/infra/VDC_KR/application.yml`처럼 구체적인 파일을 지정한다. JVM 옵션, 실행 인자, `SPRING_CONFIG_ADDITIONAL_LOCATION` 또는 주입한 Spring 설정을 사용한다. `sandbox check`는 일반 설정을 읽은 뒤 나열 순서대로 추가 파일을 적용하고 `springConfig.<node>.additionalLocations`에 결과를 기록한다. 필수 파일이 없으면 `missing`으로 차단한다. `optional:` 파일이 없으면 `optional-missing`이다. 디렉터리, 와일드카드, `file:`은 `unverified`다. 추가 파일 이름에 활성 프로필을 붙여 형제 파일을 자동 탐색하는 기능은 후속 범위다.
+
 Compose의 `snapshotCapability`는 명시적 익명 마운트와 다른 마운트로 덮이지 않은 이미지 볼륨 선언을 표시한다. 로컬에 있는 이미지를 확인하며 이미지가 없거나 빌드가 필요한 서비스는 `unknown`이다. 스냅샷 리허설 계획 전에 `supported`를 확인한다. `snapshot_volume_ownership` 오류의 `error.volumes`에는 기록이 있는 경우 해당 노드, 서비스와 마운트 경로가 들어간다.
 
 스캔은 리터럴 키와 플레이스홀더에 기본값이 있는지를 반환하며 실제 값과 기본값 내용은 생략한다. 활성 프로필, 설정 import, 동적 표현식은 Spring이 실행 중 해석한다. 스캔에서 확인한 설정 후보를 검토하고 readiness로 기동을 확인한다.

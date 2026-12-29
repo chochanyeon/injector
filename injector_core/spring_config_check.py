@@ -196,13 +196,18 @@ def inspect(project, variant, working, settings, environment, command, compose_s
             issues.append({"code": "spring_config_unreadable", "source": name})
         return "found"
 
-    def resolve_imports(locations, source, index, local=None):
+    additional_locations = []
+
+    def resolve_imports(locations, source, index, local=None, *, additional=False):
         if not isinstance(locations, list):
             locations = locations.split(",") if isinstance(locations, str) else [locations]
         for number, raw in enumerate(locations, 1):
             entry = {"source": source.relative_to(project).as_posix() if source else None,
                      "document": index, "index": number}
-            imports.append(entry)
+            if additional:
+                additional_locations.append(entry)
+            else:
+                imports.append(entry)
             if not isinstance(raw, str) or not raw.strip():
                 entry["status"] = "unverified"
                 continue
@@ -226,6 +231,10 @@ def inspect(project, variant, working, settings, environment, command, compose_s
             if lookup("spring.config.on-not-found", local) == "ignore":
                 optional = entry["optional"] = True
             which, colon, tail = location.partition(":")
+            if additional and (which != "classpath" or not colon or ".." in Path(tail).parts
+                               or any(char in tail for char in ";:$]\\")):
+                entry["status"] = "unverified"
+                continue
             if any(char in location for char in "*?[\x00") or (colon and which not in ("classpath", "file")):
                 entry["status"] = "unverified"
                 continue
@@ -241,7 +250,10 @@ def inspect(project, variant, working, settings, environment, command, compose_s
             if candidates[0].suffix not in _FILE_TYPES:
                 entry["status"] = "unverified"
                 continue
-            safe = [path for path in candidates if path.resolve().is_relative_to(project)]
+            if additional:
+                safe = [path for root, path in zip(roots, candidates) if path.resolve().is_relative_to(root)]
+            else:
+                safe = [path for path in candidates if path.resolve().is_relative_to(project)]
             if not safe:
                 entry["status"] = "unverified"
                 continue
@@ -259,6 +271,8 @@ def inspect(project, variant, working, settings, environment, command, compose_s
                     entry["file"] = match.relative_to(project).as_posix()
             if entry["status"] == "found":
                 entry["file"] = match.resolve().relative_to(project).as_posix()
+                if additional:
+                    continue
                 if profiles:
                     visit_profile_imports(match)
                 else:
@@ -279,7 +293,7 @@ def inspect(project, variant, working, settings, environment, command, compose_s
     if runner != "compose":
         search.extend((working, working / "config"))
     replaces_defaults = any(lookup(key) for key in ("spring.config.name", "spring.config.location"))
-    for key in ("spring.config.name", "spring.config.location", "spring.config.additional-location", "spring.application.json"):
+    for key in ("spring.config.name", "spring.config.location", "spring.application.json"):
         if lookup(key):
             issues.append({"code": "spring_config_source_unverified", "property": key})
     search = [] if replaces_defaults else list(dict.fromkeys(search))
@@ -300,6 +314,9 @@ def inspect(project, variant, working, settings, environment, command, compose_s
                 visit(path / f"application-{profile}{suffix}", optional=True)
     if (location := _lookup("spring.config.import", supplied, environment, {})) is not None:
         resolve_imports(location, None, 0)
+    additional = _lookup("spring.config.additional-location", supplied, environment, {})
+    if additional:
+        resolve_imports(additional, None, 0, additional=True)
     # Property sources contribute defaults for bean injection, after Config Data has loaded.
     property_sources = []
     defaults = {}
@@ -367,11 +384,13 @@ def inspect(project, variant, working, settings, environment, command, compose_s
             issues.append({"code": "spring_sources_missing"})
     if references:
         issues.extend(references["issues"])
-    missing = [item for item in imports if item["status"] in ("missing", "unresolved") and not item["optional"]]
+    locations = imports + additional_locations
+    missing = [item for item in locations if item["status"] in ("missing", "unresolved") and not item["optional"]]
     missing.extend(item for item in property_sources if item["status"] == "missing")
-    partial = bool(issues or any(item["status"] in ("unverified", "unresolved") for item in imports + property_sources))
+    partial = bool(issues or any(item["status"] in ("unverified", "unresolved") for item in locations + property_sources))
     strict = options.get("requireValueKeys", False) or vdc is not None
     blocked = bool(missing or strict and (partial or not references or references["referenceCount"]))
     return {"status": "blocked" if blocked else "partial" if partial else "checked", "imports": imports,
             "issues": issues, "configFiles": sorted(path.relative_to(project).as_posix() for path in seen),
-            "propertySources": property_sources, "missingValueReferences": references}
+            "additionalLocations": additional_locations, "propertySources": property_sources,
+            "missingValueReferences": references}

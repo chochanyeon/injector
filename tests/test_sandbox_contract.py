@@ -337,6 +337,43 @@ class SandboxContractTests(unittest.TestCase):
         manage.assert_not_called()
         dispatch.assert_called_once()
 
+    def test_broker_status_and_doctor_detect_dirty_tree_without_changing_head(self):
+        with TemporaryDirectory() as folder, patch.object(sandbox_broker, "ROOT", Path(folder)), \
+                patch.object(sandbox_broker, "_checkout_revision", return_value="a" * 40), \
+                patch.object(sandbox_broker, "_read", return_value={"version": "1"}):
+            root = Path(folder)
+            (root / "injector.py").write_bytes(b"")
+            module = root / "injector_core" / "runner.py"
+            module.parent.mkdir()
+            module.write_bytes(b"before")
+            (root / "verifier").mkdir()
+            runtime = sandbox_broker._runtime_metadata()
+            self.assertEqual(len(runtime["sourceDigest"]), 64)
+            running = {"status": "running", "runtime": runtime}
+            with patch.object(sandbox_broker, "_record", return_value={"pid": 42}), \
+                    patch.object(sandbox_broker, "_health", return_value=running), \
+                    patch.object(sandbox_broker, "_request", return_value={"broker": running}):
+                (root / "notes.md").write_bytes(b"review")
+                (module.parent / "__pycache__").mkdir()
+                (module.parent / "__pycache__" / "runner.pyc").touch()
+                self.assertFalse(sandbox_broker.broker_health()["stale"])
+                module.write_bytes(b"edited")
+                for report in (sandbox_broker.broker_health(), sandbox_broker.mcp_launch("doctor", {})["broker"]):
+                    self.assertTrue(report["stale"])
+                    self.assertTrue(report["sourceChanged"])
+                    self.assertEqual(report["checkoutRevision"], runtime["commit"])
+                    self.assertEqual(report["refreshCommand"][-3:], ["sandbox", "broker", "refresh"])
+                module.write_bytes(b"before")
+                self.assertFalse(sandbox_broker.broker_health()["stale"])
+                extra = root / "verifier" / "new.py"
+                extra.touch()
+                self.assertTrue(sandbox_broker.broker_health()["stale"])
+                extra.unlink()
+                with patch.object(sandbox_broker, "_checkout_revision", return_value=None):
+                    self.assertFalse(sandbox_broker.broker_health()["stale"])
+                    module.unlink()
+                    self.assertTrue(sandbox_broker.broker_health()["stale"])
+
     def test_broker_status_compares_current_and_legacy_startup_revisions(self):
         head = "a" * 40
         for runtime, current, expected in (({"commit": head}, head, False),

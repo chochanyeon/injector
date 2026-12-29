@@ -1,6 +1,7 @@
 """Local launcher whose workers survive the MCP client's subprocess lifetime."""
 import argparse
 from contextlib import ExitStack
+from hashlib import sha256
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler
 import json
@@ -85,6 +86,28 @@ def _checkout_revision():
     return None
 
 
+def _source_digest():
+    """Fingerprint the executable checkout, including untracked modules, without Git."""
+    def fail(error):
+        raise error
+
+    paths = [ROOT / "injector.py"]
+    try:
+        for package in ("injector_core", "verifier"):
+            for directory, children, files in os.walk(ROOT / package, onerror=fail):
+                children[:] = [name for name in children if not name.startswith(".")
+                               and name not in ("__pycache__", "build", "node_modules")]
+                paths.extend(Path(directory) / name for name in files if name.endswith((".py", ".gradle")))
+        digest = sha256()
+        for path in sorted(paths, key=lambda item: item.relative_to(ROOT).as_posix()):
+            digest.update(path.relative_to(ROOT).as_posix().encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(sha256(path.read_bytes()).digest())
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
 def _with_checkout_status(status):
     if status["status"] == "stopped":
         return status
@@ -98,9 +121,18 @@ def _with_checkout_status(status):
         stale = commit != current
     elif current and revision:
         stale = not current.startswith(revision)
-    result = {**status, "stale": stale, "checkoutRevision": current}
+    started = running.get("sourceDigest")
+    digest = _source_digest()
+    changed = started != digest if started and digest else None
+    if stale is not True and "sourceDigest" in running:
+        stale = changed
+    result = {**status, "stale": stale, "checkoutRevision": current,
+              "checkoutSourceDigest": digest, "sourceChanged": changed}
+    result.pop("refreshCommand", None)
+    result.pop("warning", None)
     if stale:
-        result.update(warning="The broker was started from a different Injector revision. Refresh it from a shell.",
+        reason = "source files" if changed else "revision"
+        result.update(warning=f"The broker was started from different Injector {reason}. Refresh it from a shell.",
                       refreshCommand=[sys.executable, str(ROOT / "injector.py"), "sandbox", "broker", "refresh"])
     return result
 
@@ -109,6 +141,7 @@ def _runtime_metadata():
     commit = _checkout_revision()
     version = _read(ROOT / "plugins" / "injector-sandbox" / "plugin.json")["version"]
     return {"version": version, "revision": commit[:7] if commit else None, "commit": commit,
+            "sourceDigest": _source_digest(),
             "python": sys.version.split()[0], "platform": sys.platform,
             "executable": sys.executable, "workingDirectory": os.getcwd(), "podman": shutil.which("podman"),
             "containerConnectionConfigured": any(key in os.environ for key in ("CONTAINER_HOST", "CONTAINER_CONNECTION"))}
