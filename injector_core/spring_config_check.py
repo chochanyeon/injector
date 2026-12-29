@@ -129,7 +129,7 @@ def inspect(project, variant, working, settings, environment, command, compose_s
     if options and any(not root.is_relative_to(project) or not root.is_dir() for root in roots):
         raise RegistryError("Spring resourceRoots must be existing directories inside the checkout")
     roots = [root for root in roots if root.is_relative_to(project) and root.is_dir()]
-    if not roots:
+    if not roots and not sources_override:
         return None
     sources = sources_override or options.get("sources", [])
     if not sources:
@@ -300,29 +300,78 @@ def inspect(project, variant, working, settings, environment, command, compose_s
                 visit(path / f"application-{profile}{suffix}", optional=True)
     if (location := _lookup("spring.config.import", supplied, environment, {})) is not None:
         resolve_imports(location, None, 0)
+    # Property sources contribute defaults for bean injection, after Config Data has loaded.
+    property_sources = []
+    defaults = {}
+
+    def load_property_source(source, line, location, optional):
+        entry = {"source": source.relative_to(project).as_posix(), "line": line,
+                 "optional": optional, "status": "unverified"}
+        property_sources.append(entry)
+        if location is None:
+            return
+        expanded, _ = _expand(location, lookup)
+        if not expanded or not expanded.startswith("classpath:"):
+            return
+        resource = expanded.removeprefix("classpath:").lstrip("/")
+        if (not resource.endswith(".properties") or any(char in resource for char in "*?[]\\$:")
+                or ".." in Path(resource).parts):
+            return
+        if "$" not in location:
+            entry["resource"] = resource
+        candidates = list(roots)
+        for parent in source.parents:
+            if parent == project:
+                break
+            if parent.name == "main" and parent.parent.name == "src":
+                candidates.append(parent / "resources")
+                break
+        try:
+            for root in dict.fromkeys(candidates):
+                path = (root / resource).resolve()
+                if not path.is_relative_to(root) or not path.is_relative_to(project):
+                    return
+                if path.is_file():
+                    if "$" not in location:
+                        entry["path"] = path.relative_to(project).as_posix()
+                    documents = list(_documents(path))
+                    for document in documents:
+                        defaults.update(document)
+                    entry["status"] = "found"
+                    return
+            entry["status"] = "optional-missing" if optional else "missing"
+        except (OSError, ValueError, RuntimeError):
+            return
+
+    def value_lookup(key):
+        value = lookup(key)
+        return defaults.get(key) if value is None else value
+
     def missing_value(hit):
-        value = lookup(hit["key"])
+        value = value_lookup(hit["key"])
         if value is None:
             return not hit["hasDefault"]
         if isinstance(value, str) and "${" in value:
-            resolved, missing = _expand(value, lookup)
+            resolved, missing = _expand(value, value_lookup)
             if resolved is None and not missing:
                 issues.append({"code": "spring_value_unverified", "property": hit["key"]})
             return bool(missing)
         return False
 
-    references = scan(project, sources, select=missing_value, cache=source_cache) if sources else None
+    references = scan(project, sources, select=missing_value, cache=source_cache,
+                      on_property_source=load_property_source) if sources else None
     if vdc is not None:
-        if not seen:
+        if not seen and not any(item["status"] == "found" for item in property_sources):
             issues.append({"code": "spring_config_files_missing"})
         if not references or not references["filesScanned"]:
             issues.append({"code": "spring_sources_missing"})
     if references:
         issues.extend(references["issues"])
     missing = [item for item in imports if item["status"] in ("missing", "unresolved") and not item["optional"]]
-    partial = bool(issues or any(item["status"] in ("unverified", "unresolved") for item in imports))
+    missing.extend(item for item in property_sources if item["status"] == "missing")
+    partial = bool(issues or any(item["status"] in ("unverified", "unresolved") for item in imports + property_sources))
     strict = options.get("requireValueKeys", False) or vdc is not None
     blocked = bool(missing or strict and (partial or not references or references["referenceCount"]))
     return {"status": "blocked" if blocked else "partial" if partial else "checked", "imports": imports,
             "issues": issues, "configFiles": sorted(path.relative_to(project).as_posix() for path in seen),
-            "missingValueReferences": references}
+            "propertySources": property_sources, "missingValueReferences": references}

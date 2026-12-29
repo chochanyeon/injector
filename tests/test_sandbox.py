@@ -36,6 +36,35 @@ class SandboxTests(unittest.TestCase):
             with self.assertRaisesRegex(sandbox.SandboxError, "invalid sandbox status"):
                 session.read_state()
 
+    def test_start_creates_only_selected_fixtures_before_running_process(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data = fixture(root)
+            data["schemaVersion"] = "1.1"
+            choices = data["nodes"][0]["variants"]
+            execution = choices["local"]["execution"]
+            execution["fixtureManifest"] = "files.json"
+            execution["command"][-1] = "from pathlib import Path; assert Path('local/redis').is_file(); " + execution["command"][-1]
+            choices["unused"] = process_variant(free_port())
+            choices["unused"]["execution"]["fixtureManifest"] = "absent.json"
+            (root / "redis.sample").write_bytes(b"localhost")
+            (root / "files.json").write_text(json.dumps({"schemaVersion": 1, "files": [
+                {"path": "local/redis", "template": "redis.sample"}]}), encoding="utf-8")
+            request = {"registry": str(root / "registry.json"), "target": "main"}
+            execution["fixtureManifest"] = "../outside.json"
+            write_registry(root, data)
+            self.assertNotEqual(dispatch("check", **request)["status"], "ready")
+            execution["fixtureManifest"] = "files.json"
+            write_registry(root, data)
+            self.assertEqual(dispatch("check", **request)["status"], "ready")
+            self.assertFalse((root / "local/redis").exists())
+            result = dispatch("start", wait_ms=15000, **request)
+            try:
+                self.assertEqual(result["status"], "ready", result)
+                self.assertEqual((root / "local/redis").read_bytes(), b"localhost")
+            finally:
+                dispatch("reset", session=result["sessionId"], confirm=True)
+
     def test_independent_dependencies_launch_together_and_publish_complete_evidence(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

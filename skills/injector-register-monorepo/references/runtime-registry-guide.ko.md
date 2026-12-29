@@ -22,7 +22,11 @@
 
 Registry만 선택해 불러오려면 확인한 체크아웃을 `projectRoot`에 등록한다. Registry 파일 기준 상대 경로나 운영체제의 절대 경로를 쓴다. 여러 프로필 중 주로 쓰는 프로필이 있으면 `defaultProfile`에 지정한다. IntelliJ XML의 위치가 확인되면 variant의 `execution.runConfigPath`에 `projectPath` 기준 상대 경로를 적는다.
 
-v1.0에서 지원하지 않는 Spring 필드를 쓸 때만 검토 후 v1.1로 올린다. 기존 ID·profile·사용자 확정값을 유지하고 변경 이유를 남긴다. 근거는 registry 폴더의 `onboarding/findings.md`에 기록한다.
+Spring 설정이나 실행별 fixtureManifest가 필요하면 검토 후 v1.1로 올린다. 기존 ID·profile·사용자 확정값을 유지하고 변경 이유를 남긴다. 근거는 registry 폴더의 `onboarding/findings.md`에 기록한다.
+
+로컬 파일이 필요하면 선택한 실행의 `execution.fixtureManifest`를 선언 registry 기준으로 지정한다. 샘플만 manifest 옆에 두고 목적지는 앱 checkout 기준으로 적는다. `registry-tools scaffold` 미리보기로 목적지를 확인한다. `sandbox start`는 없는 파일만 생성한다.
+
+`@Value`가 누락되면 `springConfig.sources`에 `@PropertySource`를 선언한 의존 모듈도 포함한다. `sandbox check`의 `propertySources`에서 발견 경로와 미확인 선언을 확인한 후 필요한 키를 결정한다. [실행 가이드](../../../docs/agent-runtime.ko.md)
 
 IntelliJ의 projectPath는 .run을 읽는 IDE 프로젝트 루트이며 서비스 소스 폴더와 같다고 단정하지 않는다. 모노레포 전체를 하나의 프로젝트로 열면 보통 projectPath는 루트이고 module이 서비스를 구분한다. 서비스를 별도 프로젝트로 여는 흐름이면 그 프로젝트 경로를 지정한다. 실제 IDE 실행 방식을 확인해 XML이 잘못된 하위 폴더에 생성되지 않게 한다.
 

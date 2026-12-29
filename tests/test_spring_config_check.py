@@ -14,6 +14,50 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SpringConfigCheckTests(unittest.TestCase):
+    def test_dependency_property_sources_satisfy_values_and_flag_dynamic_locations(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            app = root / "app/src/main/resources"
+            shared = root / "shared/src/main/resources"
+            app.mkdir(parents=True)
+            shared.mkdir(parents=True)
+            (app / "base.properties").write_text("base=private-default\n", encoding="utf-8")
+            (shared / "pingpong-defaults.properties").write_text("ping.url=${base}\n", encoding="utf-8")
+            (root / "App.java").write_text('@Value("${ping.url}")\n@Value("${base}")', encoding="utf-8")
+            declaration = root / "shared/src/main/kotlin/Config.kt"
+            declaration.parent.mkdir()
+            declaration.write_text(
+                '// @PropertySource("classpath:ignored.properties")\n'
+                '@PropertySource(value = ["classpath:/pingpong-defaults.properties", "classpath:base.properties"])\n'
+                '@PropertySource("classpath:absent.properties", ignoreResourceNotFound = true)', encoding="utf-8")
+            variant = process_variant(free_port())
+            variant["springConfig"] = {"resourceRoots": ["app/src/main/resources"],
+                                       "sources": ["App.java", "shared/src/main"], "requireValueKeys": True}
+            write_registry(root, {"schemaVersion": "1.1", "nodes": [
+                {"id": "app", "kind": "application", "variants": {"local": variant}}],
+                "profiles": {"local": {"targets": ["app"], "selections": {"app": "local"}}}})
+
+            def check():
+                report = sandbox.dispatch("check", registry=str(root / "registry.json"), target="app")
+                self.assertIn("springConfig", report, report)
+                self.assertNotIn("private-default", json.dumps(report))
+                return report["springConfig"]["app"]
+
+            result = check()
+            self.assertEqual(result["status"], "checked", result)
+            self.assertEqual(result["propertySources"][0]["path"], "shared/src/main/resources/pingpong-defaults.properties")
+            self.assertEqual(result["propertySources"][2]["status"], "optional-missing")
+            (shared / "pingpong-defaults.properties").write_text("ping.url=${absent}\n", encoding="utf-8")
+            self.assertEqual(check()["missingValueReferences"]["references"][0]["key"], "ping.url")
+            source = root / "App.java"
+            source.write_text('\n'.join('@PropertySource("' + item + '")' for item in (
+                "classpath*:base.properties", "classpath:*.properties", "classpath:${unknown}/base.properties",
+                "classpath:absent.properties")), encoding="utf-8")
+            result = check()
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual([entry["status"] for entry in result["propertySources"][:4]],
+                             ["unverified", "unverified", "unverified", "missing"])
+
     def test_cli_checks_selected_vdc_before_boot_and_reports_missing_value_keys(self):
         with TemporaryDirectory() as folder:
             project = Path(folder).resolve()

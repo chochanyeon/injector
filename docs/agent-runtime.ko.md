@@ -157,6 +157,10 @@ python <injector>/injector.py verify-matrix matrix.json --registry <registry> --
 
 fixture manifest는 `{"schemaVersion":1,"files":[{"path":".injector-local/config.yml","template":"templates/config.example.yml"}]}` 형식이다. 템플릿은 manifest, 목적지는 체크아웃 기준 상대 경로다. 기존 파일은 보존된다. 공유 템플릿에는 샘플 값만 사용한다.
 
+registry 1.1에서 선택한 process, intellij, compose 또는 group의 `execution`에 `"fixtureManifest":"fixtures/files.json"`을 추가한다. `prepare`와 `sandbox start`는 실행 요건 검사 전에 누락된 파일만 생성한다. `sandbox check`는 파일을 생성하지 않는다. import한 경우에도 manifest는 선언한 registry 기준, template은 manifest 폴더 기준, path는 해당 노드의 소스 checkout 기준이다.
+
+각 모듈의 Java·Kotlin 코드를 `springConfig.sources`에 포함한다. `sandbox check`의 `springConfig.<node>.propertySources`에 선언 위치와 판정이 나온다. `@PropertySource("classpath:pingpong-defaults.properties")`는 설정한 resourceRoots 순서대로 찾은 뒤 선언 모듈의 `src/main/resources`를 확인한다. 주입값과 앱 설정이 기본값보다 우선한다. 필수 파일 누락은 `missing`, 선택 파일 누락은 `optional-missing`, 와일드카드·`classpath*:`·해석되지 않은 경로는 `unverified`다. 엄격 모드에서는 미확인 항목도 사전 검사를 차단한다.
+
 `migrate-ports`에서 `--output`을 생략하면 선택한 variant의 변경을 미리 볼 수 있다. Compose 매핑으로 bind 포트와 이전 bind 포트를 사용한 컨테이너 주소를 고친다. 결과는 로컬 node 파일을 포함하는 새 형제 registry다. import하거나 모호한 매핑은 진단으로 표시한다.
 
 matrix는 `{"schemaVersion":1,"target":"platform","profile":"local","cases":[{"name":"KR","variants":{"platform":"kr"},"scenario":"expect-kr.json"},{"name":"GVDC","variants":{"platform":"gvdc"},"scenario":"expect-gvdc.json"}]}` 형식이다. 시나리오와 선택 항목인 baseline은 matrix 파일 기준 상대 경로다. 각 케이스는 같은 체크아웃으로 새 샌드박스를 만들고 해당 케이스의 기대 동작을 검사한다. 보고서에 검증과 RESET 결과를 기록한다. 종료 코드는 PASS 0, FAIL 1, INCONCLUSIVE 2다. 정리에 실패하면 이후 케이스는 보류한다.

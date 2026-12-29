@@ -14,7 +14,11 @@ Keep targets and variant selections in `profiles`. Put app values in its variant
 
 For registry-only loading, set `projectRoot` to a confirmed checkout using a path relative to the registry file or a host-native absolute path. Set `defaultProfile` when the operator has a routine profile among several. An IntelliJ variant can declare `execution.runConfigPath` relative to its `projectPath` when the repository's IDE configuration location is known.
 
-Use schema 1.1 when you need Spring YAML fields. Preserve existing IDs, profiles, and user-confirmed values. Record the change reason and evidence in the registry folder's `onboarding/findings.md`.
+Use schema 1.1 for Spring YAML or declarative fixtures. Preserve existing IDs, profiles, and user-confirmed values. Record the change reason and evidence in the registry folder's `onboarding/findings.md`.
+
+For required local files, set `execution.fixtureManifest` relative to the declaring registry. Store sample templates beside the manifest and specify destinations relative to the app checkout. Preview paths with `registry-tools scaffold`. `sandbox start` creates only missing files.
+
+For missing `@Value` keys include dependency modules declaring `@PropertySource` in `springConfig.sources`. Review paths and unverified declarations in the `sandbox check` report's `propertySources` before requesting user inputs. [Agent guide](../../../docs/agent-runtime.md)
 
 Set IntelliJ `projectPath` to the directory opened by the IDE. When IntelliJ opens the full monorepo, use its root and distinguish services by module. Confirm per-app project roots from the actual workflow.
 

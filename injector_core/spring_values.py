@@ -11,6 +11,7 @@ _SOURCE_TYPES = {".java", ".kt"}
 _SKIP_DIRS = {".git", ".gradle", ".idea", ".local", "build", "node_modules", "out", "target"}
 _TOKEN = re.compile(
     r'''//[^\n]*|/\*.*?\*/|""".*?"""'''
+    r'''|@(?:org\.springframework\.context\.annotation\.)?PropertySource\s*\((?P<args>(?:"(?:\\.|[^"\\])*"|[^()"])*?)\)'''
     r'''|@(?:\w+:)?(?:org\.springframework\.beans\.factory\.annotation\.)?Value\s*\(\s*'''
     r'''(?:value\s*=\s*)?(?P<value>"(?:\\.|[^"\\])*")'''
     r'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''', re.DOTALL | re.VERBOSE,
@@ -22,8 +23,11 @@ _OUTPUT_LIMIT = 200
 _CATEGORIES = ("vdc-kr-default", "required", "other-default")
 
 
-def _references(source, *, inventory=False):
+def _references(source, *, inventory=False, declarations=None):
     for token in _TOKEN.finditer(source):
+        if declarations is not None and token["args"] is not None:
+            line = source.count("\n", 0, token.start()) + 1
+            declarations.extend(_property_sources(token["args"], line))
         value = token["value"]
         if value is None:
             continue
@@ -47,7 +51,18 @@ def _references(source, *, inventory=False):
             depth += 1
 
 
-def scan(project, sources, *, select=None, inventory=False, cache=None):
+def _property_sources(args, line):
+    optional = bool(re.search(r'\bignoreResourceNotFound\s*=\s*true\b', args))
+    value = re.search(r'(?:^|,)\s*(?:value\s*=\s*)?((?:[{[]\s*)?"(?:\\.|[^"\\])*"'
+                      r'(?:\s*,\s*"(?:\\.|[^"\\])*")*\s*,?\s*[}\]]?)\s*(?=,|$)', args)
+    if not value or re.search(r'\b(?:encoding|factory)\s*=', args):
+        yield line, None, optional
+        return
+    for item in re.findall(r'"((?:\\.|[^"\\])*)"', value[1]):
+        yield line, item.replace(r'\$', '$'), optional
+
+
+def scan(project, sources, *, select=None, inventory=False, cache=None, on_property_source=None):
     root = Path(project).resolve()
     scopes = [_project_path(root, source, "Spring source path").resolve() for source in sources]
     if not scopes or any(not (path.is_dir() or path.is_file() and path.suffix in _SOURCE_TYPES) for path in scopes):
@@ -56,27 +71,39 @@ def scan(project, sources, *, select=None, inventory=False, cache=None):
     count = 0
     categories = Counter()
     keys_by_scope = {}
+    pending = []
 
     def read(path, scope_keys):
-        nonlocal count
         if path.suffix not in _SOURCE_TYPES or path in files or path.is_symlink() or not path.is_file():
             return
         files.add(path)
         name = path.relative_to(root).as_posix()
-        cache_key = (path, inventory)
+        cache_key = (path, inventory, on_property_source is not None)
         if cache is not None and cache_key in cache:
-            hits = cache[cache_key]
+            hits, declarations = cache[cache_key]
         else:
             with path.open("rb") as stream:
                 content = stream.read(_READ_LIMIT + 1)
-            hits = _references(content.decode("utf-8-sig", errors="replace"), inventory=inventory)
-            if len(content) > _READ_LIMIT:
-                hits = None
+            hits, declarations = None, []
+            if len(content) <= _READ_LIMIT:
+                hits = _references(content.decode("utf-8-sig", errors="replace"), inventory=inventory,
+                                   declarations=declarations if on_property_source else None)
+                if cache is not None or on_property_source:
+                    hits = list(hits)
             if cache is not None:
-                cache[cache_key] = hits = list(hits) if hits is not None else None
+                cache[cache_key] = hits, declarations
         if hits is None:
             issues.append({"code": "source_too_large", "path": name})
             return
+        if on_property_source:
+            for declaration in declarations:
+                on_property_source(path, *declaration)
+            pending.append((name, hits, scope_keys))
+        else:
+            collect(name, hits, scope_keys)
+
+    def collect(name, hits, scope_keys):
+        nonlocal count
         for hit in hits:
             if select is not None and not select(hit):
                 continue
@@ -106,6 +133,8 @@ def scan(project, sources, *, select=None, inventory=False, cache=None):
                                         and (directory / name).resolve() == directory / name)
                 for name in sorted(names):
                     read(directory / name, scope_keys)
+    for name, hits, scope_keys in pending:
+        collect(name, hits, scope_keys)
     result = {"scopes": [path.relative_to(root).as_posix() for path in scopes], "filesScanned": len(files),
               "references": matches, "referenceCount": count, "issues": issues, "truncated": count > len(matches)}
     if inventory:

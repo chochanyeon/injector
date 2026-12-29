@@ -363,6 +363,8 @@ def parse_registry(text, root, registry, profile=None, *, node_draft=None):
         nodes.append(node)
     for node in nodes:
         for variant in node["variants"].values():
+            if manifest := variant["execution"].get("fixtureManifest"):
+                _project_path(registry.parent, manifest, "execution/fixtureManifest")
             if discovery := variant.get("discoveryDependencies"):
                 variant["dependencies"] = list(dict.fromkeys([*variant["dependencies"],
                                                               *(entry["node"] for entry in discovery)]))

@@ -955,6 +955,28 @@ def _wait(variant, inspect, cancel):
     raise RegistryError("readiness timed out")
 
 
+def _apply_fixtures(root, registry, data, plan, node_projects):
+    from .registry_tools import scaffold
+
+    nodes = {item["id"]: item for item in data["nodes"]}
+    applied = set()
+    for step in plan["steps"]:
+        node = step["node"]
+        execution = nodes[node]["variants"][step["variant"]]["execution"]
+        if "fixtureManifest" not in execution:
+            continue
+        context = data.get("_nodeContexts", {}).get(node)
+        owner = Path(context["registry"]) if context else registry_path(root, registry)
+        project = _node_project(root, data, node, node_projects)
+        try:
+            manifest = _project_path(owner.parent, execution["fixtureManifest"], "fixtureManifest").resolve()
+            if (manifest, project) not in applied:
+                scaffold(manifest, project, apply=True)
+                applied.add((manifest, project))
+        except (RegistryError, OSError, ValueError) as error:
+            raise ExecutionRequirementError(node, f"fixtureManifest: {error}", code="fixture_manifest") from error
+
+
 def _node_project(root, data, node, node_projects):
     if node_projects and node in node_projects:
         return node_projects[node]
@@ -1378,6 +1400,7 @@ def prepare(project, target, profile=None, mode=None, emit=lambda event: None, *
                 raise RegistryError(_active_observation_error)
             injection_urls = stack.enter_context(observation.proxy(data, plan))
         _verify_session_engine(previous)
+        _apply_fixtures(root, registry, data, plan, node_projects)
         compose_fingerprints = {} if before_launch is not None else None
         reuse_configs = {} if sandbox is not None else None
         input_digests = {} if sandbox is not None else None

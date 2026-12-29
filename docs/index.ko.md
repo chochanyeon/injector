@@ -163,6 +163,7 @@
 | [T-1470](work-items/T-1470.ko.md) | 기동 전 VDC별 Spring 설정과 스냅샷 준비 검사 | 완료 | 완료 | [검증](work-items/T-1470.ko.md#검증) |
 | [T-1480](work-items/T-1480.ko.md) | 대상 앱과 그룹 멤버의 실행 환경 전환 | 완료 | 완료 | [검증](work-items/T-1480.ko.md#검증) |
 | [T-1490](work-items/T-1490.ko.md) | 모듈별 VDC 마이그레이션 키 집계 | 완료 | 완료 | [검증](work-items/T-1490.ko.md#검증) |
+| [T-1500](work-items/T-1500.ko.md) | 선언형 fixture 준비와 Spring 기본값 검사 | 완료 | 완료 | [검증](work-items/T-1500.ko.md#검증) |
 
 완료 표시는 해당 작업에 명시한 범위에 한정된다. POC 완료가 일반화된 앱 등록·DFS 실행까지 완료되었다는 뜻은 아니다. 후속 작업의 설계 초안은 범위·완료 기준을 정한 수준이며 상세 설계 완료가 아니다.
 

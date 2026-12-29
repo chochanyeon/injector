@@ -10,10 +10,10 @@ from injector_core.runtime import prepare, select_plan, stop
 from test_runtime import free_port, process_variant
 
 
-def write_registry(path, project, target, nodes, imports=None, *, profile_name="daily"):
+def write_registry(path, project, target, nodes, imports=None, *, profile_name="daily", version="1.0"):
     path.parent.mkdir(parents=True, exist_ok=True)
     profile = {"targets": [target] if target else [], "selections": {node["id"]: "local" for node in nodes}}
-    path.write_text(json.dumps({"schemaVersion": "1.0", "projectRoot": str(project), "nodes": nodes,
+    path.write_text(json.dumps({"schemaVersion": version, "projectRoot": str(project), "nodes": nodes,
                                 "profiles": {profile_name: profile}, "imports": imports or {}}), encoding="utf-8")
 
 
@@ -38,6 +38,31 @@ class RegistryImportsTest(unittest.TestCase):
         self.root_file = self.base / "settings/platform/registry.json"
         self.catalog_file = self.base / "settings/catalog/settings.json"
         self.platform_port, self.catalog_port, self.cache_port = (free_port() for _ in range(3))
+
+    def test_imported_fixture_uses_declaring_registry_and_own_checkout(self):
+        catalog = process_variant(self.catalog_port)
+        catalog["execution"]["fixtureManifest"] = "samples/files.json"
+        catalog["execution"]["command"][-1] = (
+            "from pathlib import Path; assert Path('.injector-local/redis').exists(); "
+            + catalog["execution"]["command"][-1])
+        write_registry(self.catalog_file, self.catalog, "catalog-app", [node("catalog-app", catalog)], version="1.1")
+        samples = self.catalog_file.parent / "samples"
+        samples.mkdir()
+        (samples / "redis.sample").write_text("local", encoding="utf-8")
+        (samples / "files.json").write_text(json.dumps({"schemaVersion": 1, "files": [
+            {"path": ".injector-local/redis", "template": "redis.sample"}]}), encoding="utf-8")
+        platform = process_variant(self.platform_port, ["catalog"])
+        write_registry(self.root_file, self.platform, "platform", [node("platform", platform)],
+                       {"catalog": {"registry": "../catalog/settings.json", "target": "catalog-app", "profile": "daily"}})
+        destination = self.catalog / ".injector-local/redis"
+        try:
+            for expected in ("local", "custom"):
+                prepare(self.platform, "platform", registry=self.root_file)
+                self.assertEqual(destination.read_text(encoding="utf-8"), expected)
+                self.assertFalse((self.platform / ".injector-local/redis").exists())
+                destination.write_text("custom", encoding="utf-8")
+        finally:
+            stop(self.platform, registry=self.root_file)
 
     def test_dfs_starts_shared_import_once_and_keeps_its_checkout_and_settings(self):
         cache = process_variant(self.cache_port)
