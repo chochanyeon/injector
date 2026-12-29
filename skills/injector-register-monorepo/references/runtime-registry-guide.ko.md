@@ -84,6 +84,8 @@ Spring 앱의 프로필·import·실행 설정과 직접 읽는 코드는 [Sprin
 
 소스와 프로필을 registry에 등록하면 `prepare <app-id> --registry <registry-folder>`로 준비한다. 다른 소스와 프로필은 `--project`와 `--profile`로 지정한다. 등록 스킬은 정적 검증을 진행한다. 클릭 화면은 Injector 루트의 `Start-Injector.vbs`, `Start-Injector.command` 또는 `serve --open`으로 열고 registry를 선택한다. process·Compose·external 의존성을 DFS 순서로 준비하고 IntelliJ 대상은 Debug용 구성을 만든다. IntelliJ 타입을 하위 의존성으로 등록하면 자동 실행되지 않으므로 process/Compose variant를 조사한다. Compose에는 env만 합성하며 VM 설정은 Compose 서비스의 명령에서 정의한다. Spring YAML은 IntelliJ 대상만 지원한다. process에 vmOptions/vmProperties가 있으면 실행 파일은 java여야 한다. 기존 프로세스·컨테이너를 포트만 보고 재사용하지 않으므로 전용 Compose projectName과 충돌 없는 호스트 포트를 확인한다. `--mode dummy/real`은 프로필 별칭이다.
 
+스냅샷이 필요한 로컬 서비스는 [복원 예제](../../../examples/demo/monorepo/README.ko.md#로컬-데이터-복원)를 따른다. 이미지의 Config.Volumes와 실제 저장 경로를 모두 확인한다. 서비스 데이터에는 전용 Compose 볼륨 키를 쓰고 name·external·container_name을 생략한다. 스냅샷 전에는 sandbox check 결과와 정지 후 캡처 목록을 대조한다.
+
 ## 4. 근거와 갱신 순서
 
 1. 앱 ID·프로필·선택 variant를 정하고 현재 등록의 사용자 확정값을 읽는다.

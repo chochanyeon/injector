@@ -27,6 +27,34 @@ SERVICES = {"storefront", "orders", "catalog", "pricing", "inventory", "notifica
 
 
 class ShopPlanTests(unittest.TestCase):
+    def test_local_state_uses_session_owned_storage_and_direct_etcd(self):
+        _, single = select_plan(DEMO, "local-etcd", registry=DEMO / "local-state.json")
+        self.assertEqual(single["order"], ["etcd", "local-etcd"])
+        _, plan = select_plan(DEMO, "local-state", registry=DEMO / "local-state.json")
+        self.assertEqual(set(plan["order"]), {"etcd", "redis", "kafka", "zookeeper", "local-state"})
+        config = yaml.safe_load((DEMO / "infra/compose.yaml").read_bytes())
+        services = config["services"]
+        published = [port.rsplit(":", 1)[0] for service in services.values() for port in service.get("ports", [])]
+        self.assertEqual(len(published), len(set(published)))
+        etcd = services["etcd"]
+        self.assertEqual(etcd["entrypoint"], ["/usr/local/bin/etcd"])
+        self.assertIn("endpoint", etcd["healthcheck"]["test"])
+        self.assertIn("--appendonly", services["redis"]["command"])
+        mounts = set()
+        for name, targets in (("etcd", {"/etcd-data"}), ("redis", {"/data"}),
+                              ("kafka", {services["kafka"]["environment"]["KAFKA_LOG_DIRS"]}),
+                              ("zookeeper", {"/data", "/datalog", "/logs"})):
+            with self.subTest(service=name):
+                service = services[name]
+                sources = {path: key for key, path in (item.split(":") for item in service["volumes"])}
+                self.assertEqual(set(sources), targets)
+                for key in sources.values():
+                    self.assertNotIn(key, mounts)
+                    self.assertEqual(config["volumes"][key], {})
+                    mounts.add(key)
+                self.assertTrue(all(address.startswith("127.0.0.1:") for address in service["ports"]))
+        self.assertEqual(mounts, set(config["volumes"]))
+
     def test_isolation_only_remaps_published_kafka_listener(self):
         with TemporaryDirectory() as temporary:
             project = Path(temporary) / "shop"

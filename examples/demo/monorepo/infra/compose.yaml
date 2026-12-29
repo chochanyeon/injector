@@ -31,9 +31,9 @@ services:
 
   redis:
     image: docker.io/library/redis:7.4.6
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--appendonly", "yes"]
     ports: ["127.0.0.1:19761:6379"]
-    tmpfs: ["/data"]
+    volumes: ["redis-data:/data"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -59,8 +59,8 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_HEAP_OPTS: "-Xms128m -Xmx512m"
+    volumes: ["kafka-data:/var/lib/kafka/data"]
     tmpfs:
-      - "/var/lib/kafka/data:U,mode=0750"
       - "/mnt/shared/config:U,mode=0750"
       - "/etc/kafka/secrets:U,mode=0750"
     healthcheck:
@@ -68,6 +68,38 @@ services:
       interval: 4s
       timeout: 10s
       retries: 25
+
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.21
+    entrypoint: ["/usr/local/bin/etcd"]
+    command:
+      - --name=local
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd:2379
+      - --listen-peer-urls=http://127.0.0.1:2380
+      - --initial-advertise-peer-urls=http://127.0.0.1:2380
+      - --initial-cluster=local=http://127.0.0.1:2380
+    ports: ["127.0.0.1:19767:2379"]
+    volumes: ["etcd-data:/etcd-data"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/etcdctl", "endpoint", "health"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  zookeeper:
+    image: docker.io/library/zookeeper:3.9.3
+    ports: ["127.0.0.1:19766:2181"]
+    volumes:
+      - "zk-data:/data"
+      - "zk-txn:/datalog"
+      - "zk-logs:/logs"
+    healthcheck:
+      test: ["CMD", "zkServer.sh", "status"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
 
   pricing-mock:
     image: docker.io/wiremock/wiremock:3.13.2
@@ -102,3 +134,11 @@ services:
     ports: ["127.0.0.1:19764:3100"]
     volumes: ["./loki.yaml:/etc/loki/config.yaml:ro"]
     tmpfs: ["/loki:U,mode=0750"]
+
+volumes:
+  redis-data: {}
+  kafka-data: {}
+  etcd-data: {}
+  zk-data: {}
+  zk-txn: {}
+  zk-logs: {}

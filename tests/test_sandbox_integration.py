@@ -174,8 +174,8 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
                   "readiness": {"type": "dependencies"}},
         )
 
-    def start(self):
-        result = self.cli("start", "--registry", str(self.registry), "--target", "main", "--request-id", uuid4().hex)
+    def start(self, target="main"):
+        result = self.cli("start", "--registry", str(self.registry), "--target", target, "--request-id", uuid4().hex)
         self.assertIn("sessionId", result, result)
         session = result["sessionId"]
         self.addCleanup(self.reset, session)
@@ -229,17 +229,71 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
                     for container in containers}
         self.assertEqual(len(projects), 2)
 
+    def data_result(self, session, job):
+        for _ in range(12):
+            result = self.cli("data-status", "--session", session, "--job", job, "--wait-ms", "20000")
+            if result["jobStatus"] not in ("queued", "running"):
+                return result
+        self.fail(f"data operation did not finish: {result}")
+
+    def test_local_state_recovers_service_data_in_session_volumes(self):
+        import yaml
+
+        demo = ROOT / "examples/demo/monorepo"
+        config = yaml.safe_load((demo / "infra/compose.yaml").read_bytes())
+        manifest = json.loads((demo / "local-state.json").read_bytes())
+        for path in manifest.pop("nodeFiles"):
+            manifest["nodes"].append(json.loads((demo / path).read_bytes()))
+        # Exercise the example on a private network without reserving shared host ports.
+        services = {}
+        for node in manifest["nodes"]:
+            variant = node["variants"]["local"]
+            if variant["execution"]["type"] == "compose":
+                service = services[node["id"]] = config["services"][node["id"]]
+                service.pop("ports")
+                variant["endpoints"] = {}
+        self.registry.write_text(json.dumps(manifest), encoding="utf-8")
+        (self.project / "infra").mkdir()
+        (self.project / "infra/compose.yaml").write_text(
+            yaml.safe_dump({"services": services, "volumes": config["volumes"]}), encoding="utf-8")
+
+        def ready():
+            state = self.wait(session, lambda report: report["status"] not in ACTIVE_START,
+                              "local-state did not start", timeout=180)
+            self.assertEqual(state["status"], "ready", state)
+            rows = json.loads("\n".join(self.podman("inspect", *self.containers(session))))
+            return {row["Config"]["Labels"]["io.injector.node"]: row["Id"] for row in rows}
+
+        session = self.start("local-state")
+        containers = ready()
+        self.assertEqual(set(containers), set(services))
+        topics = ("/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092")
+        self.podman("exec", containers["etcd"], "etcdctl", "put", "probe", "seed")
+        self.podman("exec", containers["redis"], "redis-cli", "set", "probe", "seed")
+        self.podman("exec", containers["kafka"], *topics, "--create", "--topic", "seed")
+        self.podman("exec", containers["zookeeper"], "zkCli.sh", "create", "/probe", "seed")
+        self.assertEqual(self.cli("stop", "--session", session)["status"], "stopped")
+        job = self.cli("snapshot", "--session", session, "--name", "seed", "--wait-ms", "0")
+        snapshot = self.data_result(session, job["jobId"])
+        self.assertEqual(snapshot["status"], "captured", snapshot)
+        self.assertEqual(len(snapshot["volumes"]), len(config["volumes"]))
+        self.assertTrue(all(name.startswith(f"injector-sbx-{session}-") for name in snapshot["volumes"]))
+        self.reset(session)
+        self.assertFalse(self.objects("volume", "injector-sbx-" + session))
+        job = self.cli("restore", "--session", session, "--snapshot", snapshot["snapshotId"], "--confirm", "--wait-ms", "0")
+        restored = self.data_result(session, job["jobId"])
+        self.assertEqual(restored["status"], "restored", restored)
+        self.cli("restart", "--session", session)
+        containers = ready()
+        self.assertIn("seed", self.podman("exec", containers["etcd"], "etcdctl", "get", "probe"))
+        self.assertEqual(self.podman("exec", containers["redis"], "redis-cli", "get", "probe"), ["seed"])
+        self.assertIn("seed", self.podman("exec", containers["kafka"], *topics, "--list"))
+        self.assertIn("seed", self.podman("exec", containers["zookeeper"], "zkCli.sh", "get", "/probe"))
+
     def test_named_volume_snapshot_replaces_data_and_survives_reset(self):
         def assert_ready(session):
             result = self.finished(session)
             self.assertEqual(result["status"], "ready", result)
-
-        def data_result(session, job):
-            for _ in range(4):
-                result = self.cli("data-status", "--session", session, "--job", job, "--wait-ms", "20000")
-                if result["jobStatus"] not in ("queued", "running"):
-                    return result
-            self.fail(f"data operation did not finish: {result}")
 
         self.write_compose(free_port())
         session = self.start()
@@ -249,7 +303,7 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
                     "echo baseline > /data/marker; chown 123:456 /data/marker /data; chmod 640 /data/marker; chmod 750 /data")
         self.assertEqual(self.cli("stop", "--session", session)["status"], "stopped")
         submitted = self.cli("snapshot", "--session", session, "--name", "seed", "--wait-ms", "0")
-        captured = data_result(session, submitted["jobId"])
+        captured = self.data_result(session, submitted["jobId"])
         self.assertEqual(captured["status"], "captured", captured)
         self.assertTrue(captured["rootMetadataComplete"], captured)
         self.assertEqual(captured["volumes"], [project + "_data"])
@@ -262,7 +316,7 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         preview = self.cli("restore", "--session", session, "--snapshot", snapshot)
         self.assertEqual(preview["status"], "preview", preview)
         submitted = self.cli("restore", "--session", session, "--snapshot", snapshot, "--confirm", "--wait-ms", "0")
-        restored = data_result(session, submitted["jobId"])
+        restored = self.data_result(session, submitted["jobId"])
         self.assertEqual(restored["status"], "restored", restored)
         self.cli("restart", "--session", session)
         assert_ready(session)
@@ -375,12 +429,15 @@ class PodmanSandboxTest(SandboxFixture, unittest.TestCase):
         import yaml
 
         source = ROOT / "examples/demo/monorepo/infra/compose.yaml"
-        service = yaml.safe_load(source.read_bytes())["services"]["kafka"]
+        config = yaml.safe_load(source.read_bytes())
+        service = config["services"]["kafka"]
         service.pop("ports")
         service["environment"]["KAFKA_LISTENERS"] = "INTERNAL://:9092,CONTROLLER://:9093"
         service["environment"]["KAFKA_ADVERTISED_LISTENERS"] = "INTERNAL://127.0.0.1:9092"
         service["environment"]["KAFKA_LISTENER_SECURITY_PROTOCOL_MAP"] = "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT"
-        (self.project / "compose.json").write_text(json.dumps({"services": {"kafka": service}}), encoding="utf-8")
+        config["services"] = {"kafka": service}
+        config["volumes"] = {"kafka-data": config["volumes"]["kafka-data"]}
+        (self.project / "compose.json").write_text(json.dumps(config), encoding="utf-8")
         self.write_nodes(main=process_variant(free_port(), ["broker"]), broker={
             "execution": {"type": "compose", "file": "compose.json", "service": "kafka", "projectName": "offset-test"},
             "dependencies": [], "endpoints": {}, "readiness": {"type": "compose", "timeoutSeconds": 90},

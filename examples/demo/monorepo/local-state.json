@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "1.1",
+  "nodeFiles": [
+    "registry/nodes/redis.json",
+    "registry/nodes/kafka.json"
+  ],
+  "nodes": [
+    {
+      "id": "etcd",
+      "kind": "infrastructure",
+      "variants": {
+        "local": {
+          "execution": {
+            "type": "compose",
+            "file": "infra/compose.yaml",
+            "service": "etcd",
+            "projectName": "injector-shop-demo"
+          },
+          "dependencies": [],
+          "endpoints": {
+            "tcp": {
+              "protocol": "tcp",
+              "bind": {
+                "host": "0.0.0.0",
+                "port": 2379
+              },
+              "addresses": {
+                "host": {
+                  "host": "127.0.0.1",
+                  "port": 19767
+                },
+                "container": {
+                  "host": "etcd",
+                  "port": 2379
+                }
+              }
+            }
+          },
+          "readiness": {
+            "type": "compose",
+            "timeoutSeconds": 120
+          }
+        }
+      }
+    },
+    {
+      "id": "zookeeper",
+      "kind": "infrastructure",
+      "variants": {
+        "local": {
+          "execution": {
+            "type": "compose",
+            "file": "infra/compose.yaml",
+            "service": "zookeeper",
+            "projectName": "injector-shop-demo"
+          },
+          "dependencies": [],
+          "endpoints": {
+            "tcp": {
+              "protocol": "tcp",
+              "bind": {
+                "host": "0.0.0.0",
+                "port": 2181
+              },
+              "addresses": {
+                "host": {
+                  "host": "127.0.0.1",
+                  "port": 19766
+                },
+                "container": {
+                  "host": "zookeeper",
+                  "port": 2181
+                }
+              }
+            }
+          },
+          "readiness": {
+            "type": "compose",
+            "timeoutSeconds": 120
+          }
+        }
+      }
+    },
+    {
+      "id": "local-etcd",
+      "kind": "application",
+      "variants": {
+        "local": {
+          "execution": { "type": "group" },
+          "dependencies": ["etcd"],
+          "endpoints": {},
+          "readiness": { "type": "dependencies" }
+        }
+      }
+    },
+    {
+      "id": "local-state",
+      "kind": "application",
+      "variants": {
+        "local": {
+          "execution": {
+            "type": "group"
+          },
+          "dependencies": [
+            "etcd",
+            "redis",
+            "kafka",
+            "zookeeper"
+          ],
+          "endpoints": {},
+          "readiness": {
+            "type": "dependencies"
+          }
+        }
+      }
+    }
+  ],
+  "profiles": {
+    "local": {
+      "targets": [
+        "local-etcd",
+        "local-state"
+      ],
+      "selections": {
+        "local-etcd": "local",
+        "local-state": "local",
+        "etcd": "local",
+        "redis": "local",
+        "kafka": "local",
+        "zookeeper": "local"
+      }
+    }
+  }
+}

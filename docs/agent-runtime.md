@@ -105,6 +105,8 @@ Set `spring.config.additional-location` to a concrete file such as `classpath:/i
 
 For Compose nodes, `snapshotCapability` reports explicit anonymous mounts and image-declared volumes without a covering mount. It uses the locally available image and reports `unknown` for missing images and build services. Check for `supported` before planning a snapshot-based rehearsal. A failed capture with `snapshot_volume_ownership` reports `error.volumes` with the recorded node, service and destination when available.
 
+The [local state example](../examples/demo/monorepo/README.md#local-state-recovery) starts a single etcd member directly. Use distinct logical keys under Compose volumes with empty settings. Injector supplies each session prefix. Preserve Redis AOF, the Kafka KRaft log directory and both ZooKeeper data and transaction logs.
+
 The scan reports direct literal keys and whether the placeholder has a default. It omits values and default contents. Spring resolves active profiles, configuration imports, and dynamic expressions at runtime. Use the scan to review candidate settings, then use readiness to confirm startup.
 
 ## Boot a Gradle application in CI

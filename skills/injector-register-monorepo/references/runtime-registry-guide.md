@@ -74,6 +74,8 @@ YAML rendering currently supports IntelliJ targets. Compose YAML and container p
 
 Dependencies use process, Compose, or external runners. An IntelliJ dependency needs a process or Compose variant for automatic startup. Compose environment settings are merged, and JVM options are defined in its service command. Process JVM options require `java`. Use a dedicated Compose project name and check host port conflicts. `--mode dummy/real` are profile aliases.
 
+For local state follow the [recovery example](../../../examples/demo/monorepo/README.md#local-state-recovery). Inspect both image Config.Volumes and the actual write paths. Give each data directory its own Compose volume key and omit name, external and container_name. Compare sandbox check with the captured volume list after stopping.
+
 ## 4. Update with evidence
 
 1. Confirm the app ID, profile, variant, and existing user-approved settings.

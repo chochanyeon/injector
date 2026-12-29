@@ -4,6 +4,34 @@
 
 JVM 서비스 여섯 개와 공통 Java 라이브러리로 구성한 Gradle 모노레포다. Injector가 서비스는 로컬 Java 프로세스로 실행하고 PostgreSQL·Redis·Kafka·WireMock·Loki는 Podman Compose로 준비한다.
 
+## 로컬 데이터 복원
+
+etcd만 필요하면 Podman을 켜고 저장소 루트에서 아래 명령을 실행한다.
+
+```text
+python injector.py sandbox start --registry examples/demo/monorepo/local-state.json --target local-etcd --wait-ms 20000
+```
+
+호스트에서 `etcdctl --endpoints=http://127.0.0.1:19767 endpoint health`로 확인한다. 아래 네 서비스를 함께 실행하려면 먼저 단독 세션을 정지한다.
+
+[local-state.json](local-state.json)은 Java 빌드 없이 etcd, Redis, Kafka, ZooKeeper만 띄운다. 기존 쇼핑몰과 Redis·Kafka 호스트 포트를 공유하므로 먼저 쇼핑몰을 정지한다. Kafka는 KRaft로 실행하며 ZooKeeper는 별도 앱용이다. etcd는 단일 멤버로 직접 실행하고 `etcdctl endpoint health`로 준비 상태를 판정한다. 호스트에서 Redis 19761, Kafka 19762, ZooKeeper 19766, etcd 19767을 127.0.0.1로 연결한다.
+
+저장소 루트에서 실행한다. 이미지가 없으면 check에서 `unknown`이 나올 수 있다. 시작 응답의 sessionId로 ready까지 조회하고 데이터를 기록한 뒤 stop을 실행한다. captured 응답에서 snapshotId를 선택하고 restore 미리보기와 복원 범위를 확인한 뒤 승인한다.
+
+```text
+python injector.py sandbox check --registry examples/demo/monorepo/local-state.json --target local-state
+python injector.py sandbox start --registry examples/demo/monorepo/local-state.json --target local-state --request-id <unique-id>
+python injector.py sandbox status --session <id> --wait-ms 20000
+
+python injector.py sandbox stop --session <id>
+python injector.py sandbox snapshot --session <id> --name seed
+python injector.py sandbox restore --session <id> --snapshot <snapshot-id>
+python injector.py sandbox restore --session <id> --snapshot <snapshot-id> --confirm
+python injector.py sandbox restart --session <id>
+```
+
+STOP은 이름 있는 볼륨을 유지한다. RESET은 이 세션의 볼륨을 제거하므로 깨끗한 재실행에 사용한다. 복원은 원래 세션에서 진행한다. Redis AOF, Kafka 데이터, etcd 데이터, ZooKeeper의 데이터·트랜잭션 로그·서버 로그를 볼륨 6개에 보관한다. Kafka 임시 설정과 비밀 파일은 tmpfs에 둔다. 일반 쇼핑몰 프로필의 PostgreSQL과 Loki는 임시 저장소를 사용한다.
+
 ```mermaid
 flowchart LR
     Storefront --> Orders & Catalog & Notifications & Redis

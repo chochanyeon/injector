@@ -105,6 +105,8 @@ Spring 검사로 차단된 경우에도 `snapshotCapability`를 확인한다. �
 
 Compose의 `snapshotCapability`는 명시적 익명 마운트와 다른 마운트로 덮이지 않은 이미지 볼륨 선언을 표시한다. 로컬에 있는 이미지를 확인하며 이미지가 없거나 빌드가 필요한 서비스는 `unknown`이다. 스냅샷 리허설 계획 전에 `supported`를 확인한다. `snapshot_volume_ownership` 오류의 `error.volumes`에는 기록이 있는 경우 해당 노드, 서비스와 마운트 경로가 들어간다.
 
+[로컬 상태 예제](../examples/demo/monorepo/README.ko.md#로컬-데이터-복원)는 etcd를 단일 노드로 직접 실행한다. Compose 최상위 volumes에는 빈 설정을 두고 서비스마다 고유한 키를 사용한다. 세션별 접두사는 Injector가 정한다. Redis는 AOF, Kafka는 KRaft 데이터 디렉터리, ZooKeeper는 데이터와 트랜잭션 로그를 함께 보존한다.
+
 스캔은 리터럴 키와 플레이스홀더에 기본값이 있는지를 반환하며 실제 값과 기본값 내용은 생략한다. 활성 프로필, 설정 import, 동적 표현식은 Spring이 실행 중 해석한다. 스캔에서 확인한 설정 후보를 검토하고 readiness로 기동을 확인한다.
 
 ## CI에서 Gradle 앱 기동 검증

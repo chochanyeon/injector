@@ -4,6 +4,34 @@
 
 This Gradle monorepo contains six JVM services and a shared Java library. Injector runs the services as local Java processes and prepares PostgreSQL, Redis, Kafka, WireMock, and Loki with Compose.
 
+## Local state recovery
+
+For etcd alone, run from the repository root with Podman running.
+
+```text
+python injector.py sandbox start --registry examples/demo/monorepo/local-state.json --target local-etcd --wait-ms 20000
+```
+
+Use `etcdctl --endpoints=http://127.0.0.1:19767 endpoint health` from the host. Stop this session before launching the four services below.
+
+[local-state.json](local-state.json) starts just etcd, Redis, Kafka and ZooKeeper without a Java build. Stop the shop first because it publishes the same Redis and Kafka host ports. Kafka uses KRaft. ZooKeeper serves other local clients independently. The single etcd member starts directly and uses `etcdctl endpoint health` for readiness. Use 127.0.0.1 with Redis 19761, Kafka 19762, ZooKeeper 19766 and etcd 19767.
+
+Run from the repository root. Missing local images can yield `unknown` in check. Poll the returned sessionId until ready and seed data before stop. Take snapshotId from the captured response and review the restore preview before confirming.
+
+```text
+python injector.py sandbox check --registry examples/demo/monorepo/local-state.json --target local-state
+python injector.py sandbox start --registry examples/demo/monorepo/local-state.json --target local-state --request-id <unique-id>
+python injector.py sandbox status --session <id> --wait-ms 20000
+
+python injector.py sandbox stop --session <id>
+python injector.py sandbox snapshot --session <id> --name seed
+python injector.py sandbox restore --session <id> --snapshot <snapshot-id>
+python injector.py sandbox restore --session <id> --snapshot <snapshot-id> --confirm
+python injector.py sandbox restart --session <id>
+```
+
+STOP preserves named volumes. Use RESET for a clean run and restore into the original session. Six volumes cover Redis AOF, Kafka data, etcd data and ZooKeeper data, transaction logs and server logs. Kafka scratch configuration and secrets use tmpfs. PostgreSQL and Loki in the regular shop profiles use temporary storage.
+
 ```mermaid
 flowchart LR
     Storefront --> Orders & Catalog & Notifications & Redis
