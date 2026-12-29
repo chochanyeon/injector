@@ -337,6 +337,20 @@ class SandboxContractTests(unittest.TestCase):
         manage.assert_not_called()
         dispatch.assert_called_once()
 
+    def test_control_plane_warns_when_attempt_or_process_changes_without_replaying(self):
+        with patch.object(sandbox_broker, "broker_health", return_value={"status": "stopped"}), \
+                patch.object(sandbox_mcp, "_session", return_value=SimpleNamespace(attempt=3)):
+            session = "b" * 32
+            result = {"sessionId": session, "attempt": 2, "sessionIdentity": {
+                "processes": [{"node": "app", "state": "identity_changed"}]}}
+            report = sandbox_mcp._control_plane({"sourceDigest": sandbox_mcp._ADAPTER_DIGEST},
+                                                result, {"registry": "approved"}, session)
+            self.assertFalse(report["consistent"])
+            self.assertEqual(report["warnings"], ["session_identity_changed", "process_identity_changed"])
+            self.assertEqual(report["session"]["attempt"], 3)
+            with self.assertRaises(sandbox.SandboxError):
+                sandbox_mcp._read_checkout("start", {}, {})
+
     def test_broker_status_and_doctor_detect_dirty_tree_without_changing_head(self):
         with TemporaryDirectory() as folder, patch.object(sandbox_broker, "ROOT", Path(folder)), \
                 patch.object(sandbox_broker, "_checkout_revision", return_value="a" * 40), \

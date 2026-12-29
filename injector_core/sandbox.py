@@ -347,6 +347,22 @@ def _runtime_graph(session, manifest):
     raise SandboxError("runtime_graph_unavailable", "the active attempt is missing its graph; use a full restart")
 
 
+def scope_id(spec):
+    scope = [str(ROOT), spec.get("registry"), spec.get("project")]
+    return sha256(json.dumps(scope).encode()).hexdigest()[:16]
+
+
+def _session_identity(session, resources):
+    identity = {"sessionId": session.id, "attempt": session.attempt,
+                "scopeId": scope_id(session.state["input"]),
+                "processes": [{key: item[key] for key in ("node", "pid", "createdAt", "state") if key in item}
+                              for item in resources if item.get("type") == "process"]}
+    if worker := session.state.get("worker"):
+        identity["worker"] = {"pid": worker["pid"], "createdAt": worker["createdAt"],
+                              "alive": _worker_alive(session.state)}
+    return identity
+
+
 def _status(session, inspection=None, *, probe=False, manifest=None):
     state = {key: value for key, value in session.state.items()
              if key not in ("worker", "engine", "anonymousVolumes", "volumeMounts", "projects", "planFingerprint")}
@@ -402,6 +418,7 @@ def _status(session, inspection=None, *, probe=False, manifest=None):
             state.update(status="interrupted", issues=[{"code": "manifest_identity_mismatch"}])
         else:
             resources, issues, _ = inspection or sandbox_inventory.inspect(session.id, active, include_children=False)
+            state["sessionIdentity"] = _session_identity(session, resources)
             expected = {node for node, info in state["nodes"].items() if info["runner"] in ("process", "compose")}
             affected = expected - {resource["node"] for resource in resources if resource["state"] == "running"}
             issues = list(issues)
@@ -1248,6 +1265,8 @@ def status(session, wait_ms=0, compact=False):
             result.setdefault("issues", []).append(_diagnostic(error, "unknown_data_job"))
     result["nodes"] = {node: {key: value for key, value in info.items() if key != "readiness"}
                        for node, info in result["nodes"].items()}
+    if "sessionIdentity" not in result:
+        result["sessionIdentity"] = _session_identity(session, [])
     return _compact_status(result) if compact else result
 
 
@@ -1606,6 +1625,7 @@ def inventory(*, doctor, scope=None, registry=None, project=None, session_id=Non
                 issues.append({"code": "missing_resource_record", "node": node})
         ports = [port for node in sorted(expected) for port in _recorded_ports(state["nodes"][node])]
         records.append({"sessionId": session.id, "attempt": session.attempt, "status": current["status"],
+                        "sessionIdentity": _session_identity(session, resources),
                         "recordedStatus": state["status"], "input": spec, "resources": resources, "issues": issues,
                         "endpoints": {node: entry["endpoints"] for node, entry in state["nodes"].items()}, "ports": ports})
         if "archivedAt" in state:

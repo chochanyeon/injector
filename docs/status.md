@@ -133,6 +133,7 @@ Develop Injector at the repository root. The Java and Vault demos live at `examp
 | Prepare declared fixtures and check Spring property defaults | Implemented | Resolve imported fixtures and dependency module properties. | [T-1500](work-items/T-1500.md) |
 | Detect broker source edits and resolve exact Spring additional files | Implemented | Check local edits and load explicit classpath config files. | [T-1510](work-items/T-1510.md) |
 | Run a local etcd member and recover per-session service data | Implemented | Exercise direct etcd startup and four-service recovery with Podman. | [T-1520](work-items/T-1520.md) |
+| Reconcile sandbox reads across MCP and CLI | Implemented | Expose adapter and broker drift plus scoped session and process identity. | [T-1530](work-items/T-1530.md) |
 | Readiness and evidence | Implemented | Checks live Podman ownership and health. Requires execution evidence per report pattern. Older verification results require a new run for approval. | [T-810](work-items/T-810.md) |
 | Recovery and evidence consistency | Implemented | Full restart handles removed nodes. Inventory isolates unreadable records. The editor detects parent registry changes, and Verifier diagnoses policies and checks saved decisions. Windows workers launch without a visible console. | [T-820](work-items/T-820.md) |
 | Recover Verifier runs | Implemented | CLI and MCP list recent runs by checkout and policy. The gate can require the task baseline. Windows checks broker storage before launch. | [T-830](work-items/T-830.md) |

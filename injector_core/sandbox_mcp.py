@@ -2,13 +2,73 @@
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 from typing import Any
 
+from . import sandbox_broker
+from .process_identity import record_process
 from .registry import registry_path, source_project
-from .sandbox import SandboxError, _session, dispatch
+from .sandbox import SandboxError, _session, dispatch, scope_id
 from .sandbox_broker import mcp_launch
 from .sandbox_diagnostics import _diagnostic
+
+
+_ADAPTER_DIGEST = sandbox_broker._source_digest()
+_STATE_READS = {"status", "list", "doctor"}
+
+
+def _read_checkout(operation, scope, options):
+    """Use a new interpreter only for approved state reads when the adapter has drifted."""
+    if operation not in _STATE_READS:
+        raise SandboxError("refresh_adapter", "Reconnect the Injector MCP adapter.")
+    code = ("import json,sys; from injector_core.sandbox import dispatch; "
+            "op,scope,kwargs=json.load(sys.stdin); "
+            "print(json.dumps(dispatch(op,scope=scope,**kwargs)))")
+    try:
+        child = subprocess.run([sys.executable, "-B", "-c", code], cwd=sandbox_broker.ROOT,
+                               input=json.dumps([operation, scope, options]).encode(), capture_output=True,
+                               timeout=45, check=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        return json.loads(child.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise SandboxError("refresh_adapter", "Reconnect the Injector MCP adapter to read current session state.") from None
+
+
+def _control_plane(adapter, result, scope, requested):
+    broker = result.get("broker") or sandbox_broker.broker_health()
+    current = broker.get("checkoutSourceDigest") or sandbox_broker._source_digest()
+    stale = adapter["sourceDigest"] != current if adapter["sourceDigest"] and current else None
+    plane = {"adapter": {**adapter, "stale": stale}, "checkoutSourceDigest": current,
+             "broker": {key: broker[key] for key in ("status", "pid", "startedAt", "stale", "refreshCommand")
+                        if key in broker}, "warnings": []}
+    if stale:
+        plane["warnings"].append("stale_adapter")
+        plane["adapter"]["nextAction"] = "Reconnect the Injector MCP server in the client."
+    if broker.get("stale"):
+        plane["warnings"].append("stale_broker")
+    if broker.get("status") == "unreachable":
+        plane["warnings"].append("broker_unreachable")
+    if scope:
+        plane["scopeId"] = scope_id(scope)
+    if (result.get("error", {}).get("code") == "unknown_session"
+            or result.get("sessionIdentity", {}).get("scopeId") not in (None, plane.get("scopeId"))):
+        plane["warnings"].append("session_scope_mismatch")
+    if result.get("status") != "error" and (session_id := result.get("sessionId")) and scope:
+        try:
+            live = _session(session_id, scope)
+            if (requested and session_id != requested) or result.get("attempt", live.attempt) != live.attempt:
+                plane["warnings"].append("session_identity_changed")
+            plane["session"] = {"sessionId": session_id, "attempt": live.attempt}
+            processes = result.get("sessionIdentity", {}).get("processes", [])
+            if any(item.get("state") == "identity_changed" for item in processes):
+                plane["warnings"].append("process_identity_changed")
+        except (OSError, ValueError):
+            plane["warnings"].append("session_scope_mismatch")
+    plane["consistent"] = False if plane["warnings"] else (True if stale is not None else None)
+    return plane
 
 
 def _paths(entries):
@@ -36,6 +96,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         if default_baseline not in baselines:
             raise SandboxError("baseline_not_approved", "the default baseline must be in the approved list")
     change_verification = {"configured": bool(change_policy)}
+    adapter = {**record_process(os.getpid(), "startedAt"), "sourceDigest": _ADAPTER_DIGEST}
     change_instructions = ""
     if change_policy:
         from verifier.change_mcp import INSTRUCTIONS, register_tools
@@ -86,6 +147,7 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
         return str(chosen)
 
     def call(operation, *, project=None, session=None, broker=False, **options):
+        scope = None
         try:
             scope = {**registry_scope, "project": select_project(project, session)}
             if session is not None:
@@ -115,9 +177,17 @@ def create_server(registry, project=None, scenario=None, baseline=None, project_
                 for fixture in options["fixture"]:
                     if not (checkout / fixture).resolve().is_relative_to(checkout):
                         raise SandboxError("fixture_not_approved", "select fixtures inside the approved checkout")
-            return (mcp_launch if broker else dispatch)(operation, scope=scope, **options)
+            host_check = operation == "doctor" and any(
+                options.get(key) for key in ("target", "host", "java_min", "port", "fixture"))
+            read = operation in _STATE_READS and not host_check
+            if read and _ADAPTER_DIGEST != sandbox_broker._source_digest():
+                result = _read_checkout(operation, scope, options)
+            else:
+                result = (mcp_launch if broker and not read else dispatch)(operation, scope=scope, **options)
         except (OSError, ValueError) as error:
-            return {"schemaVersion": 1, "operation": operation, "status": "error", "error": _diagnostic(error, "scope_error")}
+            result = {"schemaVersion": 1, "operation": operation, "status": "error", "error": _diagnostic(error, "scope_error")}
+        result["controlPlane"] = _control_plane(adapter, result, scope, session)
+        return result
 
     @server.tool(annotations=read_only)
     def sandbox_capabilities(project: str | None = None, target: str | None = None,

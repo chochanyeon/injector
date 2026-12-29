@@ -695,6 +695,28 @@ class McpSandboxTest(SandboxFixture, unittest.IsolatedAsyncioTestCase):
                              (session, started["attempt"], "ready"), status)
             self.assertEqual(status["targetEndpoints"]["http"]["port"], port)
             self.assertNotIn("nodes", status)
+            identity = status["sessionIdentity"]
+            self.assertEqual(identity["processes"][0]["state"], "running")
+            self.assertTrue(identity["processes"][0]["createdAt"])
+            self.assertEqual(status["controlPlane"]["broker"]["pid"], broker["pid"])
+            self.assertTrue(status["controlPlane"]["consistent"], status["controlPlane"])
+            self.assertEqual(self.cli("status", "--session", session)["sessionIdentity"], identity)
+            # Keep the stdio connection open while changing the source on disk.
+            source = self.checkout / "injector_core" / "sandbox.py"
+            original = source.read_bytes()
+            try:
+                source.write_bytes(original + b"\n# adapter drift\n")
+                current = await call(client, "status", session=session)
+                self.assertEqual(current["sessionIdentity"], identity)
+                self.assertIn("stale_adapter", current["controlPlane"]["warnings"])
+                self.assertIn("stale_broker", current["controlPlane"]["warnings"])
+                for tool in ("list", "doctor"):
+                    report = await call(client, tool)
+                    row = next(item for item in report["sessions"] if item["sessionId"] == session)
+                    self.assertEqual(row["sessionIdentity"], identity)
+                    self.assertTrue(report["controlPlane"]["adapter"]["stale"])
+            finally:
+                source.write_bytes(original)
             opened = await call(client, "record_start", session=session, seconds=30)
             self.assertEqual(opened["status"], "recording", opened)
             active = await call(client, "record_status", session=session)

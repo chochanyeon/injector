@@ -105,7 +105,7 @@ def _dependency_path(nodes, target, focus):
 
 
 def _compact_status(result):
-    keys = ("sessionId", "status", "attempt", "runtimeAttempt", "launchMode", "restartNode", "updatedAt", "waitingForPort",
+    keys = ("sessionId", "sessionIdentity", "status", "attempt", "runtimeAttempt", "launchMode", "restartNode", "updatedAt", "waitingForPort",
             "recordedStatus", "archivedAt", "jobs", "restorePending", "restoredSnapshot", "dataJob", "dataJobStatus",
             "dataJobOperation",
             "healthProbeDeferred", "diagnostics", "environmentEvidence", "nextAction")

@@ -47,6 +47,7 @@ def inspect(session_id, manifest, engine=None, *, include_children=True):
                 resource["composeHealth"] = runtime._container_health(found[0]["State"])
         else:
             resource["pid"] = item["pid"]
+            resource["createdAt"] = item["created"]
             try:
                 process = runtime._live_owned_process(item)
                 state = "running" if process is not None else "missing"
